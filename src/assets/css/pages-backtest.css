@@ -1,0 +1,113 @@
+/* ==========================================================
+   pages-backtest.css — 策略回测（M4）专用样式
+   仅使用 .bt- 前缀；颜色一律走 CSS 变量，兼容深浅主题
+   ========================================================== */
+
+/* ================= 4.2 新建回测 · 任务队列 ================= */
+.bt-queue { display: flex; flex-direction: column; gap: 18px; padding: 6px 0; }
+.bt-queue .tl-item .tl-t { font-size: 13.5px; }
+.bt-queue .tl-item .tl-d { color: var(--muted-2); }
+
+/* ================= 4.3 回测报告 ================= */
+.legend {
+  display: flex; align-items: center; gap: 14px;
+  font-size: 12px; color: var(--muted); flex-wrap: wrap;
+}
+
+.bt-report-verdict {
+  display: grid; grid-template-columns: auto minmax(260px, 1fr) auto auto auto;
+  align-items: center; gap: 16px; padding: 14px 16px; margin-bottom: 16px;
+  background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--warn);
+  border-radius: var(--radius-lg); transition: border-color .15s var(--ease), background .15s var(--ease);
+}
+.bt-report-verdict:hover { background: var(--surface-hover); border-color: var(--border-strong); border-left-color: var(--warn); }
+.bt-report-verdict.high { border-left-color: var(--success); }
+.bt-report-verdict.low { border-left-color: var(--danger); }
+.bt-rv-icon { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: 9px; background: var(--warn-soft); color: var(--warn); }
+.bt-report-verdict.high .bt-rv-icon { background: var(--success-soft); color: var(--success); }
+.bt-report-verdict.low .bt-rv-icon { background: var(--danger-soft); color: var(--danger); }
+.bt-rv-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.bt-rv-main b { font-size: 14px; line-height: 1.5; }
+.bt-rv-main small { color: var(--muted-2); font-size: 11px; }
+.bt-rv-metric, .bt-rv-score { min-width: 82px; display: flex; flex-direction: column; gap: 2px; padding-left: 16px; border-left: 1px solid var(--border); }
+.bt-rv-metric small, .bt-rv-score small { color: var(--muted-2); font-size: 10px; }
+.bt-rv-metric b, .bt-rv-score b { font: 680 18px/1.4 var(--font-mono); }
+.bt-rv-link { display: inline-flex; align-items: center; gap: 4px; color: var(--brand); font-size: 12px; white-space: nowrap; }
+.bt-rv-link .si svg { width: 14px; height: 14px; }
+
+@media (max-width: 980px) {
+  .bt-report-verdict { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .bt-rv-metric, .bt-rv-score { grid-row: 2; }
+  .bt-rv-metric { grid-column: 2; border-left: 0; padding-left: 0; }
+  .bt-rv-score { grid-column: 3; }
+  .bt-rv-link { grid-column: 2 / -1; }
+}
+
+/* ================= 4.4 可信度体检 ================= */
+.bt-cred-top {
+  display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 24px; align-items: center;
+}
+@media (max-width: 900px) { .bt-cred-top { grid-template-columns: minmax(0, 1fr); } }
+
+.bt-gauge { display: flex; justify-content: center; }
+
+.bt-cred-verdict { display: flex; flex-direction: column; gap: 10px; }
+.bt-cred-headline { font-size: 18px; font-weight: 600; line-height: 1.5; }
+.bt-cred-verdict .text-sm { line-height: 1.8; }
+
+.bt-dim-grid { margin-top: 16px; }
+.bt-dim-card { display: flex; flex-direction: column; }
+
+.bt-matrix-note {
+  margin-top: 14px; padding: 11px 14px; border-radius: var(--radius-md);
+  background: var(--surface-2); border: 1px solid var(--border);
+  font-size: 12.5px; color: var(--muted); line-height: 1.8;
+}
+.bt-matrix-note b { color: var(--text); }
+
+.bt-advice {
+  padding: 14px 16px; border-radius: var(--radius-md);
+  font-size: 14px; line-height: 1.8; border: 1px solid transparent;
+}
+.bt-advice b { font-weight: 600; }
+.bt-advice.ok { background: var(--success-soft); border-color: rgba(43, 164, 113, .3); color: var(--text); }
+.bt-advice.mid { background: var(--warn-soft); border-color: rgba(242, 177, 55, .3); color: var(--text); }
+.bt-advice.bad { background: var(--danger-soft); border-color: rgba(227, 77, 89, .3); color: var(--text); }
+
+/* ================= 4.5 策略对比 ================= */
+.bt-compare-layout {
+  display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start;
+}
+@media (max-width: 1080px) { .bt-compare-layout { grid-template-columns: minmax(0, 1fr); } }
+
+.bt-sel-panel { position: sticky; top: 0; }
+.bt-sel-list { max-height: 560px; overflow-y: auto; }
+
+.bt-sel-card {
+  display: flex; align-items: center; gap: 10px; padding: 11px 14px;
+  border-bottom: 1px solid var(--border); cursor: pointer;
+  transition: background .15s var(--ease);
+}
+.bt-sel-card:last-child { border-bottom: none; }
+.bt-sel-card:hover { background: var(--hover); }
+.bt-sel-card.selected { background: var(--brand-soft); }
+
+.bt-check {
+  width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--border-strong);
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  color: #fff; font-size: 12px; transition: background .15s var(--ease), border-color .15s var(--ease);
+}
+.bt-sel-card.selected .bt-check { background: var(--brand); border-color: var(--brand); }
+.bt-check svg { width: 12px; height: 12px; }
+
+.bt-sel-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bt-sel-main .nm {
+  font-size: 13px; font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bt-sel-main .cd { font-size: 11px; }
+
+.bt-cmp-result { min-width: 0; }
+
+/* 对比表最优值高亮 */
+td.bt-best, .tbl td.bt-best { color: var(--up); font-weight: 600; }

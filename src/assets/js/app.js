@@ -1,0 +1,99 @@
+/* ==========================================================
+   app.js — 路由表注册与启动
+   ========================================================== */
+(function (global) {
+  'use strict';
+  var TA = global.TA;
+  var P = TA.pages;
+  var R = TA.router;
+
+  function h(fn, meta) {
+    return function (params) {
+      if (!fn) {
+        return '<div class="page-head"><div class="ph-left"><div class="page-title">页面建设中</div>' +
+          '<div class="page-sub">该模块的页面尚未实现</div></div></div>';
+      }
+      var out = fn(params, meta) || '';
+      if (typeof out === 'string') out = { html: out };
+      return out;
+    };
+  }
+
+  /* ---------------- 行情 ---------------- */
+  R.add('/market/dashboard', h(P.dashboard), { module: 'market', nav: 'dashboard', title: '行情看板' });
+  // 兼容旧收藏链接：/home 不再展示独立工作台，直接呈现行情看板。
+  R.add('/home', h(P.dashboard), { module: 'market', nav: 'dashboard', title: '行情看板' });
+  R.add('/market/watchlist', h(P.watchlist), { module: 'market', nav: 'watchlist', title: '自选清单' });
+  R.add('/market/heatmap', h(P.heatmap), { module: 'market', nav: 'heatmap', title: '板块热力图' });
+  R.add('/market/alerts', h(P.alerts), { module: 'market', nav: 'alerts', title: '行情预警' });
+  R.add('/stock/:code', h(P.stock), { module: 'market', nav: 'watchlist', title: '个股详情' });
+
+  /* ---------------- 选股 ---------------- */
+  R.add('/screener', h(P.screener), { module: 'screener', nav: 'screener', title: '股票筛选器' });
+  R.add('/screener/ai', h(P.aiScreen), { module: 'screener', nav: 'aiScreen', title: '说话选股' });
+  R.add('/screener/result', h(P.result), { module: 'screener', nav: 'screenResult', title: '选股结果' });
+  R.add('/screener/templates', h(P.templates), { module: 'screener', nav: 'templates', title: '模板库' });
+
+  /* ---------------- 我的策略 ---------------- */
+  R.add('/strategies', h(P.strategies), { module: 'strategy', nav: 'strategies', title: '我的策略' });
+  R.add('/strategies/new', h(P.strategyEditor), { module: 'strategy', nav: 'strategyNew', title: '新建策略' });
+  R.add('/strategies/:id', h(P.strategyEditor), { module: 'strategy', nav: 'strategies', title: '策略编辑器' });
+
+  /* ---------------- 因子工坊 ---------------- */
+  R.add('/factors', h(P.factors), { module: 'factor', nav: 'factors', title: '因子库' });
+  R.add('/factors/builder', h(P.factorBuilder), { module: 'factor', nav: 'factorBuilder', title: '自己定义信号' });
+  R.add('/factors/ai', h(P.factorAI), { module: 'factor', nav: 'factorAI', title: 'AI 帮我挖信号' });
+  R.add('/factors/combine', h(P.factorCombine), { module: 'factor', nav: 'factorCombine', title: '信号组合' });
+  R.add('/factors/mine', h(P.myFactors), { module: 'factor', nav: 'myFactors', title: '我的因子库' });
+
+  /* ---------------- 回测 ---------------- */
+  R.add('/backtest', h(P.backtestList), { module: 'backtest', nav: 'backtestList', title: '我的回测' });
+  R.add('/backtest/new', h(P.backtestNew), { module: 'backtest', nav: 'backtestNew', title: '新建回测' });
+  R.add('/backtest/report/:id', h(P.backtestReport), { module: 'backtest', nav: 'backtestReport', title: '回测报告' });
+  R.add('/backtest/credibility/:id', h(P.backtestCred), { module: 'backtest', nav: 'backtestCred', title: '可信度体检' });
+  R.add('/backtest/compare', h(P.backtestCompare), { module: 'backtest', nav: 'backtestCompare', title: '策略对比' });
+
+  /* ---------------- Agent ---------------- */
+  R.add('/agent', h(P.agentSquare), { module: 'agent', nav: 'agentSquare', title: 'Agent 广场' });
+  R.add('/agent/create', h(P.agentCreate), { module: 'agent', nav: 'agentCreate', title: '创建 Agent' });
+  R.add('/agent/config/:id', h(P.agentConfig), { module: 'agent', nav: 'agentDetail', title: 'Agent 配置' });
+  R.add('/agent/decisions/:id', h(P.agentDecisions), { module: 'agent', nav: 'agentDecisions', title: '决策流水' });
+  R.add('/agent/performance/:id', h(P.agentPerf), { module: 'agent', nav: 'agentPerf', title: '表现追踪' });
+
+  /* ---------------- 模拟跟踪 ---------------- */
+  R.add('/trade', h(P.tradeAccount), { module: 'tracking', nav: 'tradeAccount', title: '模拟跟踪总览' });
+  R.add('/trade/positions', h(P.tradePositions), { module: 'tracking', nav: 'tradePositions', title: '模拟持仓' });
+  R.add('/trade/records', h(P.tradeRecords), { module: 'tracking', nav: 'tradeRecords', title: '交易记录' });
+  R.add('/trade/analysis', h(P.tradeAnalysis), { module: 'tracking', nav: 'tradeAnalysis', title: '盈亏分析' });
+
+  /* ---------------- 研究 ---------------- */
+  R.add('/research', h(P.researchReports), { module: 'research', nav: 'researchReports', title: '研报中心' });
+  R.add('/research/news', h(P.researchNews), { module: 'research', nav: 'researchNews', title: '新闻舆情' });
+  R.add('/research/qa', h(P.researchQA), { module: 'research', nav: 'researchQA', title: '智能问答' });
+  R.add('/research/follows', h(P.researchFollow), { module: 'research', nav: 'researchFollow', title: '我的关注' });
+
+  /* ---------------- 系统 ---------------- */
+  R.add('/settings', h(P.settings), { nav: 'settings', title: '设置' });
+  R.add('/help', h(P.help), { nav: 'help', title: '帮助与引导' });
+  R.add('/account', h(P.account), { nav: '', title: '账户与用量' });
+  R.add('/notifications', h(P.notificationsPage), { nav: '', title: '通知中心' });
+
+  R.otherwise(function () {
+    return '<div class="empty" style="padding:90px 20px">' +
+      '<div class="e-icon">' + TA.icon('alert', 'lg') + '</div>' +
+      '<div class="e-title">页面不存在</div>' +
+      '<div class="e-desc">地址 ' + TA.esc(TA.router.path()) + ' 没有对应的页面</div>' +
+      '<a class="btn btn-primary" href="#/market/dashboard">回到行情看板</a></div>';
+  });
+
+  /* ---------------- 启动 ---------------- */
+  function boot() {
+    TA.theme.init();
+    TA.shell.init();
+    R.start();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+})(window);

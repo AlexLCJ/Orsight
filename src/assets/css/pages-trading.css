@@ -1,0 +1,46 @@
+/* ==========================================================
+   pages-trading.css — 模拟交易（M6）专用样式
+   仅使用 .td- 前缀；颜色一律走 CSS 变量，兼容深浅主题
+   ========================================================== */
+
+/* 下单预估 */
+.td-estimate {
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: 10px 12px; margin-top: 10px;
+}
+.td-est-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 4px 0; font-size: 12.5px; color: var(--muted);
+}
+.td-est-row b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* 合规声明条 */
+.td-compliance {
+  display: flex; align-items: flex-start; gap: 10px;
+  margin-top: 16px; padding: 11px 14px; border-radius: var(--radius-md);
+  background: var(--surface-2); border: 1px solid var(--border);
+  font-size: 12.5px; color: var(--muted); line-height: 1.7;
+}
+.td-compliance .n-icon { flex-shrink: 0; margin-top: 1px; color: var(--muted); }
+.td-compliance b { color: var(--text); }
+
+/* 盈亏分析 */
+.td-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; }
+.td-lg-item {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted);
+}
+.td-lg-item i {
+  width: 8px; height: 8px; border-radius: 2px; display: inline-block; flex-shrink: 0;
+}
+
+.td-stat-grid { margin-top: 0; }
+.td-stat {
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: 12px 14px;
+}
+.td-stat .k { font-size: 11.5px; color: var(--muted-2); }
+.td-stat .v {
+  font-size: 18px; font-weight: 700; margin-top: 4px;
+  font-variant-numeric: tabular-nums; letter-spacing: .3px;
+}
+.td-stat .sub { font-size: 11px; color: var(--muted-2); margin-top: 3px; }
