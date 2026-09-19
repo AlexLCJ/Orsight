@@ -1,0 +1,174 @@
+/* ==========================================================
+   pages-agent.css — AI 交易 Agent（M5）专用样式
+   仅使用 .ag- 前缀；颜色一律走 CSS 变量，兼容深浅主题
+   ========================================================== */
+
+/* ================= 5.1 广场 / 我的 Agent ================= */
+.ag-sec-title {
+  display: flex; align-items: baseline; gap: 8px;
+  margin: 20px 0 12px; font-size: 15px; font-weight: 600;
+}
+.ag-sec-hint { font-size: 12px; font-weight: 400; color: var(--muted-2); }
+
+.ag-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px;
+}
+@media (max-width: 1180px) { .ag-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .ag-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.ag-card, .ag-square {
+  display: flex; flex-direction: column; gap: 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 16px; transition: border-color .18s var(--ease), box-shadow .18s var(--ease), transform .12s var(--ease);
+}
+.ag-card:hover, .ag-square:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); transform: translateY(-2px); }
+
+.agc-head { display: flex; align-items: flex-start; gap: 10px; }
+.agc-avatar {
+  width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0;
+  background: var(--brand-soft); color: var(--brand);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 16px; font-weight: 600;
+}
+.agc-avatar.ag-sq-ic { border-radius: 10px; }
+.agc-name { flex: 1; min-width: 0; }
+.agc-t { font-size: 15px; font-weight: 600; }
+.agc-desc { font-size: 12px; color: var(--muted); line-height: 1.6; min-height: 38px; }
+
+.agc-stats {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  padding: 10px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+}
+.agc-stats .k { font-size: 11px; color: var(--muted-2); }
+.agc-stats .v { font-size: 14px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.agc-foot { display: flex; align-items: center; gap: 8px; }
+
+.ag-sq-fit {
+  display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted);
+  background: var(--surface-2); border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm); padding: 6px 9px; line-height: 1.5;
+}
+.ag-sq-fit-l {
+  flex-shrink: 0; font-size: 10px; color: var(--brand); background: var(--brand-soft);
+  border-radius: 4px; padding: 1px 5px; font-weight: 500;
+}
+
+/* ================= 5.2 对话式创建 ================= */
+.ag-create-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+@media (max-width: 1080px) { .ag-create-layout { grid-template-columns: minmax(0, 1fr); } }
+
+.ag-chat-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  overflow: hidden; display: flex; flex-direction: column;
+}
+.ag-chat-head {
+  display: flex; align-items: center; gap: 8px; padding: 12px 16px;
+  border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 500;
+}
+.ag-chat-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--down);
+  animation: ta-pulse 2s ease-in-out infinite;
+}
+.ag-chat { display: flex; flex-direction: column; gap: 14px; padding: 16px; max-height: 420px; overflow-y: auto; }
+.ag-msg { display: flex; align-items: flex-start; gap: 8px; }
+.ag-msg.user { justify-content: flex-end; }
+.ag-msg .ag-av {
+  width: 28px; height: 28px; border-radius: 8px; background: var(--brand-soft); color: var(--brand);
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 2px;
+}
+.ag-bubble {
+  max-width: 72%; padding: 9px 13px; border-radius: 12px; font-size: 13.5px; line-height: 1.65;
+  background: var(--surface-2); border: 1px solid var(--border);
+  animation: ta-fade-in .2s var(--ease) both; word-break: break-word;
+}
+.ag-msg.user .ag-bubble { background: var(--brand); border-color: var(--brand); color: #fff; }
+.ag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.ag-chips .chip { font-size: 11.5px; }
+
+.ag-chat-input {
+  display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border);
+}
+.ag-chat-input .input { flex: 1; }
+
+.ag-draft-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 16px; position: sticky; top: 0;
+}
+.ag-draft-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 7px 0; font-size: 13px; border-bottom: 1px dashed var(--border);
+}
+.ag-draft-row:last-of-type { border-bottom: none; }
+.ag-draft-row .k { color: var(--muted); flex-shrink: 0; }
+.ag-draft-row .v { font-weight: 500; text-align: right; }
+.ag-draft-sub {
+  font-size: 11px; color: var(--muted-2); letter-spacing: .5px;
+  margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--border);
+}
+
+/* ================= 5.3 配置面板 ================= */
+.ag-risk-row { margin-bottom: 16px; }
+.ag-risk-row:last-child { margin-bottom: 0; }
+.ag-risk-top { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.ag-risk-label { font-size: 13px; font-weight: 500; }
+.ag-risk-val { margin-left: auto; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ag-risk-hint { font-size: 11.5px; color: var(--muted-2); margin-top: 5px; line-height: 1.6; }
+
+.ag-savebar {
+  position: sticky; bottom: 0; z-index: 5;
+  display: flex; align-items: center; gap: 8px;
+  background: var(--surface); border-top: 1px solid var(--border);
+  padding: 12px 0; margin-top: 8px;
+}
+
+/* ================= 5.4 决策流水 ================= */
+.ag-filter-bar { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.ag-fb-item { display: flex; flex-direction: column; gap: 4px; }
+.ag-fb-l { font-size: 11px; color: var(--muted-2); }
+.ag-fb-item .select, .ag-fb-item .input { height: 30px; font-size: 12px; min-width: 120px; width: auto; }
+
+.ag-score {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border-radius: 8px; font-size: 12px; font-weight: 600;
+}
+.ag-score.hi { background: var(--danger-soft); color: var(--up); }
+.ag-score.mid { background: var(--brand-soft); color: var(--brand); }
+.ag-score.lo { background: var(--surface-2); color: var(--muted); }
+
+/* 决策详情抽屉 */
+.ag-detail { display: flex; flex-direction: column; gap: 16px; }
+.ag-d-sec { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 14px; }
+.ag-d-t { font-size: 12.5px; font-weight: 600; margin-bottom: 10px; }
+
+.ag-sigs { display: flex; flex-direction: column; gap: 8px; }
+.ag-sig-row { display: grid; grid-template-columns: 92px 1fr 40px; gap: 10px; align-items: center; font-size: 12.5px; }
+.ag-sig-name { color: var(--muted); }
+.ag-sig-v { text-align: right; font-weight: 600; }
+
+.ag-chks { display: flex; flex-direction: column; gap: 6px; }
+.ag-chk {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--radius-sm);
+  background: var(--surface); border: 1px solid var(--border); font-size: 12.5px;
+}
+.ag-chk.ok { border-left: 3px solid var(--down); }
+.ag-chk.bad { border-left: 3px solid var(--up); }
+.ag-chk-ic { display: flex; flex-shrink: 0; }
+.ag-chk.ok .ag-chk-ic { color: var(--down); }
+.ag-chk.bad .ag-chk-ic { color: var(--up); }
+.ag-chk-st { margin-left: auto; font-size: 11px; font-weight: 500; }
+.ag-chk-st.pass { color: var(--down); }
+.ag-chk-st.fail { color: var(--up); }
+
+/* ================= 5.5 表现追踪 ================= */
+.ag-perf-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 16px; }
+@media (max-width: 1080px) { .ag-perf-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.ag-legend { display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.lg-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px;
+  vertical-align: middle; background: var(--surface-3);
+}
+.lg-dot.brand { background: var(--brand); }
+.lg-dot.muted2 { background: var(--muted-2); }
+.lg-dot.up { background: var(--up); }
+.lg-dot.down { background: var(--down); }

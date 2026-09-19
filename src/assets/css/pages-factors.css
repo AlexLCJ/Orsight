@@ -1,0 +1,181 @@
+/* ==========================================================
+   pages-factors.css — 因子工坊（M3）专用样式
+   仅使用 .f- 前缀，避免与通用样式冲突；颜色一律走 CSS 变量
+   ========================================================== */
+
+/* ================= 3.1 因子库 · 体检报告卡 ================= */
+.f-filters {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.f-filter-search { width: 220px; }
+.f-sort {
+  display: inline-flex; align-items: center; gap: 6px; margin-left: auto;
+  font-size: 12px; color: var(--muted);
+}
+.f-sort select { height: 30px; padding: 0 8px; font-size: 12px; }
+
+.f-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 1180px) { .f-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .f-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.f-fcard {
+  display: flex; flex-direction: column; gap: 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 14px; transition: border-color .18s var(--ease), box-shadow .18s var(--ease), transform .12s var(--ease);
+}
+.f-fcard:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); transform: translateY(-2px); }
+.f-fcard .fc-head { display: flex; align-items: flex-start; gap: 10px; }
+.f-fcard .fc-title { flex: 1; min-width: 0; }
+.f-fcard .fc-name { font-size: 15px; font-weight: 600; }
+.f-fcard .fc-desc { font-size: 12px; color: var(--muted); line-height: 1.6; margin-top: 4px; }
+.f-fcard .fc-spark { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted-2); margin-top: 6px; }
+.f-fcard .fc-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 10px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.f-fcard .fc-metrics .m .k { font-size: 11px; color: var(--muted-2); }
+.f-fcard .fc-metrics .m .v { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.f-fcard .fc-foot { display: flex; align-items: center; gap: 8px; }
+.f-fcard .fc-foot .spacer { flex: 1; }
+
+/* 因子详情抽屉内 */
+.f-detail-sec { margin-bottom: 18px; }
+.f-detail-sec .ds-title { font-size: 13px; font-weight: 600; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+.f-detail-sec .ds-title .ds-line { width: 3px; height: 13px; border-radius: 2px; background: var(--brand); }
+.f-similar { display: flex; flex-wrap: wrap; gap: 6px; }
+.f-meta-row { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12px; color: var(--muted); }
+.f-meta-row b { color: var(--text); font-weight: 600; }
+.f-env { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ================= 3.2 自己定义信号 ================= */
+.f-builder-layout {
+  display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; gap: 16px; align-items: start;
+}
+@media (max-width: 1180px) { .f-builder-layout { grid-template-columns: minmax(0, 1fr); } }
+
+.f-ind-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.f-ind-panel .ip-head { padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 600; }
+.f-ind-panel .ip-body { padding: 10px 12px; max-height: 560px; overflow-y: auto; }
+.f-ind-group { margin-bottom: 12px; }
+.f-ind-group .ig-label { font-size: 11px; color: var(--muted-2); margin-bottom: 6px; letter-spacing: .5px; }
+.f-ind-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--border);
+  border-radius: var(--radius); font-size: 12.5px; cursor: pointer; margin-bottom: 6px;
+  transition: background .15s var(--ease), border-color .15s var(--ease);
+}
+.f-ind-item:hover { background: var(--hover); border-color: var(--brand); color: var(--brand); }
+.f-ind-item .ii-code { font-family: var(--font-mono); font-size: 11px; color: var(--muted-2); margin-left: auto; }
+
+.f-pipeline { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px; min-height: 320px; }
+.f-pipeline .pl-empty { padding: 40px 16px; text-align: center; color: var(--muted-2); font-size: 13px; }
+
+.f-step {
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: 10px 12px; margin-bottom: 10px; position: relative;
+}
+.f-step .st-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.f-step .st-no { font-size: 11px; font-weight: 600; color: var(--brand); background: var(--brand-soft); padding: 1px 8px; border-radius: 10px; }
+.f-step .st-ops { margin-left: auto; display: flex; gap: 4px; }
+.f-step .st-op-btn {
+  width: 26px; height: 26px; border-radius: var(--radius-sm); color: var(--muted);
+  display: flex; align-items: center; justify-content: center; cursor: pointer; border: 1px solid transparent;
+}
+.f-step .st-op-btn:hover { background: var(--hover); color: var(--text); }
+.f-step .st-op-btn.del:hover { background: var(--danger-soft); color: var(--up); }
+.f-step .st-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.f-step .st-row select { flex: 1; min-width: 90px; height: 32px; }
+.f-step .st-row .st-eq { color: var(--muted-2); font-size: 13px; }
+.f-step .st-row .st-num { width: 80px; flex: 0 0 80px; }
+.f-step .st-note { font-size: 11px; color: var(--muted-2); margin-top: 6px; }
+
+.f-templates { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+
+.f-expr-panel {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 14px; position: sticky; top: 0;
+}
+.f-expr-panel .ep-head { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.f-expr-box {
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: 12px; font-family: var(--font-mono); font-size: 13px; line-height: 1.7; color: var(--brand);
+  word-break: break-all; min-height: 44px;
+}
+.f-expr-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+.f-name-row { display: flex; gap: 8px; margin-top: 12px; }
+.f-name-row .input { flex: 1; }
+.f-actions-row { display: flex; gap: 8px; margin-top: 12px; }
+.f-actions-row .btn { flex: 1; }
+
+/* ================= 3.3 AI 帮我挖 ================= */
+.f-ai-input {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px; margin-bottom: 16px;
+}
+.f-ai-input .ai-label { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.f-ai-input textarea { min-height: 96px; }
+.f-ai-dirs { margin-top: 12px; }
+.f-ai-source { margin-top: 12px; display: flex; gap: 14px; flex-wrap: wrap; }
+
+.f-ai-steps { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
+.f-ai-step {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md);
+  background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; color: var(--muted);
+  transition: all .2s var(--ease);
+}
+.f-ai-step.active { border-color: var(--brand); color: var(--text); background: var(--brand-soft); }
+.f-ai-step.done { color: var(--text); }
+.f-ai-step .as-icon {
+  width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border-strong);
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--muted-2);
+}
+.f-ai-step.active .as-icon { background: var(--brand); border-color: var(--brand); color: #fff; }
+.f-ai-step.done .as-icon { background: var(--success-soft); border-color: var(--down); color: var(--down); }
+.f-ai-step .as-spin { animation: ta-spin .8s linear infinite; }
+.f-ai-step .as-bar { margin-left: auto; flex: 1; max-width: 160px; }
+
+.f-candidates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+@media (max-width: 900px) { .f-candidates { grid-template-columns: minmax(0, 1fr); } }
+.f-cand-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 14px; display: flex; flex-direction: column; gap: 10px;
+}
+.f-cand-card .cc-head { display: flex; align-items: center; gap: 8px; }
+.f-cand-card .cc-name { font-size: 14px; font-weight: 600; }
+.f-cand-card .cc-desc { font-size: 12px; color: var(--muted); line-height: 1.6; min-height: 38px; }
+.f-cand-card .cc-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 11px; }
+.f-cand-card .cc-metrics .m .k { color: var(--muted-2); }
+.f-cand-card .cc-metrics .m .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+.f-cand-card .cc-foot { display: flex; gap: 6px; }
+.f-cand-card .cc-foot .btn { flex: 1; }
+
+.f-flag {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted-2);
+  background: var(--surface-2); border: 1px dashed var(--border-strong); border-radius: 10px; padding: 2px 9px;
+}
+
+/* ================= 3.4 信号组合 ================= */
+.f-combine-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+@media (max-width: 1180px) { .f-combine-layout { grid-template-columns: minmax(0, 1fr); } }
+
+.f-cmb-list { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.f-cmb-item { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--border); }
+.f-cmb-item:last-child { border-bottom: none; }
+.f-cmb-item label.check { flex: 1; }
+.f-cmb-item .ci-metrics { display: flex; gap: 12px; font-size: 11px; color: var(--muted-2); white-space: nowrap; }
+.f-cmb-item .ci-metrics .v { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.f-cmb-weight { display: flex; align-items: center; gap: 8px; width: 160px; }
+.f-cmb-weight .slider { flex: 1; }
+.f-cmb-weight .wv { width: 46px; text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
+
+.f-cmb-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px; position: sticky; top: 0; }
+.f-cmb-panel .mode-bar { display: flex; gap: 6px; margin-bottom: 12px; }
+.f-cmb-preview { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 12px; }
+.f-cmb-preview .pp { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px; }
+.f-cmb-preview .pp .k { font-size: 11px; color: var(--muted-2); }
+.f-cmb-preview .pp .v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 3px; }
+.f-cmb-sum { margin-top: 12px; font-size: 12px; color: var(--muted); }
+.f-cmb-sum .ok { color: var(--down); }
+.f-cmb-sum .warn { color: var(--warn); }
+
+/* ================= 3.5 我的因子库 ================= */
+.f-mine-actions { display: flex; gap: 8px; align-items: center; }
+.f-share-toast-hint { font-size: 11px; color: var(--muted-2); }
+.f-clip { position: fixed; left: -9999px; top: -9999px; opacity: 0; }

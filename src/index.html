@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-page-node-id="0GM89wCLKB8RhyjmSUazx4">
+<head data-page-node-id="TgEZJEQT6ex3E0dWP88kx9">
+<meta charset="UTF-8" data-page-node-id="qRXFaBDTPYpHdamdQCHzfb">
+<meta name="viewport" content="width=device-width, initial-scale=1.0" data-page-node-id="JwDJ2ZBvDZKZ3j5PFULiJ9">
+<title>TradingAssistant · 行情与策略验证</title>
+<meta name="description" content="不用写一行代码，就能看盘、选股、定义策略、回测验证。" data-page-node-id="h93DPGlWQA4K5a6L3LIe0y">
+<link rel="stylesheet" href="assets/css/base.css?v=20260913.2" data-page-node-id="D9hU5BbGKNHUguOA4jbACP">
+<link rel="stylesheet" href="assets/css/layout.css?v=20260913.2" data-page-node-id="wTxwh2jN7zp2yKLUEG4tP8">
+<link rel="stylesheet" href="assets/css/components.css?v=20260913.2" data-page-node-id="QHB5PUHMUBbsQgZVHErjxu">
+<link rel="stylesheet" href="assets/css/pages.css?v=20260913.2" data-page-node-id="U3Ieis4NywbCw7sG67f7OG">
+<link rel="stylesheet" href="assets/css/pages-factors.css?v=20260913.2" data-page-node-id="BNAFGx7RoRPEU9LkNkF9HR">
+<link rel="stylesheet" href="assets/css/pages-backtest.css?v=20260913.2" data-page-node-id="mFO6WtcWkaMQCijwHByxni">
+<link rel="stylesheet" href="assets/css/pages-agent.css?v=20260913.2" data-page-node-id="HAtVD4nHXAEF6DZbHH0OoT">
+<link rel="stylesheet" href="assets/css/pages-trading.css?v=20260913.2" data-page-node-id="Dw2OJXO3xF0J8vj6EuPKvn">
+<link rel="stylesheet" href="assets/css/pages-research.css?v=20260913.2" data-page-node-id="O4ulQ78BDXWVYHXWHmxUeF">
+</head>
+<body data-page-node-id="bSypw0NrINJkeLwbt0BMRr">
+
+<!-- ==================== 顶栏 ==================== -->
+<header class="topbar" id="topbar" data-page-node-id="Wd9yX8XjaKevL9djU8u9qj">
+  <a class="logo" href="#/market/dashboard" data-nav aria-label="返回行情看板" data-page-node-id="YjGA2ohPpPuZN87FEn4EDc">
+    <span class="logo-icon" id="logoIcon" data-page-node-id="ohtIlDUUgkaXWQ1DfJrLZd"></span>
+    <span class="logo-text" data-page-node-id="UNAx9Pxba8AV98dsWRu5td">TradingAssistant</span>
+  </a>
+
+  <nav class="nav" id="mainNav" data-page-node-id="nes8KAk7ffjP6cU0Af4Qqf"></nav>
+
+  <div class="topbar-right" data-page-node-id="jeSzaHDGDR3SPfBgBO2sP6">
+    <button class="search-trigger" id="globalSearchTrigger" type="button" data-page-node-id="G7inlI3QjwovIJDgBsWVVp">
+      <span class="si" data-icon="search" data-page-node-id="mBYGeQyIePiaddwp4OjoF3"></span>
+      <span class="ph" data-page-node-id="l37uYA0EYguPFT254JHr71">搜索代码 / 名称 / 拼音</span>
+      <kbd data-page-node-id="5zuLZS3B9flBW5QmBfftG7">⌘K</kbd>
+    </button>
+    <button class="icon-btn" id="themeToggle" title="切换深浅主题" aria-label="切换深浅主题" data-page-node-id="FQFZEu1q8Jq9GwkhPR1ASJ">
+      <span class="si moon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></span>
+      <span class="si sun"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>
+    </button>
+    <button class="icon-btn" id="notifyBtn" title="通知" aria-label="通知" data-page-node-id="dXSVOe6Xffdl8vCE0wkDMv">
+      <span class="si" data-icon="bell" data-page-node-id="A9CQdJXiShEu3e3TMG9gH1"></span>
+      <i class="dot-badge" id="notifyDot" data-page-node-id="vhRnmHBG86fl7kp8QQtTyM"></i>
+    </button>
+    <button class="avatar" id="avatarBtn" title="账户" data-page-node-id="QIvtyjLTb0LDZVKIu6DA9D">李</button>
+  </div>
+</header>
+
+<!-- ==================== 侧边栏 ==================== -->
+<aside class="sidebar" id="sidebar" data-page-node-id="I94ufeXZqbFBvIhtH9pS9g"></aside>
+
+<!-- ==================== 主内容 ==================== -->
+<main class="main" id="main" role="main" data-page-node-id="SAkiRV4nYrmX7gDmfg9jEU"></main>
+
+<div class="route-loading" id="routeLoading" data-page-node-id="GGB1LQauQmZb8nv9KHadih"><span class="spinner" data-page-node-id="mtwxYuqvY7G12MNLEC1ADK"></span></div>
+
+<!-- 浮层容器 -->
+<div id="overlayRoot" data-page-node-id="ZYaliek5Yip4G0cIDV2u3z"></div>
+<div id="toastRoot" class="toast-root" data-page-node-id="2EghRCHMTvkpZp2kGkYDyX"></div>
+<div id="tipRoot" class="tip-root" data-page-node-id="TiWxDM3IDFLQILUXAUJrVc"></div>
+
+<script src="assets/js/core/utils.js?v=20260913.2"></script>
+<script src="assets/js/core/store.js?v=20260913.2"></script>
+<script src="assets/js/core/theme.js?v=20260913.2"></script>
+<script src="assets/js/core/ui.js?v=20260913.2"></script>
+<script src="assets/js/core/router.js?v=20260913.2"></script>
+<script src="assets/js/data/mock.js?v=20260913.2"></script>
+<script src="assets/js/core/services.js?v=20260913.2"></script>
+<script src="assets/js/charts.js?v=20260913.2"></script>
+<script src="assets/js/components/shell.js?v=20260913.2"></script>
+<script src="assets/js/components/table.js?v=20260913.2"></script>
+<script src="assets/js/pages/market.js?v=20260913.2"></script>
+<script src="assets/js/pages/screener.js?v=20260913.2"></script>
+<script src="assets/js/pages/strategies.js?v=20260913.2"></script>
+<script src="assets/js/pages/factors.js?v=20260913.2"></script>
+<script src="assets/js/pages/backtest.js?v=20260913.2"></script>
+<script src="assets/js/pages/agent.js?v=20260913.2"></script>
+<script src="assets/js/pages/trading.js?v=20260913.2"></script>
+<script src="assets/js/pages/research.js?v=20260913.2"></script>
+<script src="assets/js/pages/system.js?v=20260913.2"></script>
+<script src="assets/js/app.js?v=20260913.2"></script>
+</body>
+</html>
