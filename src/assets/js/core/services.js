@@ -73,8 +73,26 @@
       'research.news': function () { return TA.mock.news(); },
       'ai.screener.parse': notConnected('AI_PARSE_NOT_CONNECTED', '自然语言选股接口尚未接入'),
       'ai.factor.generate': notConnected('AI_FACTOR_NOT_CONNECTED', 'AI 因子生成接口尚未接入'),
-      'ai.agent.create': notConnected('AI_AGENT_NOT_CONNECTED', 'Agent 生成接口尚未接入'),
-      'ai.research.ask': notConnected('AI_QA_NOT_CONNECTED', '研报问答接口尚未接入')
+      'ai.agent.create': notConnected('AI_AGENT_LEGACY', '旧版 Agent 创建接口已停用'),
+      'ai.research.ask': notConnected('AI_QA_NOT_CONNECTED', '研报问答接口尚未接入'),
+      'agent.session.create': notConnected('AGENT_NOT_CONNECTED', 'Pi 投研服务尚未接入'),
+      'agent.session.list': notConnected('AGENT_NOT_CONNECTED', '历史对话列表尚未接入'),
+      'agent.session.get': notConnected('AGENT_NOT_CONNECTED', '历史对话详情尚未接入'),
+      'agent.models.list': notConnected('AGENT_NOT_CONNECTED', '可用模型列表尚未接入'),
+      'agent.config.get': notConnected('AGENT_NOT_CONNECTED', 'Pi 模型 API 配置尚未接入'),
+      'agent.config.save': notConnected('AGENT_NOT_CONNECTED', 'Pi 模型 API 配置尚未接入'),
+      'agent.config.test': notConnected('AGENT_NOT_CONNECTED', '模型 API 连接测试尚未接入'),
+      'agent.message.send': notConnected('AGENT_NOT_CONNECTED', 'Pi 投研服务尚未接入'),
+      'agent.run.get': notConnected('AGENT_NOT_CONNECTED', '研究任务接口尚未接入'),
+      'agent.run.cancel': notConnected('AGENT_NOT_CONNECTED', '研究任务接口尚未接入'),
+      'research.report.get': notConnected('AGENT_NOT_CONNECTED', '证据报告接口尚未接入'),
+      'strategy.draft.create': notConnected('AGENT_NOT_CONNECTED', '策略草案接口尚未接入'),
+      'strategy.draft.confirm': notConnected('AGENT_NOT_CONNECTED', '策略确认接口尚未接入'),
+      'backtest.job.create': notConnected('BACKTEST_NOT_CONNECTED', 'Python 回测任务接口尚未接入'),
+      'backtest.job.get': notConnected('BACKTEST_NOT_CONNECTED', 'Python 回测任务接口尚未接入'),
+      'backtest.job.cancel': notConnected('BACKTEST_NOT_CONNECTED', 'Python 回测任务接口尚未接入'),
+      'backtest.experiment.get': notConnected('BACKTEST_NOT_CONNECTED', '回测实验区接口尚未接入'),
+      'backtest.notebook.download': notConnected('BACKTEST_NOT_CONNECTED', 'Notebook 导出接口尚未接入')
     };
   }
 
@@ -134,7 +152,25 @@
       aiScreenerParse: 'ai.screener.parse',
       aiFactorGenerate: 'ai.factor.generate',
       aiAgentCreate: 'ai.agent.create',
-      aiResearchAsk: 'ai.research.ask'
+      aiResearchAsk: 'ai.research.ask',
+      agentSessionCreate: 'agent.session.create',
+      agentSessionList: 'agent.session.list',
+      agentSessionGet: 'agent.session.get',
+      agentModelsList: 'agent.models.list',
+      agentConfigGet: 'agent.config.get',
+      agentConfigSave: 'agent.config.save',
+      agentConfigTest: 'agent.config.test',
+      agentMessageSend: 'agent.message.send',
+      agentRunGet: 'agent.run.get',
+      agentRunCancel: 'agent.run.cancel',
+      researchReportGet: 'research.report.get',
+      strategyDraftCreate: 'strategy.draft.create',
+      strategyDraftConfirm: 'strategy.draft.confirm',
+      backtestJobCreate: 'backtest.job.create',
+      backtestJobGet: 'backtest.job.get',
+      backtestJobCancel: 'backtest.job.cancel',
+      backtestExperimentGet: 'backtest.experiment.get',
+      backtestNotebookDownload: 'backtest.notebook.download'
     },
 
     configure: function (next) {

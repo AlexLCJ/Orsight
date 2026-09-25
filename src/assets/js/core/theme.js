@@ -9,7 +9,7 @@
     KEY: 'ta-theme',
 
     current: function () {
-      return document.documentElement.getAttribute('data-theme') || 'dark';
+      return document.documentElement.getAttribute('data-theme') || 'light';
     },
 
     apply: function (t) {
@@ -25,11 +25,8 @@
     },
 
     init: function () {
-      var saved = TA.store.get('settings').theme;
-      if (!saved) {
-        saved = global.matchMedia && global.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-      }
-      Theme.apply(saved);
+      // 每次打开 Demo 都以浅色开始；本次浏览仍可手动切换深色。
+      Theme.apply('light');
 
       var btn = TA.$('#themeToggle');
       if (btn) btn.addEventListener('click', function () {

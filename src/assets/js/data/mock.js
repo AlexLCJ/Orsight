@@ -524,91 +524,6 @@
     return list.filter(function (b) { return b.id === id; })[0] || list[0];
   };
 
-  /* =============== Agent =============== */
-  mock.agents = function () {
-    return [
-      {
-        id: 'ag_1', name: '稳健配置小助手', style: '稳健', status: 'on',
-        desc: '以低波动 + 高股息为主，控制回撤优先',
-        avatar: '稳', pool: '沪深300', holdCount: 8, freq: '周',
-        ret: 12.4, mdd: -7.8, winRate: 58.3, decisions: 46,
-        risk: { single: 12, industry: 30, stop: 10, dayLoss: 3, cash: 20, maxTrade: 3 },
-        factors: ['高股息稳健', '低波动优选', '高 ROE 质量'],
-        created: '2026-08-01'
-      },
-      {
-        id: 'ag_2', name: '趋势跟踪猎手', style: '进攻', status: 'on',
-        desc: '跟随 60 日趋势，突破加仓、破位离场',
-        avatar: '趋', pool: '全市场', holdCount: 6, freq: '日',
-        ret: 26.8, mdd: -19.2, winRate: 47.6, decisions: 128,
-        risk: { single: 20, industry: 40, stop: 8, dayLoss: 5, cash: 10, maxTrade: 6 },
-        factors: ['60 日趋势强度', '20 日动量', '换手活跃度'],
-        created: '2026-07-15'
-      },
-      {
-        id: 'ag_3', name: '研报驱动研究员', style: '均衡', status: 'off',
-        desc: '跟踪机构上调评级与业绩超预期',
-        avatar: '研', pool: '中证800', holdCount: 10, freq: '周',
-        ret: 8.2, mdd: -12.1, winRate: 52.4, decisions: 34,
-        risk: { single: 15, industry: 35, stop: 12, dayLoss: 4, cash: 15, maxTrade: 4 },
-        factors: ['研报情绪升温', '净利超预期'],
-        created: '2026-08-20'
-      }
-    ];
-  };
-
-  mock.agentSquare = function () {
-    return [
-      { id: 'as1', name: '稳健配置', icon: 'shield', style: '稳健', ret: 12.4, mdd: -7.8, win: 58.3, users: 3210, desc: '低波动 + 高股息，控制回撤优先', fit: '没时间盯盘、希望睡得着' },
-      { id: 'as2', name: '趋势跟踪', icon: 'trendingUp', style: '进攻', ret: 26.8, mdd: -19.2, win: 47.6, users: 2480, desc: '跟随 60 日趋势，突破加仓、破位离场', fit: '能承受波动、追求弹性' },
-      { id: 'as3', name: '价值挖掘', icon: 'award', style: '均衡', ret: 15.1, mdd: -14.6, win: 54.2, users: 1870, desc: '低估值 + 高质量，长期持有', fit: '认可基本面投资' },
-      { id: 'as4', name: '研报驱动', icon: 'fileText', style: '均衡', ret: 8.2, mdd: -12.1, win: 52.4, users: 960, desc: '跟踪机构上调评级与业绩超预期', fit: '相信机构研究价值' },
-      { id: 'as5', name: '网格交易', icon: 'grid', style: '稳健', ret: 7.4, mdd: -6.2, win: 61.5, users: 1420, desc: '震荡市高抛低吸，自动加減仓', fit: '标的长期横盘震荡' },
-      { id: 'as6', name: '超跌反弹', icon: 'zap', style: '博弈', ret: -4.2, mdd: -22.1, win: 41.8, users: 720, desc: '连续下跌后放量止跌买入', fit: '高风险偏好（当前表现不佳）' }
-    ];
-  };
-
-  mock.decisions = function (agentId) {
-    var rnd = TA.rand(TA.hash(agentId || 'ag_1'));
-    var pool = mock.stocks();
-    var actions = ['买入', '卖出', '观望', '加仓', '减仓'];
-    var reasons = [
-      '60 日均线向上，趋势得分 82，风控放行',
-      '信号打分 41 分，低于阈值 60，继续观察',
-      '主力资金连续 3 日净流入，量能配合',
-      '触发止盈规则（+20%），按纪律减仓一半',
-      '行业集中度超限（电子 38% > 30%），本次不买入',
-      '股价跌破 10 日均线，触发卖出条件',
-      '回踩 20 日均线且缩量，符合买入形态'
-    ];
-    var out = [];
-    for (var i = 0; i < 24; i++) {
-      var s = pool[Math.floor(rnd() * pool.length)];
-      var act = actions[Math.floor(rnd() * actions.length)];
-      out.push({
-        id: 'dc_' + i,
-        time: '2026-09-0' + (1 + Math.floor(rnd() * 7)) + ' ' + (9 + Math.floor(rnd() * 6)) + ':' + String(Math.floor(rnd() * 60)).padStart(2, '0'),
-        trigger: ['定时巡检', '价格异动', '信号触发', '风控触发', '手动问询'][Math.floor(rnd() * 5)],
-        code: s.code, name: s.name,
-        action: act,
-        score: Math.round(rnd() * 100),
-        passed: rnd() > .35,
-        reason: reasons[Math.floor(rnd() * reasons.length)],
-        risk: rnd() > .3 ? '通过' : '拦截：' + ['单票超限', '行业集中度', '当日亏损上限', '现金比例不足'][Math.floor(rnd() * 4)],
-        evidence: {
-          data: ['日线行情', '资金流', '财务指标', '研报情绪'].slice(0, Math.floor(rnd() * 3) + 2),
-          signals: [
-            { name: '20 日动量', v: Math.round(rnd() * 100) },
-            { name: '资金流入', v: Math.round(rnd() * 100) },
-            { name: '质量评分', v: Math.round(rnd() * 100) },
-            { name: '估值分位', v: Math.round(rnd() * 100) }
-          ]
-        }
-      });
-    }
-    return out;
-  };
-
   /* =============== 预警 / 通知 =============== */
   mock.alerts = function () {
     return [
@@ -623,7 +538,7 @@
   mock.notifications = function () {
     return [
       { id: 'n1', type: 'alert', title: '宁德时代 触发预警', desc: '日跌幅 -3.42%，低于你设置的 -3%', time: '2026-09-07 10:24', read: false },
-      { id: 'n2', type: 'agent', title: '趋势跟踪猎手 完成决策', desc: '对 6 只标的完成巡检，产生 2 条买入建议', time: '2026-09-07 09:30', read: false },
+      { id: 'n2', type: 'agent', title: '投研智能助手功能规划', desc: '自然语言投研与证据报告尚待接入，当前为 Demo 展示', time: '2026-09-07 09:30', read: false },
       { id: 'n3', type: 'backtest', title: '回测任务完成', desc: '「回踩均线买入法 · 第 12 次」已生成报告', time: '2026-09-06 10:15', read: false },
       { id: 'n4', type: 'report', title: '你关注的白酒行业 新增 4 篇研报', desc: '其中 2 篇上调评级', time: '2026-09-06 08:00', read: true },
       { id: 'n5', type: 'system', title: '额度提醒', desc: '本月 AI 额度已使用 128 / 1000', time: '2026-09-05 20:11', read: true }
@@ -682,7 +597,7 @@
         amount: +(qty * price).toFixed(2),
         fee: +(qty * price * 0.00025 + (side === '卖出' ? qty * price * 0.001 : 0)).toFixed(2),
         status: ['已成交', '已成交', '已成交', '已撤单'][Math.floor(rnd() * 4)],
-        from: ['手动', 'Agent · 趋势跟踪猎手', '策略 · 回踩均线买入法'][Math.floor(rnd() * 3)]
+        from: ['手动', '策略 · 回踩均线买入法'][Math.floor(rnd() * 2)]
       });
     }
     return out.sort(function (a, b) { return a.time < b.time ? 1 : -1; });

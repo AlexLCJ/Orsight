@@ -71,12 +71,11 @@
     },
     {
       key: 'agent', name: 'Agent', icon: 'bot', defaultPath: '/agent',
-      groups: [{ label: '策略助理 · 进阶', items: [
-        { id: 'agentSquare', name: 'Agent 广场', icon: 'grid', path: '/agent' },
-        { id: 'agentCreate', name: '创建 Agent', icon: 'plus', path: '/agent/create', tag: 'AI' },
-        { id: 'agentDetail', name: '配置面板', icon: 'sliders', path: '/agent/config/ag_1', hide: true },
-        { id: 'agentDecisions', name: '决策流水', icon: 'list', path: '/agent/decisions/ag_1' },
-        { id: 'agentPerf', name: '表现追踪', icon: 'trendingUp', path: '/agent/performance/ag_1' }
+      groups: [{ label: 'AI 投研', items: [
+        { id: 'agentAssistant', name: '投研智能助手', icon: 'message', path: '/agent', tag: 'AI' },
+        { id: 'agentPlugins', name: 'Agent 插件', icon: 'tool', path: '/agent/plugins' },
+        { id: 'agentDecisions', name: '决策流水', icon: 'list', path: '/agent/decisions' },
+        { id: 'agentPerformance', name: '表现追踪', icon: 'barChart', path: '/agent/performance' }
       ] }]
     },
     {
@@ -303,7 +302,7 @@
       TA.ui.closeDropdown();
       var pages = allItems();
       TA.ui.modal({
-        title: '',
+        title: '全局搜索',
         size: 'lg',
         body:
           '<div style="position:relative;margin-bottom:10px">' +
