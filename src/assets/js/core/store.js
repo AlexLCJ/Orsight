@@ -31,7 +31,6 @@
     strategies: function () { return TA.mock.strategies(); },
     myFactors: function () { return TA.mock.myFactors(); },
     backtests: function () { return TA.mock.backtests(); },
-    agents: function () { return TA.mock.agents(); },
     alerts: function () { return TA.mock.alerts(); },
     notifications: function () { return TA.mock.notifications(); },
     account: function () { return TA.mock.account(); },
@@ -40,7 +39,7 @@
     recent: function () { return []; },
     settings: function () {
       return {
-        theme: 'dark', market: 'A',
+        theme: 'light', market: 'A',
         notify: { site: true, mail: true, wechat: false, alert: true, agent: true, report: false },
         quota: { used: 128, total: 1000 }
       };
@@ -100,16 +99,21 @@
     backtests: function () { return Store.get('backtests'); },
     saveBacktests: function (v) { return Store.set('backtests', v); },
 
-    /** Agent */
-    agents: function () { return Store.get('agents'); },
-    saveAgents: function (v) { return Store.set('agents', v); },
-
     /** 预警 */
     alerts: function () { return Store.get('alerts'); },
     saveAlerts: function (v) { return Store.set('alerts', v); },
 
     /** 通知 */
-    notifications: function () { return Store.get('notifications'); },
+    notifications: function () {
+      var list = Store.get('notifications');
+      return (Array.isArray(list) ? list : []).map(function (n) {
+        if (n.id !== 'n2' || n.title !== '趋势跟踪猎手 完成决策') return n;
+        return Object.assign({}, n, {
+          title: '投研智能助手功能规划',
+          desc: '自然语言投研与证据报告尚待接入，当前为 Demo 展示'
+        });
+      });
+    },
     saveNotifications: function (v) { return Store.set('notifications', v); },
 
     /** 模拟盘账户 */

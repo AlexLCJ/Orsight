@@ -54,11 +54,16 @@
   R.add('/backtest/compare', h(P.backtestCompare), { module: 'backtest', nav: 'backtestCompare', title: '策略对比' });
 
   /* ---------------- Agent ---------------- */
-  R.add('/agent', h(P.agentSquare), { module: 'agent', nav: 'agentSquare', title: 'Agent 广场' });
-  R.add('/agent/create', h(P.agentCreate), { module: 'agent', nav: 'agentCreate', title: '创建 Agent' });
-  R.add('/agent/config/:id', h(P.agentConfig), { module: 'agent', nav: 'agentDetail', title: 'Agent 配置' });
+  R.add('/agent', h(P.agentAssistant), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
+  R.add('/agent/config', h(P.agentConfig), { module: 'agent', nav: 'agentAssistant', title: 'AI 配置' });
+  R.add('/agent/plugins', h(P.agentPlugins), { module: 'agent', nav: 'agentPlugins', title: 'Agent 插件' });
+  R.add('/agent/decisions', h(P.agentDecisions), { module: 'agent', nav: 'agentDecisions', title: '决策流水' });
+  R.add('/agent/performance', h(P.agentPerformance), { module: 'agent', nav: 'agentPerformance', title: '表现追踪' });
+  // 旧 Demo 收藏链接保留可达，但不再展示交易 Agent 创建与配置流程。
+  R.add('/agent/create', h(P.agentAssistant), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
+  R.add('/agent/config/:id', h(P.agentLegacy), { module: 'agent', nav: 'agentAssistant', title: 'Agent 入口已调整' });
   R.add('/agent/decisions/:id', h(P.agentDecisions), { module: 'agent', nav: 'agentDecisions', title: '决策流水' });
-  R.add('/agent/performance/:id', h(P.agentPerf), { module: 'agent', nav: 'agentPerf', title: '表现追踪' });
+  R.add('/agent/performance/:id', h(P.agentPerformance), { module: 'agent', nav: 'agentPerformance', title: '表现追踪' });
 
   /* ---------------- 模拟跟踪 ---------------- */
   R.add('/trade', h(P.tradeAccount), { module: 'tracking', nav: 'tradeAccount', title: '模拟跟踪总览' });

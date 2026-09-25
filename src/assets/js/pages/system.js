@@ -75,7 +75,7 @@
             ];
             var ev = [
               ['alert', '行情预警触发', '价格突破 / 涨跌幅 / 金叉死叉 / 量能异动'],
-              ['agent', 'Agent 决策', 'Agent 完成一次巡检或产生建议'],
+              ['agent', '投研任务', '投研助手完成研究或需要你补充信息'],
               ['report', '研报更新', '关注的股票 / 行业有新研报']
             ];
             body.innerHTML =
@@ -106,27 +106,27 @@
             var q = st.quota;
             var usedPct = Math.min(100, Math.round(q.used / q.total * 100));
             body.innerHTML =
-              '<div class="sy-quota-head"><div><div class="sy-sec-label">本月 AI 额度</div>' +
-                '<div class="text-sm muted">已用 ' + q.used + ' / ' + q.total + ' 点 · ' + usedPct + '%</div></div>' +
+              '<div class="sy-quota-head"><div><div class="sy-sec-label">本月 AI 额度 · 演示</div>' +
+                '<div class="text-sm muted">演示用量 ' + q.used + ' / ' + q.total + ' 点 · ' + usedPct + '%</div></div>' +
                 '<span class="tag ' + (usedPct > 80 ? 'red' : (usedPct > 50 ? 'warn' : 'green')) + '">' +
                   (usedPct > 80 ? '即将用尽' : (usedPct > 50 ? '正常' : '充足')) + '</span></div>' +
               '<div class="progress mt12"><div class="bar ' + (usedPct > 80 ? 'bad' : (usedPct > 50 ? 'warn' : '')) + '" style="width:' + usedPct + '%"></div></div>' +
               '<div class="notice mt16"><span class="n-icon">' + TA.icon('zap') + '</span>' +
-                '<div>每个 AI 任务开始前会<b>预估消耗并请你确认</b>；任务中断按实际消耗扣减，月度上限可在到期前调整。</div></div>' +
+                '<div>额度数字是 Demo 展示。未来接入模型 API 后，才会按实际调用记录用量，并在长任务前显示费用估计。</div></div>' +
               '<div class="sy-quota-head mt20"><div class="sy-sec-label">数据说明</div></div>' +
               '<div class="text-sm muted" style="line-height:2">' +
-                '行情：免费准实时源（延迟 1~3 秒），界面已标注延迟<br>' +
-                '研报：东方财富研报接口，全文 PDF 可下载（待接入）<br>' +
-                '回测：本地模拟引擎，结果仅供演示<br>' +
-                '安全：API Key 加密存储；不存储任何券商交易凭据</div>';
+                '行情：当前为 Demo 模拟数据，真实数据源待接入<br>' +
+                '研报：当前为 Demo 模拟数据，授权资料检索待接入<br>' +
+                '回测：当前为本地演示结果，Python 真实执行待接入<br>' +
+                '安全：当前未接入模型 API Key，也不连接券商账户</div>';
           } else {
             body.innerHTML =
               '<div class="text-sm" style="line-height:2.1">' +
                 '<b>TradingAssistant</b> · 前端交互原型 v0.1<br>' +
-                '<span class="muted">不用写一行代码，就能看盘、选股、定义策略、回测验证。</span></div>' +
+                '<span class="muted">完整投资 Web 工作台，以自然语言投研助手为重点；当前展示前端 Demo。</span></div>' +
               '<div class="notice danger mt16"><span class="n-icon">' + TA.icon('alert') + '</span>' +
-                '<div><b>重要声明</b>：本产品所有内容（含 AI 输出、回测结果、Agent 决策）均<b>不构成投资建议</b>；' +
-                '历史数据不代表未来表现；市场有风险，投资需谨慎。AI 生成内容均标注来源。</div></div>' +
+                '<div><b>重要声明</b>：本产品所有内容（含 AI 投研输出、回测结果）均<b>不构成投资建议</b>；' +
+                '当前 Demo 数据和报告仅供界面演示；市场有风险，投资需谨慎。</div></div>' +
               '<div class="row gap8 mt16">' +
                 '<button class="btn btn-default btn-sm" id="resetData">' + TA.icon('rotate') + '重置演示数据</button>' +
               '</div>';
@@ -184,11 +184,11 @@
 
     // FAQ
     var FAQ = [
-      ['回测收益很高，是不是就能赚钱了？', '不一定。回测是对历史的模拟，存在过拟合与运气成分——这正是「可信度体检」存在的原因。分数低的结果不要上真钱；分数高也建议先跑模拟盘。'],
-      ['AI 会不会替我乱买股票？', '不会。产品的原则是「手动定义优先，AI 只做辅助」：AI 给的每个结果都能看到理由和出处，你可以改、可以推翻；Agent 出手前必须先通过你配置的风控规则。'],
-      ['行情数据是实时的吗？', '不是。使用免费公开行情源，延迟约 1~3 秒，界面上会标注延迟时长。我们不会冒充实时数据。'],
+      ['回测收益很高，是不是就能赚钱了？', '不能这样判断。当前 Demo 的回测报告只是界面演示，不是真实 Python 计算。以后接入真实回测，也要核对数据区间、费用、过拟合和样本外表现。'],
+      ['AI 会不会替我买股票？', '不会。投研助手帮助整理问题、查找证据和形成策略草案；规则需要你确认，历史验证交给回测模块。本产品不通过 Agent 执行真实下单。'],
+      ['行情数据是实时的吗？', '不是。当前页面使用 Demo 模拟数据，真实行情源尚未接入。以后接入时会标明数据来源、时间和延迟。'],
       ['可以做实盘交易吗？', '不做。出于合规考虑，产品止步于模拟盘；你确认策略后，自行在券商 App 下单。'],
-      ['我的数据安全吗？', 'API Key 加密存储，不存储任何券商交易凭据。当前原型所有数据保存在你自己的浏览器本地。']
+      ['我的数据存在哪里？', '当前 Demo 中的自选、策略和研究提交记录保存在你自己的浏览器本地；还没有接入模型 API Key 或券商账户。']
     ];
     html += '<div class="card"><div class="card-head"><span class="ct">常见问题</span></div>' +
       '<div class="card-body"><div class="accordion">' +
@@ -308,7 +308,7 @@
               '</div>' +
               (n.read ? '' : '<span class="nt-unread-dot"></span>') +
             '</div>';
-          }).join('') : TA.ui.empty({ icon: 'inbox', title: '没有通知', desc: '新的预警、Agent 决策和研报更新会出现在这里。' });
+          }).join('') : TA.ui.empty({ icon: 'inbox', title: '没有通知', desc: '新的预警、投研任务和研报更新会出现在这里。' });
         }
         render();
 
