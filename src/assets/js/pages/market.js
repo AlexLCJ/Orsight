@@ -524,10 +524,16 @@
               return '<button class="chip ' + (chartState.inds[i[0]] ? 'active' : '') + '" data-ind="' + i[0] + '">' + i[1] + '</button>';
             }).join('') +
           '</div>' +
+          '<span class="spacer"></span>' +
+          '<button class="btn btn-default btn-sm" id="klineZoomOut" type="button" aria-label="缩小K线" title="缩小">−</button>' +
+          '<button class="btn btn-default btn-sm" id="klineZoomIn" type="button" aria-label="放大K线" title="放大">+</button>' +
+          '<button class="btn btn-ghost btn-sm" id="klineReset" type="button" title="回到最新日期并恢复默认缩放">重置</button>' +
         '</div>' +
       '</div>' +
       '<div class="card-body">' +
+        '<div class="text-xs muted mb8" id="klineRange" aria-live="polite"></div>' +
         '<div id="klineBox" style="height:340px"></div>' +
+        '<div class="text-xs muted mt8">按住图表左右拖动查看历史；滚轮或右上角按钮缩放</div>' +
         '<div id="indBox" style="display:none;margin-top:8px"></div>' +
       '</div></div>';
 
@@ -607,7 +613,6 @@
             '</div>' +
             '<div class="row gap8" style="margin-left:12px">' +
               '<span class="tag ' + (r.rating === '买入' ? 'red' : (r.rating === '增持' ? 'warn' : 'gray')) + '">' + r.rating + '</span>' +
-              '<button class="btn btn-default btn-sm" data-sum="' + r.id + '">AI 速读</button>' +
             '</div></div>';
         }).join('') +
         '<div class="mt12"><a class="btn btn-ghost btn-sm" href="#/research">查看全部研报' + TA.icon('chevronRight') + '</a></div>',
@@ -623,24 +628,57 @@
       html: html,
       mount: function (root) {
         TA.store.pushRecent({ id: s.code, name: s.name });
+        var defaultBars = { '日': 120, '周': 80, '月': 36, '分钟': 80 };
+        var views = {}, fullData = {};
+
+        function seriesFor(period) {
+          if (!fullData[period]) fullData[period] = TA.mock.kline(code, 10000, period);
+          return fullData[period];
+        }
+        function viewFor(period) {
+          if (!views[period]) {
+            var total = seriesFor(period).length;
+            views[period] = { size: Math.min(defaultBars[period], total), end: total };
+          }
+          return views[period];
+        }
+        function panK(bars) {
+          var period = chartState.period, view = viewFor(period), total = seriesFor(period).length;
+          var end = TA.clamp(view.end + bars, view.size, total);
+          if (end !== view.end) { view.end = end; drawK(); }
+        }
+        function zoomK(direction, fraction) {
+          var period = chartState.period, view = viewFor(period), total = seriesFor(period).length;
+          var size = TA.clamp(Math.round(view.size * (direction > 0 ? .8 : 1.25)), 16, total);
+          if (size === view.size) return;
+          fraction = fraction === undefined ? .5 : fraction;
+          var anchor = view.end - view.size + view.size * fraction;
+          view.size = size;
+          view.end = TA.clamp(Math.round(anchor + size * (1 - fraction)), size, total);
+          drawK();
+        }
 
         function drawK() {
-          var days = chartState.period === '分钟' ? 60 : 120;
-          var data = TA.mock.kline(code, days, chartState.period);
+          var all = seriesFor(chartState.period), view = viewFor(chartState.period);
+          var start = view.end - view.size;
+          var data = all.slice(start, view.end);
+          root.querySelector('#klineRange').textContent = '演示数据 · ' + data[0].d + ' — ' + data[data.length - 1].d + ' · ' + data.length + ' 根' +
+            (chartState.period === '分钟' ? '分钟' : chartState.period) + '线';
           var overlays = [];
           if (chartState.inds.ma) {
-            overlays.push({ type: 'ma', n: 5, color: '#F2B137' });
-            overlays.push({ type: 'ma', n: 10, color: '#3978EB' });
-            overlays.push({ type: 'ma', n: 20, color: '#7B61FF' });
+            overlays.push({ values: MA(all, 5).slice(start, view.end), color: '#F2B137' });
+            overlays.push({ values: MA(all, 10).slice(start, view.end), color: '#3978EB' });
+            overlays.push({ values: MA(all, 20).slice(start, view.end), color: '#7B61FF' });
           }
           if (chartState.inds.boll) {
-            var boll = BOLL(data, 20, 2);
-            overlays.push({ values: boll.up, color: '#D96BB0', dash: true });
-            overlays.push({ values: boll.mid, color: '#00A6A7' });
-            overlays.push({ values: boll.low, color: '#D96BB0', dash: true });
+            var boll = BOLL(all, 20, 2);
+            overlays.push({ values: boll.up.slice(start, view.end), color: '#D96BB0', dash: true });
+            overlays.push({ values: boll.mid.slice(start, view.end), color: '#00A6A7' });
+            overlays.push({ values: boll.low.slice(start, view.end), color: '#D96BB0', dash: true });
           }
           TA.charts.kline(root.querySelector('#klineBox'), {
-            data: data, height: 340, volume: chartState.inds.vol, overlays: overlays
+            data: data, height: 340, volume: chartState.inds.vol, overlays: overlays,
+            previousClose: start ? all[start - 1].c : null, onPan: panK, onZoom: zoomK
           });
 
           var indBox = root.querySelector('#indBox');
@@ -648,29 +686,29 @@
           var indCount = (chartState.inds.macd ? 1 : 0) + (chartState.inds.rsi ? 1 : 0) + (chartState.inds.kdj ? 1 : 0);
           indBox.style.display = indCount ? 'block' : 'none';
           if (chartState.inds.macd) {
-            var mc = MACD(data);
+            var mc = MACD(all);
             indBox.innerHTML += '<div class="text-xs muted mb4">MACD（12,26,9）</div><div class="ib-macd" style="height:96px;margin-bottom:16px"></div>';
             TA.charts.line(indBox.querySelector('.ib-macd'), {
               height: 96,
               series: [
-                { name: 'DIF', data: mc.dif, color: '#3978EB' },
-                { name: 'DEA', data: mc.dea, color: '#F2B137' },
-                { name: 'MACD', data: mc.macd, color: 'var(--up)' }
+                { name: 'DIF', data: mc.dif.slice(start, view.end), color: '#3978EB' },
+                { name: 'DEA', data: mc.dea.slice(start, view.end), color: '#F2B137' },
+                { name: 'MACD', data: mc.macd.slice(start, view.end), color: 'var(--up)' }
               ],
-              labels: data.map(function (d) { return d.d; }), yZero: true
+              labels: data.map(function (d) { return d.label || d.d; }), yZero: true
             });
           }
           if (chartState.inds.rsi) {
-            var rs = RSI(data, 14);
+            var rs = RSI(all, 14);
             indBox.innerHTML += '<div class="text-xs muted mb4">RSI（14）</div><div class="ib-rsi" style="height:96px;margin-bottom:16px"></div>';
             TA.charts.line(indBox.querySelector('.ib-rsi'), {
-              height: 96, series: [{ name: 'RSI', data: rs, color: '#7B61FF' }],
-              labels: data.map(function (d) { return d.d; }),
+              height: 96, series: [{ name: 'RSI', data: rs.slice(start, view.end), color: '#7B61FF' }],
+              labels: data.map(function (d) { return d.label || d.d; }),
               baseline: 70
             });
           }
           if (chartState.inds.kdj) {
-            var kd = KDJ(data, 9);
+            var kd = KDJ(all, 9).slice(start, view.end);
             indBox.innerHTML += '<div class="text-xs muted mb4">KDJ（9,3,3）</div><div class="ib-kdj" style="height:96px"></div>';
             TA.charts.line(indBox.querySelector('.ib-kdj'), {
               height: 96,
@@ -679,7 +717,7 @@
                 { name: 'D', data: kd.map(function (x) { return x && x.d; }), color: '#F2B137' },
                 { name: 'J', data: kd.map(function (x) { return x && x.j; }), color: '#D96BB0' }
               ],
-              labels: data.map(function (d) { return d.d; })
+              labels: data.map(function (d) { return d.label || d.d; })
             });
           }
         }
@@ -745,6 +783,13 @@
         TA.on(root, 'click', '#periodSeg button', function (e, t) {
           chartState.period = t.getAttribute('data-p');
           root.querySelectorAll('#periodSeg button').forEach(function (b) { b.classList.toggle('active', b === t); });
+          drawK();
+        });
+        root.querySelector('#klineZoomIn').addEventListener('click', function () { zoomK(1); });
+        root.querySelector('#klineZoomOut').addEventListener('click', function () { zoomK(-1); });
+        root.querySelector('#klineReset').addEventListener('click', function () {
+          var total = seriesFor(chartState.period).length;
+          views[chartState.period] = { size: Math.min(defaultBars[chartState.period], total), end: total };
           drawK();
         });
         TA.on(root, 'click', '#indToggles button', function (e, t) {

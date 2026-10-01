@@ -116,7 +116,6 @@
         '<div class="page-sub">全程点选，不用写代码 · 条件改动即时预览命中数</div>' +
       '</div><div class="page-actions">' +
         '<a class="btn btn-default" href="#/screener/templates">' + TA.icon('layers') + '模板库</a>' +
-        '<a class="btn btn-default" href="#/screener/ai">' + TA.icon('message') + '说话选股</a>' +
         '<button class="btn btn-default" id="saveCond">' + TA.icon('save') + '保存条件</button>' +
         '<button class="btn btn-primary" id="runScreen">' + TA.icon('play') + '运行选股</button>' +
       '</div></div>';

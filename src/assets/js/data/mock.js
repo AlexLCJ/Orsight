@@ -208,31 +208,74 @@
   };
 
   /* =============== K 线 =============== */
+  function klineDate(date) {
+    return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+  }
+  function shortKlineDate(date) { return (date.getMonth() + 1) + '/' + date.getDate(); }
+  function aggregateKline(daily, period) {
+    var result = [], group = null, key = '';
+    daily.forEach(function (bar) {
+      var date = new Date(bar.date + 'T12:00:00');
+      var monday = new Date(date);
+      monday.setDate(date.getDate() - (date.getDay() + 6) % 7);
+      var nextKey = period === '周' ? klineDate(monday) : date.getFullYear() + '-' + (date.getMonth() + 1);
+      if (nextKey !== key) {
+        if (group) result.push(group);
+        key = nextKey;
+        group = { d: '', label: '', date: bar.date, firstDate: bar.date, o: bar.o, h: bar.h, l: bar.l, c: bar.c, v: 0 };
+      }
+      group.h = Math.max(group.h, bar.h);
+      group.l = Math.min(group.l, bar.l);
+      group.c = bar.c;
+      group.v += bar.v;
+      group.date = bar.date;
+      group.label = period === '周' ? shortKlineDate(date) : date.getFullYear() + '/' + (date.getMonth() + 1);
+      group.d = period === '周' ? group.firstDate + ' ~ ' + group.date : date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0');
+    });
+    if (group) result.push(group);
+    return result;
+  }
   mock.kline = function (code, days, period) {
-    days = days || 120;
-    var seed = TA.hash(code + (period || 'd'));
-    var rnd = TA.rand(seed);
+    period = period || '日';
+    var today = klineDate(new Date());
+    var cacheKey = code + ':' + period + ':' + today;
+    mock._klineCache = mock._klineCache || {};
+    if (mock._klineCache[cacheKey]) return mock._klineCache[cacheKey].slice(-(days || 120));
+    var rnd = TA.rand(TA.hash(code + (period === '分钟' ? ':minute' : ':daily')));
     var s = mock.stock(code);
-    // 反向游走：从现价倒推，保证最后一根蜡烛自然落在现价，避免人为跳空
+    var dates = TA.tradeDays(period === '分钟' ? 5 : 1000);
+    var timestamps = [];
+    if (period === '分钟') dates.forEach(function (date) {
+      for (var i = 0; i < 240; i++) {
+        var minutes = i < 120 ? 571 + i : 781 + i - 120;
+        timestamps.push({ date: date, time: String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0') });
+      }
+    });
+    // 从当前模拟价格向前生成完整历史，缩放与拖动只切片，不再重新随机生成。
     var closes = [], p = s.price;
-    for (var i = 0; i < days; i++) {
+    for (var i = 0; i < (period === '分钟' ? timestamps.length : dates.length); i++) {
       closes.unshift(p);
-      p = p / (1 + (rnd() - .48) * .035);
+      p = p / (1 + (rnd() - .48) * (period === '分钟' ? .003 : .035));
     }
     var out = [];
-    var dates = TA.tradeDays(days);
-    for (var j = 0; j < days; j++) {
+    for (var j = 0; j < closes.length; j++) {
       var close = closes[j];
       var open = j > 0 ? closes[j - 1] : close / (1 + (rnd() - .5) * .01);
-      var high = Math.max(open, close) * (1 + rnd() * .016);
-      var low = Math.min(open, close) * (1 - rnd() * .016);
-      var vol = Math.round((0.4 + rnd() * 2.2) * 1e7);
+      var high = Math.max(open, close) * (1 + rnd() * (period === '分钟' ? .0015 : .016));
+      var low = Math.min(open, close) * (1 - rnd() * (period === '分钟' ? .0015 : .016));
+      var vol = Math.round((0.4 + rnd() * 2.2) * (period === '分钟' ? 5e4 : 1e7));
+      var day = period === '分钟' ? timestamps[j].date : dates[j];
+      var dayText = klineDate(day);
       out.push({
-        d: (dates[j].getMonth() + 1) + '/' + dates[j].getDate(),
+        d: period === '分钟' ? dayText + ' ' + timestamps[j].time : dayText,
+        label: period === '分钟' ? shortKlineDate(day) + ' ' + timestamps[j].time : shortKlineDate(day),
+        date: dayText,
         o: +open.toFixed(2), h: +high.toFixed(2), l: +low.toFixed(2), c: +close.toFixed(2), v: vol
       });
     }
-    return out;
+    if (period === '周' || period === '月') out = aggregateKline(out, period);
+    mock._klineCache[cacheKey] = out;
+    return out.slice(-(days || 120));
   };
 
   /** 指数/净值曲线：返回数字数组 */

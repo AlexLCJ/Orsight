@@ -39,7 +39,6 @@
       head('研报中心',
         '券商研报聚合 · ' + all.length + ' 篇 · 数据源：东方财富研报接口（未接入，本地演示数据）',
         '<a class="btn btn-default" href="#/research/news">' + TA.icon('newspaper') + '新闻舆情</a>' +
-        '<a class="btn btn-default" href="#/research/qa">' + TA.icon('message') + '智能问答</a>' +
         '<a class="btn btn-primary" href="#/research/follows">' + TA.icon('bookmark') + '我的关注</a>');
 
     html += '<div class="rs-filter-bar">' +
@@ -95,7 +94,6 @@
                 '<div class="rs-rp-target"><div class="k">目标价</div><div class="v">' + fmt.num(r.target) + '</div></div>' +
                 ratingTag(r.rating) +
                 '<div class="rs-rp-btns">' +
-                  '<button class="btn btn-soft btn-sm" data-sum="' + r.id + '">AI 速读</button>' +
                   '<button class="btn btn-default btn-sm" data-pdf="' + r.id + '">原文</button>' +
                 '</div>' +
               '</div>' +

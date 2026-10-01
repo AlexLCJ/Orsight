@@ -45,6 +45,10 @@
   function register(el, type, opts) {
     var c = typeof el === 'string' ? document.querySelector(el) : el;
     if (!c) return;
+    registry = registry.filter(function (r) { return document.body.contains(r.el); });
+    for (var i = 0; i < registry.length; i++) {
+      if (registry[i].el === c && registry[i].type === type) { registry[i].opts = opts; return; }
+    }
     registry.push({ el: c, type: type, opts: opts });
   }
   var redraw = TA.debounce(function () {
@@ -259,7 +263,7 @@
         }
         for (var i = 0; i < values.length; i++) {
           if (values[i] === null || values[i] === undefined) continue;
-          d += (d ? 'L' : 'M') + X(i) + ' ' + Y(values[i]) + ' ';
+          d += (d ? 'L' : 'M') + X(i) + ' ' + YC(values[i]) + ' ';
         }
         out += '<path d="' + d + '" fill="none" stroke="' + (ov.color || C.brand) + '" stroke-width="1.3" opacity=".9"' +
           (ov.dash ? ' stroke-dasharray="4 3"' : '') + '/>';
@@ -268,7 +272,7 @@
       // X 轴日期
       var step = Math.max(1, Math.ceil(data.length / 6));
       for (var j = 0; j < data.length; j += step) {
-        out += '<text x="' + X(j) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="' + C.muted + '">' + esc(data[j].d) + '</text>';
+        out += '<text x="' + X(j) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="' + C.muted + '">' + esc(data[j].label || data[j].d) + '</text>';
       }
 
       var hl = '<line class="hl" x1="0" y1="' + pad.t + '" x2="0" y2="' + (pad.t + ih) + '" stroke="' + C.muted + '" stroke-dasharray="3 3" opacity="0"/>';
@@ -276,6 +280,48 @@
 
       b.c.innerHTML = svg(W, H, out);
       register(b.c, 'kline', opts);
+      b.c.__klineOptions = { onPan: opts.onPan, onZoom: opts.onZoom, slotWidth: b.c.clientWidth / data.length };
+      if (!b.c.__klineGesture) {
+        b.c.__klineGesture = { pointerId: null, lastX: 0 };
+        b.c.style.cursor = 'grab';
+        b.c.style.touchAction = 'pan-y';
+        b.c.addEventListener('pointerdown', function (e) {
+          if (e.button !== 0 || !e.target.closest('svg')) return;
+          var gesture = b.c.__klineGesture;
+          gesture.pointerId = e.pointerId;
+          gesture.lastX = e.clientX;
+          b.c.setPointerCapture(e.pointerId);
+          b.c.style.cursor = 'grabbing';
+          e.preventDefault();
+        });
+        b.c.addEventListener('pointermove', function (e) {
+          var gesture = b.c.__klineGesture;
+          if (gesture.pointerId !== e.pointerId) return;
+          var config = b.c.__klineOptions;
+          var slot = Math.max(3, config.slotWidth);
+          var bars = Math.trunc((e.clientX - gesture.lastX) / slot);
+          if (bars && config.onPan) {
+            gesture.lastX += bars * slot;
+            config.onPan(-bars);
+          }
+        });
+        function endDrag(e) {
+          if (b.c.__klineGesture.pointerId !== e.pointerId) return;
+          b.c.__klineGesture.pointerId = null;
+          b.c.style.cursor = 'grab';
+          if (b.c.hasPointerCapture(e.pointerId)) b.c.releasePointerCapture(e.pointerId);
+        }
+        b.c.addEventListener('pointerup', endDrag);
+        b.c.addEventListener('pointercancel', endDrag);
+        b.c.addEventListener('wheel', function (e) {
+          var config = b.c.__klineOptions;
+          if (!config.onZoom) return;
+          e.preventDefault();
+          var rect = b.c.getBoundingClientRect();
+          var fraction = TA.clamp((e.clientX - rect.left - pad.l) / Math.max(1, rect.width - pad.l - pad.r), 0, 1);
+          config.onZoom(e.deltaY < 0 ? 1 : -1, fraction);
+        }, { passive: false });
+      }
 
       var svgEl = b.c.querySelector('svg');
       var line = svgEl.querySelector('.hl');
@@ -292,7 +338,7 @@
           '<div>开 <b>' + k.o.toFixed(2) + '</b>　高 <b>' + k.h.toFixed(2) + '</b></div>' +
           '<div>收 <b class="' + (k.c >= k.o ? 'up' : 'down') + '">' + k.c.toFixed(2) + '</b>　低 <b>' + k.l.toFixed(2) + '</b></div>' +
           '<div style="color:var(--muted)">量 ' + niceNum(k.v) + '　幅 <b class="' + (k.c >= k.o ? 'up' : 'down') + '">' +
-          (((k.c / (data[idx - 1] ? data[idx - 1].c : k.o)) - 1) * 100).toFixed(2) + '%</b></div>';
+          (((k.c / (data[idx - 1] ? data[idx - 1].c : (opts.previousClose || k.o))) - 1) * 100).toFixed(2) + '%</b></div>';
         tip.style.display = 'block';
         tip.style.left = TA.clamp(X(idx) / scale + 14, 4, b.c.clientWidth - tip.offsetWidth - 4) + 'px';
         tip.style.top = '12px';
