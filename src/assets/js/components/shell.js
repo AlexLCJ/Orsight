@@ -21,7 +21,6 @@
       key: 'screener', name: '选股', icon: 'filter', defaultPath: '/screener',
       groups: [{ label: '主观选股', items: [
         { id: 'screener', name: '股票筛选器', icon: 'filter', path: '/screener' },
-        { id: 'aiScreen', name: '说话选股', icon: 'message', path: '/screener/ai', tag: 'AI' },
         { id: 'templates', name: '模板库', icon: 'layers', path: '/screener/templates' },
         { id: 'screenResult', name: '选股结果', icon: 'list', path: '/screener/result', hide: true }
       ] }]
@@ -64,7 +63,6 @@
       groups: [{ label: '因子工坊 · 进阶', items: [
         { id: 'factors', name: '因子库', icon: 'database', path: '/factors' },
         { id: 'factorBuilder', name: '自己定义信号', icon: 'tool', path: '/factors/builder' },
-        { id: 'factorAI', name: 'AI 帮我挖信号', icon: 'sparkles', path: '/factors/ai', tag: 'AI' },
         { id: 'factorCombine', name: '信号组合', icon: 'layers', path: '/factors/combine' },
         { id: 'myFactors', name: '我的因子库', icon: 'bookmark', path: '/factors/mine', badge: 'myFactorCount' }
       ] }]
@@ -73,6 +71,9 @@
       key: 'agent', name: 'Agent', icon: 'bot', defaultPath: '/agent',
       groups: [{ label: 'AI 投研', items: [
         { id: 'agentAssistant', name: '投研智能助手', icon: 'message', path: '/agent', tag: 'AI' },
+        { id: 'agentScreener', name: '说话选股', icon: 'filter', path: '/agent/screener' },
+        { id: 'agentFactors', name: '信号研究', icon: 'flask', path: '/agent/factors' },
+        { id: 'agentResearch', name: '研报问答', icon: 'fileText', path: '/agent/research' },
         { id: 'agentPlugins', name: 'Agent 插件', icon: 'tool', path: '/agent/plugins' },
         { id: 'agentDecisions', name: '决策流水', icon: 'list', path: '/agent/decisions' },
         { id: 'agentPerformance', name: '表现追踪', icon: 'barChart', path: '/agent/performance' }
@@ -83,7 +84,6 @@
       groups: [{ label: '研报与资讯 · 进阶', items: [
         { id: 'researchReports', name: '研报中心', icon: 'fileText', path: '/research' },
         { id: 'researchNews', name: '新闻舆情', icon: 'newspaper', path: '/research/news' },
-        { id: 'researchQA', name: '智能问答', icon: 'message', path: '/research/qa', tag: 'AI' },
         { id: 'researchFollow', name: '我的关注', icon: 'bookmark', path: '/research/follows' }
       ] }]
     }

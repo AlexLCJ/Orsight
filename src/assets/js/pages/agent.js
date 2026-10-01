@@ -12,6 +12,33 @@
     { icon: 'fileText', title: '研究一家公司', text: '帮我研究宁德时代最近的财报和公告，列出主要风险。' },
     { icon: 'sliders', title: '验证投资想法', text: '低估值、高 ROE 的选股方法过去有效吗？先形成规则再回测。' }
   ];
+  var MODES = {
+    screener: {
+      name: '说话选股', label: '描述你的选股想法', placeholder: '例如：找最近放量突破 60 日新高、主力资金流入的股票…',
+      welcome: '想找什么样的股票？', description: '用自然语言描述条件，在这里与 Agent 讨论并确认规则。',
+      examples: [
+        { title: '量价条件', text: '帮我找连续三天缩量下跌后反弹的股票，并说明筛选条件。' },
+        { title: '基本面条件', text: '找市值 500 亿以上、ROE 大于 15% 的股票，并整理成可编辑的筛选规则。' },
+        { title: '股息条件', text: '找股息率超过 4%、市盈率低于 15 倍的银行股。' }
+      ]
+    },
+    factors: {
+      name: '信号研究', label: '描述你的信号想法', placeholder: '例如：研究资金流入与股价企稳能否组成有效信号…',
+      welcome: '想研究什么信号？', description: '描述方向，让 Agent 整理假设、数据来源和验证方法。',
+      examples: [
+        { title: '动量信号', text: '研究放量突破与主力资金流入能否组成选股信号，并说明如何回测。' },
+        { title: '质量信号', text: '研究高 ROE 与低估值组合信号的假设和失效风险。' }
+      ]
+    },
+    research: {
+      name: '研报问答', label: '输入你的研报问题', placeholder: '例如：最近的研报如何看待这家公司的盈利变化？…',
+      welcome: '想从研报中了解什么？', description: '在 Agent 中提出问题，查看带来源的研究结果。',
+      examples: [
+        { title: '对比观点', text: '比较最近研报对宁德时代盈利前景的不同看法，并标注来源。' },
+        { title: '梳理风险', text: '整理最近银行板块研报提及的主要风险，并给出原文出处。' }
+      ]
+    }
+  };
   var PLUGINS = [
     { icon: 'activity', name: '行情与板块', type: '数据工具', phase: 'P0', desc: '查询市场、板块、个股行情。', input: '市场、标的、日期', output: '数值、数据时间、来源' },
     { icon: 'barChart', name: '公司与财务', type: '数据工具', phase: 'P0', desc: '获取公司事实和财务指标。', input: '股票代码、报告期', output: '指标、单位、报告期、原始出处' },
@@ -140,10 +167,11 @@
     if (message.kind === 'pending') return '<div class="ag-answer-title">请求已提交</div><p>服务已接收请求，等待研究任务返回。接入后可在这里显示步骤与证据。</p>';
     return '<div class="ag-answer-title">回复</div><p>' + TA.esc(message.text || '') + '</p>';
   }
-  function feedHtml(record, busy) {
-    if (!record) return '<div class="ag-chat-welcome"><h1>今天想研究什么？</h1>' +
-      '<p>从一个问题开始，慢慢找到值得相信的证据。</p>' +
-      '<div class="ag-prompt-label">可以试着问</div><div class="ag-prompt-list">' + EXAMPLES.map(function (example) {
+  function feedHtml(record, busy, mode) {
+    var config = MODES[mode];
+    if (!record) return '<div class="ag-chat-welcome"><h1>' + (config ? config.welcome : '今天想研究什么？') + '</h1>' +
+      '<p>' + (config ? config.description : '从一个问题开始，慢慢找到值得相信的证据。') + '</p>' +
+      '<div class="ag-prompt-label">可以试着问</div><div class="ag-prompt-list">' + (config ? config.examples : EXAMPLES).map(function (example) {
         return '<button type="button" data-example="' + TA.esc(example.text) + '"><span>' +
           '<b>' + example.title + '</b><small>' + TA.esc(example.text) + '</small></span>' + TA.icon('chevronRight', 'sm') + '</button>';
       }).join('') + '</div></div>';
@@ -190,6 +218,8 @@
   P.agentAssistant = function (params) {
     params = params || {};
     var selected = records().filter(function (item) { return item.id === params.run; })[0] || null;
+    var mode = params.mode || selected && selected.mode || '';
+    var config = MODES[mode];
     var strategy = params.strategy && TA.store.strategies().filter(function (item) { return item.id === params.strategy; })[0];
     var preset = strategy ? '请帮我研究策略「' + strategy.name + '」的假设、风险和需要明确的回测参数。' : '';
     var initialModel = selected && selected.modelId || TA.store.get('agentDemoModel', 'pi-default');
@@ -204,12 +234,12 @@
       '<button type="button" class="ag-history-scrim" id="agHistoryScrim" aria-label="关闭历史对话" hidden></button>' +
       '<div class="ag-chat-panel"><header class="ag-chat-header"><div class="ag-chat-heading">' +
       '<button type="button" class="ag-history-toggle" id="agHistoryToggle" aria-label="收起历史对话" aria-controls="agHistoryRail" aria-expanded="true" title="收起历史对话">' + TA.icon('layout') + '</button>' +
-      '<div class="ag-chat-identity"><b>投研智能助手</b><small>研究对话 · 前端演示</small></div></div>' +
+      '<div class="ag-chat-identity"><b>' + (config ? config.name : '投研智能助手') + '</b><small>Agent 对话 · 前端演示</small></div></div>' +
       '<div class="ag-chat-head-actions"><a class="ag-ai-config-link" href="#/agent/config" aria-label="AI 配置" title="配置 Pi 模型 API">' + TA.icon('settings', 'sm') + '<span>AI 配置</span></a>' +
       '<button type="button" class="ag-new-chat" id="agHeaderNew">' + TA.icon('plus', 'sm') + '新对话</button></div></header>' +
-      '<div class="ag-chat-feed" id="agFeed" aria-live="polite">' + feedHtml(selected, false) + '</div>' +
+      '<div class="ag-chat-feed" id="agFeed" aria-live="polite">' + feedHtml(selected, false, mode) + '</div>' +
       '<div class="ag-compose-dock"><div class="ag-compose"><div class="ag-selected" id="agSelected" hidden></div>' +
-      '<label class="ag-compose-label" for="agQuestion">输入你的投研问题</label><textarea id="agQuestion" rows="2" maxlength="1000" placeholder="向投研助手提问，或描述你的投资想法…">' + TA.esc(preset) + '</textarea>' +
+      '<label class="ag-compose-label" for="agQuestion">' + (config ? config.label : '输入你的投研问题') + '</label><textarea id="agQuestion" rows="2" maxlength="1000" placeholder="' + (config ? config.placeholder : '向投研助手提问，或描述你的投资想法…') + '">' + TA.esc(preset) + '</textarea>' +
       '<div class="ag-compose-toolbar"><div class="ag-compose-left"><div class="ag-menu-anchor"><button type="button" class="ag-add-button" id="agAdd" aria-label="添加 Skill 或插件" aria-expanded="false" aria-controls="agToolsMenu">' + TA.icon('plus', 'lg') + '</button>' +
       '<div class="ag-popover ag-tools-menu" id="agToolsMenu" hidden></div></div><span class="ag-permission">' + TA.icon('shield', 'sm') + '只读研究</span></div>' +
       '<div class="ag-compose-right"><div class="ag-menu-anchor ag-model-anchor"><button type="button" class="ag-model-button" id="agModel" aria-expanded="false" aria-controls="agModelMenu"><span id="agModelName">' +
@@ -290,7 +320,7 @@
         }
       }
       function renderFeed() {
-        feed.innerHTML = feedHtml(selected, busy);
+        feed.innerHTML = feedHtml(selected, busy, mode);
         requestAnimationFrame(function () { if (root.isConnected) feed.scrollTop = feed.scrollHeight; });
       }
       function submit() {
@@ -299,10 +329,10 @@
         var capabilities = selectedCapabilities.slice();
         var isNew = !selected;
         if (!selected) {
-          selected = { id: TA.uid('research'), question: question, intent: intentOf(question), status: 'submitted',
+          selected = { id: TA.uid('research'), question: question, intent: config ? config.name : intentOf(question), mode: mode, status: 'submitted',
             createdAt: new Date().toLocaleString('zh-CN', { hour12: false }), createdAtISO: new Date().toISOString(), report: null,
             messages: [{ role: 'user', text: question, capabilities: capabilities }] };
-          history.replaceState(null, '', '#/agent?run=' + encodeURIComponent(selected.id));
+          history.replaceState(null, '', '#/agent' + (mode ? '/' + mode : '') + '?run=' + encodeURIComponent(selected.id));
         }
         selected.modelId = modelId;
         selected.reasoningEffort = effort;
@@ -320,7 +350,7 @@
         // 后端接入点：服务端校验模型与能力 ID；API 密钥只保存在服务端。
         TA.services.call('agent.message.send', {
           message: question, localRunId: record.id, sessionId: record.sessionId || null,
-          modelId: modelId, reasoningEffort: effort, capabilities: capabilities
+          modelId: modelId, reasoningEffort: effort, capabilities: capabilities, mode: mode || 'general'
         }).then(function (result) {
           if (result && result.sessionId) record.sessionId = result.sessionId;
           if (result && result.clarification) {
@@ -396,7 +426,7 @@
       });
       railCollapse.addEventListener('click', function () { setHistoryOpen(false); });
       historyScrim.addEventListener('click', function () { setHistoryOpen(false); });
-      function newConversation() { TA.router.go('/agent'); }
+      function newConversation() { TA.router.go('/agent' + (mode ? '/' + mode : '')); }
       root.querySelector('#agNew').addEventListener('click', newConversation);
       root.querySelector('#agHeaderNew').addEventListener('click', newConversation);
       root.querySelector('#agMic').addEventListener('click', function () {

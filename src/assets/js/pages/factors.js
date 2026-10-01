@@ -27,7 +27,6 @@
     var html = head('因子库',
       '每个' + TA.term('因子', '选股信号（因子）') + '都带一张体检报告 · 先看清再决定要不要用',
       '<a class="btn btn-default" href="#/factors/builder">' + TA.icon('tool') + '自己定义信号</a>' +
-      '<a class="btn btn-default" href="#/factors/ai">' + TA.icon('sparkles') + 'AI 帮我挖</a>' +
       '<a class="btn btn-primary" href="#/factors/mine">' + TA.icon('bookmark') + '我的因子库</a>');
 
     html += '<div class="f-filters">' +
@@ -234,8 +233,7 @@
     var html = crumbs('自己定义信号') +
       head('自己定义信号',
         '从基础指标出发，用加/减/乘/除/排名/取均值/比大小拼出你的信号 · 完全不依赖 AI',
-        '<a class="btn btn-default" href="#/factors/mine">' + TA.icon('bookmark') + '我的因子库</a>' +
-        '<a class="btn btn-ghost" href="#/factors/ai">' + TA.icon('sparkles') + '让 AI 帮我挖</a>');
+        '<a class="btn btn-default" href="#/factors/mine">' + TA.icon('bookmark') + '我的因子库</a>');
 
     html += '<div class="f-builder-layout">' +
       '<div class="f-ind-panel"><div class="ip-head">基础指标</div><div class="ip-body">' +
@@ -589,7 +587,7 @@
       '<div class="f-cmb-panel">' +
         '<div class="ep-head">组合方式</div>' +
         '<div class="mode-bar" id="cmbMode">' +
-          [['equal', '等权'], ['custom', '自定义'], ['ai', 'AI 建议']].map(function (m) {
+          [['equal', '等权'], ['custom', '自定义']].map(function (m) {
             return '<button class="chip ' + (cmbState.mode === m[0] ? 'active' : '') + '" data-mode="' + m[0] + '">' + m[1] + '</button>';
           }).join('') +
         '</div>' +
@@ -694,11 +692,10 @@
   P.myFactors = function () {
     var html = crumbs('我的因子库') +
       head('我的因子库',
-        '手动创建的和 AI 挖的都在同一个库里 · 支持启停、版本与分享',
+        '查看和管理信号 · 支持启停、版本与分享',
         '<div class="f-mine-actions">' +
           '<a class="btn btn-default" href="#/factors/combine">' + TA.icon('layers') + '信号组合</a>' +
           '<a class="btn btn-default" href="#/factors/builder">' + TA.icon('tool') + '新建信号</a>' +
-          '<a class="btn btn-primary" href="#/factors/ai">' + TA.icon('sparkles') + 'AI 帮我挖</a>' +
         '</div>');
 
     html += '<div class="table-wrap"><div class="table-bar">' +

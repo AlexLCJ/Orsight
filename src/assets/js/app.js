@@ -18,6 +18,11 @@
       return out;
     };
   }
+  function redirect(path) {
+    return function () {
+      return { html: '', mount: function () { TA.router.go(path, true); } };
+    };
+  }
 
   /* ---------------- 行情 ---------------- */
   R.add('/market/dashboard', h(P.dashboard), { module: 'market', nav: 'dashboard', title: '行情看板' });
@@ -30,7 +35,7 @@
 
   /* ---------------- 选股 ---------------- */
   R.add('/screener', h(P.screener), { module: 'screener', nav: 'screener', title: '股票筛选器' });
-  R.add('/screener/ai', h(P.aiScreen), { module: 'screener', nav: 'aiScreen', title: '说话选股' });
+  R.add('/screener/ai', redirect('/agent/screener'), { module: 'agent', nav: 'agentScreener', title: '说话选股' });
   R.add('/screener/result', h(P.result), { module: 'screener', nav: 'screenResult', title: '选股结果' });
   R.add('/screener/templates', h(P.templates), { module: 'screener', nav: 'templates', title: '模板库' });
 
@@ -42,7 +47,7 @@
   /* ---------------- 因子工坊 ---------------- */
   R.add('/factors', h(P.factors), { module: 'factor', nav: 'factors', title: '因子库' });
   R.add('/factors/builder', h(P.factorBuilder), { module: 'factor', nav: 'factorBuilder', title: '自己定义信号' });
-  R.add('/factors/ai', h(P.factorAI), { module: 'factor', nav: 'factorAI', title: 'AI 帮我挖信号' });
+  R.add('/factors/ai', redirect('/agent/factors'), { module: 'agent', nav: 'agentFactors', title: '信号研究' });
   R.add('/factors/combine', h(P.factorCombine), { module: 'factor', nav: 'factorCombine', title: '信号组合' });
   R.add('/factors/mine', h(P.myFactors), { module: 'factor', nav: 'myFactors', title: '我的因子库' });
 
@@ -55,6 +60,9 @@
 
   /* ---------------- Agent ---------------- */
   R.add('/agent', h(P.agentAssistant), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
+  R.add('/agent/screener', h(function (params) { params.mode = 'screener'; return P.agentAssistant(params); }), { module: 'agent', nav: 'agentScreener', title: '说话选股' });
+  R.add('/agent/factors', h(function (params) { params.mode = 'factors'; return P.agentAssistant(params); }), { module: 'agent', nav: 'agentFactors', title: '信号研究' });
+  R.add('/agent/research', h(function (params) { params.mode = 'research'; return P.agentAssistant(params); }), { module: 'agent', nav: 'agentResearch', title: '研报问答' });
   R.add('/agent/config', h(P.agentConfig), { module: 'agent', nav: 'agentAssistant', title: 'AI 配置' });
   R.add('/agent/plugins', h(P.agentPlugins), { module: 'agent', nav: 'agentPlugins', title: 'Agent 插件' });
   R.add('/agent/decisions', h(P.agentDecisions), { module: 'agent', nav: 'agentDecisions', title: '决策流水' });
@@ -74,7 +82,7 @@
   /* ---------------- 研究 ---------------- */
   R.add('/research', h(P.researchReports), { module: 'research', nav: 'researchReports', title: '研报中心' });
   R.add('/research/news', h(P.researchNews), { module: 'research', nav: 'researchNews', title: '新闻舆情' });
-  R.add('/research/qa', h(P.researchQA), { module: 'research', nav: 'researchQA', title: '智能问答' });
+  R.add('/research/qa', redirect('/agent/research'), { module: 'agent', nav: 'agentResearch', title: '研报问答' });
   R.add('/research/follows', h(P.researchFollow), { module: 'research', nav: 'researchFollow', title: '我的关注' });
 
   /* ---------------- 系统 ---------------- */

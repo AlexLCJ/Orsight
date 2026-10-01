@@ -204,7 +204,6 @@
         '<div class="card-foot col" style="align-items:stretch;gap:8px">' +
           '<button class="btn btn-primary btn-block" id="toBacktest">' + TA.icon('barChart') + '送去回测验证</button>' +
           '<button class="btn btn-default btn-block" id="toSim">' + TA.icon('wallet') + '加入模拟跟踪</button>' +
-          '<button class="btn btn-default btn-block" id="toAgent">' + TA.icon('bot') + '让投研助手分析</button>' +
         '</div>' +
       '</div>' +
     '</div>';
@@ -374,9 +373,6 @@
         });
         root.querySelector('#toSim').addEventListener('click', function () {
           save(function () { TA.router.go('/trade'); });
-        });
-        root.querySelector('#toAgent').addEventListener('click', function () {
-          save(function () { TA.router.go('/agent?strategy=' + editorState.id); });
         });
       }
     };
