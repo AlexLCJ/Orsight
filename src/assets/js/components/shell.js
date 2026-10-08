@@ -70,13 +70,7 @@
     {
       key: 'agent', name: 'Agent', icon: 'bot', defaultPath: '/agent',
       groups: [{ label: 'AI 投研', items: [
-        { id: 'agentAssistant', name: '投研智能助手', icon: 'message', path: '/agent', tag: 'AI' },
-        { id: 'agentScreener', name: '说话选股', icon: 'filter', path: '/agent/screener' },
-        { id: 'agentFactors', name: '信号研究', icon: 'flask', path: '/agent/factors' },
-        { id: 'agentResearch', name: '研报问答', icon: 'fileText', path: '/agent/research' },
-        { id: 'agentPlugins', name: 'Agent 插件', icon: 'tool', path: '/agent/plugins' },
-        { id: 'agentDecisions', name: '决策流水', icon: 'list', path: '/agent/decisions' },
-        { id: 'agentPerformance', name: '表现追踪', icon: 'barChart', path: '/agent/performance' }
+        { id: 'agentAssistant', name: '投研智能助手', icon: 'message', path: '/agent' }
       ] }]
     },
     {
@@ -199,6 +193,8 @@
 
     /* ---------------- 导航同步 ---------------- */
     syncNav: function (meta, path) {
+      document.body.classList.toggle('agent-workspace', meta.module === 'agent');
+      document.body.classList.toggle('lab-workspace', /^\/backtest\/code\//.test(path || ''));
       // 顶栏
       TA.$$('#mainNav .nav-item').forEach(function (a) {
         a.classList.toggle('active', a.getAttribute('data-module') === meta.module);

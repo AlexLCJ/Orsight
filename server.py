@@ -491,6 +491,7 @@ class Cache:
 
 
 CACHE = Cache()
+LAB_DEMO = None
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -511,8 +512,24 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path)
+        if path.path.startswith('/jupyter/') and LAB_DEMO:
+            return LAB_DEMO.proxy(self)
         if path.path == "/api/health":
             return self.send_json(200, {"ok": True, "source": SOURCE})
+        if path.path == "/api/backtest/lab":
+            backtest_id = parse_qs(path.query).get("backtestId", [""])[0]
+            if not backtest_id:
+                return self.send_json(400, {"code": "INVALID_INPUT", "message": "缺少回测 ID"})
+            if LAB_DEMO and LAB_DEMO.process.poll() is None:
+                descriptor = LAB_DEMO.descriptor(backtest_id)
+                if descriptor:
+                    return self.send_json(200, descriptor)
+                return self.send_json(404, {"code": "NOTEBOOK_NOT_FOUND", "message": "这次回测暂无 Notebook"})
+            return self.send_json(501, {
+                "code": "JUPYTERLAB_NOT_CONNECTED", "status": "unavailable",
+                "backtestId": backtest_id,
+                "message": "JupyterLab 服务尚未接入；当前演示回测没有实际执行的 Notebook。"
+            })
         if path.path == "/api/market/snapshot":
             try:
                 return self.send_json(200, CACHE.get_snapshot())
@@ -532,20 +549,45 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(404, {"message": "接口不存在"})
         return super().do_GET()
 
+    def do_POST(self):
+        if urlparse(self.path).path.startswith('/jupyter/') and LAB_DEMO:
+            return LAB_DEMO.proxy(self)
+        return self.send_json(405, {"message": "该接口不支持此请求方式"})
+
+    do_PUT = do_POST
+    do_PATCH = do_POST
+    do_DELETE = do_POST
+
+    def do_HEAD(self):
+        if urlparse(self.path).path.startswith('/jupyter/') and LAB_DEMO:
+            return LAB_DEMO.proxy(self)
+        return super().do_HEAD()
+
 
 def main():
+    global LAB_DEMO
     parser = argparse.ArgumentParser(description="TradingAssistant local market server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument('--lab-demo', action='store_true', help='启动原生 JupyterLab 与合成数据演示 Notebook')
+    parser.add_argument('--lab-python', help='已安装 jupyterlab 与 ipykernel 的 Python 路径')
     args = parser.parse_args()
+    if args.lab_demo and args.host != '127.0.0.1':
+        parser.error('Lab Demo 仅支持 --host 127.0.0.1')
     server = ThreadingHTTPServer((args.host, args.port), Handler)
-    print("TradingAssistant: http://%s:%d/" % (args.host, args.port), flush=True)
     try:
+        if args.lab_demo:
+            from lab_demo import LabDemo
+            LAB_DEMO = LabDemo(ROOT, server.server_port, args.lab_python)
+            print('原生 JupyterLab Demo 已就绪，可从回测列表点击「代码查看」', flush=True)
+        print("TradingAssistant: http://%s:%d/" % (args.host, args.port), flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        if LAB_DEMO:
+            LAB_DEMO.close()
 
 
 if __name__ == "__main__":

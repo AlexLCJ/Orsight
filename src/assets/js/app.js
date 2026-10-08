@@ -35,7 +35,7 @@
 
   /* ---------------- 选股 ---------------- */
   R.add('/screener', h(P.screener), { module: 'screener', nav: 'screener', title: '股票筛选器' });
-  R.add('/screener/ai', redirect('/agent/screener'), { module: 'agent', nav: 'agentScreener', title: '说话选股' });
+  R.add('/screener/ai', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
   R.add('/screener/result', h(P.result), { module: 'screener', nav: 'screenResult', title: '选股结果' });
   R.add('/screener/templates', h(P.templates), { module: 'screener', nav: 'templates', title: '模板库' });
 
@@ -47,31 +47,32 @@
   /* ---------------- 因子工坊 ---------------- */
   R.add('/factors', h(P.factors), { module: 'factor', nav: 'factors', title: '因子库' });
   R.add('/factors/builder', h(P.factorBuilder), { module: 'factor', nav: 'factorBuilder', title: '自己定义信号' });
-  R.add('/factors/ai', redirect('/agent/factors'), { module: 'agent', nav: 'agentFactors', title: '信号研究' });
+  R.add('/factors/ai', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
   R.add('/factors/combine', h(P.factorCombine), { module: 'factor', nav: 'factorCombine', title: '信号组合' });
   R.add('/factors/mine', h(P.myFactors), { module: 'factor', nav: 'myFactors', title: '我的因子库' });
 
   /* ---------------- 回测 ---------------- */
   R.add('/backtest', h(P.backtestList), { module: 'backtest', nav: 'backtestList', title: '我的回测' });
   R.add('/backtest/new', h(P.backtestNew), { module: 'backtest', nav: 'backtestNew', title: '新建回测' });
+  R.add('/backtest/code/:id', h(P.backtestCode), { module: 'backtest', nav: 'backtestList', title: '代码查看' });
   R.add('/backtest/report/:id', h(P.backtestReport), { module: 'backtest', nav: 'backtestReport', title: '回测报告' });
   R.add('/backtest/credibility/:id', h(P.backtestCred), { module: 'backtest', nav: 'backtestCred', title: '可信度体检' });
   R.add('/backtest/compare', h(P.backtestCompare), { module: 'backtest', nav: 'backtestCompare', title: '策略对比' });
 
   /* ---------------- Agent ---------------- */
   R.add('/agent', h(P.agentAssistant), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
-  R.add('/agent/screener', h(function (params) { params.mode = 'screener'; return P.agentAssistant(params); }), { module: 'agent', nav: 'agentScreener', title: '说话选股' });
-  R.add('/agent/factors', h(function (params) { params.mode = 'factors'; return P.agentAssistant(params); }), { module: 'agent', nav: 'agentFactors', title: '信号研究' });
-  R.add('/agent/research', h(function (params) { params.mode = 'research'; return P.agentAssistant(params); }), { module: 'agent', nav: 'agentResearch', title: '研报问答' });
+  R.add('/agent/screener', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
+  R.add('/agent/factors', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
+  R.add('/agent/research', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
   R.add('/agent/config', h(P.agentConfig), { module: 'agent', nav: 'agentAssistant', title: 'AI 配置' });
-  R.add('/agent/plugins', h(P.agentPlugins), { module: 'agent', nav: 'agentPlugins', title: 'Agent 插件' });
-  R.add('/agent/decisions', h(P.agentDecisions), { module: 'agent', nav: 'agentDecisions', title: '决策流水' });
-  R.add('/agent/performance', h(P.agentPerformance), { module: 'agent', nav: 'agentPerformance', title: '表现追踪' });
-  // 旧 Demo 收藏链接保留可达，但不再展示交易 Agent 创建与配置流程。
-  R.add('/agent/create', h(P.agentAssistant), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
-  R.add('/agent/config/:id', h(P.agentLegacy), { module: 'agent', nav: 'agentAssistant', title: 'Agent 入口已调整' });
-  R.add('/agent/decisions/:id', h(P.agentDecisions), { module: 'agent', nav: 'agentDecisions', title: '决策流水' });
-  R.add('/agent/performance/:id', h(P.agentPerformance), { module: 'agent', nav: 'agentPerformance', title: '表现追踪' });
+  // 旧收藏链接统一收束到对话工作台；插件目录迁入 AI 配置。
+  R.add('/agent/plugins', redirect('/agent/config?section=plugins'), { module: 'agent', nav: 'agentAssistant', title: 'AI 配置' });
+  R.add('/agent/decisions', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
+  R.add('/agent/performance', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
+  R.add('/agent/create', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
+  R.add('/agent/config/:id', redirect('/agent/config'), { module: 'agent', nav: 'agentAssistant', title: 'AI 配置' });
+  R.add('/agent/decisions/:id', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
+  R.add('/agent/performance/:id', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
 
   /* ---------------- 模拟跟踪 ---------------- */
   R.add('/trade', h(P.tradeAccount), { module: 'tracking', nav: 'tradeAccount', title: '模拟跟踪总览' });
@@ -82,7 +83,7 @@
   /* ---------------- 研究 ---------------- */
   R.add('/research', h(P.researchReports), { module: 'research', nav: 'researchReports', title: '研报中心' });
   R.add('/research/news', h(P.researchNews), { module: 'research', nav: 'researchNews', title: '新闻舆情' });
-  R.add('/research/qa', redirect('/agent/research'), { module: 'agent', nav: 'agentResearch', title: '研报问答' });
+  R.add('/research/qa', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
   R.add('/research/follows', h(P.researchFollow), { module: 'research', nav: 'researchFollow', title: '我的关注' });
 
   /* ---------------- 系统 ---------------- */

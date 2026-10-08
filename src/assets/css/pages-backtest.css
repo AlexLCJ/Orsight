@@ -111,3 +111,41 @@
 
 /* 对比表最优值高亮 */
 td.bt-best, .tbl td.bt-best { color: var(--up); font-weight: 600; }
+
+/* 原生 JupyterLab 连接页：保留产品入口，Lab 工作台使用官方界面。 */
+.bt-lab-entry { max-width: 1120px; margin: 12px auto; }
+.bt-lab-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-bottom: 24px; border-bottom: 1px solid var(--border); }
+.bt-lab-head a { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.bt-lab-head h1 { margin-top: 20px; font-size: 28px; letter-spacing: -.6px; }
+.bt-lab-head p { margin-top: 7px; color: var(--muted); font-size: 13px; }
+.bt-lab-label { font-size: 11px; letter-spacing: 2px; color: var(--muted-2); }
+.bt-lab-connection { max-width: 720px; margin: 65px auto 30px; padding: 42px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+.bt-lab-mark { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 23px; border-radius: 12px; background: rgba(243, 118, 38, .09); color: #d8631b; }
+.bt-lab-connection h2 { font-size: 23px; letter-spacing: -.4px; }
+#btLabStatus { margin-top: 12px; color: var(--muted); font-size: 14px; line-height: 1.8; }
+.bt-lab-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin: 29px 0; padding: 22px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.bt-lab-meta span { color: var(--muted-2); font-size: 11px; }
+.bt-lab-meta strong { display: block; margin-top: 8px; color: var(--text); font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.bt-lab-note { color: var(--muted); font-size: 12px; line-height: 1.8; }
+.bt-lab-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 26px; }
+@media (max-width: 640px) {
+  .bt-lab-connection { margin-top: 28px; padding: 25px; }
+  .bt-lab-meta { grid-template-columns: 1fr; }
+  .bt-lab-label { display: none; }
+}
+
+/* 回测操作持续可见，Notebook 工作台保留返回路径。 */
+.tbl .bt-row-actions { opacity: 1; }
+body.lab-workspace .sidebar { display: none; }
+body.lab-workspace .main { left: 0; padding: 0; overflow: hidden; }
+body.lab-workspace .bt-lab-entry { height: 100%; max-width: none; margin: 0; display: flex; flex-direction: column; }
+body.lab-workspace .bt-lab-head { padding: 12px 24px; flex-shrink: 0; background: var(--surface); }
+body.lab-workspace .bt-lab-head h1 { margin-top: 8px; font-size: 18px; }
+body.lab-workspace .bt-lab-head p { margin-top: 3px; font-size: 12px; }
+.bt-lab-tools { display: flex; align-items: center; gap: 16px; }
+.bt-lab-tools [hidden] { display: none; }
+.bt-lab-frame { display: block; border: 0; width: 100%; flex: 1; min-height: 0; background: #fff; }
+.bt-lab-entry.ready .bt-lab-connection { display: none; }
+
+.bt-lab-host { display: none; }
+.bt-lab-entry.ready .bt-lab-host { display: flex; flex: 1; min-height: 0; }
