@@ -132,6 +132,7 @@
         TA.on(root, 'click', '[data-act]', function (e, t) {
           var id = t.getAttribute('data-id'), act = t.getAttribute('data-act');
           if (act === 'report') { TA.router.go('/backtest/report/' + id); }
+          else if (act === 'code') { TA.router.go('/backtest/code/' + encodeURIComponent(id)); }
           else if (act === 'compare') { TA.router.go('/backtest/compare?ids=' + id); }
           else if (act === 'del') {
             TA.ui.confirm({
@@ -173,7 +174,8 @@
         '<td class="num down">' + (m.mdd != null ? m.mdd.toFixed(1) + '%' : '—') + '</td>' +
         '<td class="num ' + dirClass(m.sharpe) + '">' + (m.sharpe != null ? m.sharpe.toFixed(2) : '—') + '</td>' +
         '<td class="muted text-xs">' + TA.esc(b.created || '—') + '</td>' +
-        '<td><div class="row-actions">' +
+        '<td><div class="row-actions bt-row-actions">' +
+          '<button class="btn btn-default btn-sm" data-act="code" data-id="' + b.id + '">代码查看</button>' +
           '<button class="btn btn-soft btn-sm" data-act="report" data-id="' + b.id + '">报告</button>' +
           '<button class="btn btn-ghost btn-sm" data-act="compare" data-id="' + b.id + '">对比</button>' +
           '<button class="btn btn-ghost btn-sm btn-icon" data-act="del" data-id="' + b.id + '">' + TA.svg('trash') + '</button>' +
@@ -887,6 +889,63 @@
         });
 
         renderResult();
+      }
+    };
+  };
+
+  /* 原生 JupyterLab 启动入口：这里只展示连接状态，编辑器由 Lab 提供。 */
+  P.backtestCode = function (params) {
+    var id = params.id;
+    var record = TA.store.backtests().filter(function (item) { return item.id === id; })[0];
+    return {
+      html: '<div class="bt-lab-entry" id="btLabWorkspace"><header class="bt-lab-head"><div><a href="#/backtest">' + TA.icon('arrowLeft', 'sm') +
+        '返回我的回测</a><h1>代码查看</h1><p>' + TA.esc(record ? record.name : id) + '</p></div><div class="bt-lab-tools"><span class="bt-lab-label">JUPYTERLAB · NOTEBOOK</span><a class="btn btn-default btn-sm" id="btLabStandalone" target="_blank" rel="noopener" hidden>独立窗口打开</a></div></header>' +
+        '<section class="bt-lab-connection" aria-labelledby="btLabTitle"><div class="bt-lab-mark" aria-hidden="true">' + TA.icon('fileText', 'lg') + '</div>' +
+        '<h2 id="btLabTitle">正在打开 JupyterLab</h2><p id="btLabStatus" role="status">正在查找这次回测对应的 Notebook…</p>' +
+        '<div class="bt-lab-meta"><span>回测 ID<strong>' + TA.esc(id) + '</strong></span><span>编辑器<strong>原生 JupyterLab</strong></span>' +
+        '<span>文件格式<strong>.ipynb</strong></span></div>' +
+        '<p class="bt-lab-note">接入后直接进入完整的 JupyterLab 工作台，查看代码、参数和运行输出。</p>' +
+        '<div class="bt-lab-actions"><button class="btn btn-default" id="btLabRetry" disabled>重新连接</button><a class="btn btn-primary" href="#/backtest">返回回测列表</a></div></section><div class="bt-lab-host" id="btLabHost"></div></div>',
+      mount: function (root) {
+        // main 会被路由复用；只允许当前页面实例及其最新请求挂载 Lab。
+        var workspace = root.querySelector('#btLabWorkspace');
+        var host = root.querySelector('#btLabHost');
+        var requestVersion = 0;
+        var retry = root.querySelector('#btLabRetry');
+        function openLab() {
+          var version = ++requestVersion;
+          retry.disabled = true;
+          root.querySelector('#btLabTitle').textContent = '正在打开 JupyterLab';
+          root.querySelector('#btLabStatus').textContent = '正在查找这次回测对应的 Notebook…';
+          TA.services.call('backtest.lab.open', { backtestId: id }).then(function (result) {
+            if (!workspace.isConnected || version !== requestVersion) return;
+            if (!result || result.status !== 'ready' || result.backtestId !== id || !result.launchUrl) {
+              throw new Error(result && result.message || '这次回测尚未关联可用的 Notebook');
+            }
+            var url = new URL(result.launchUrl, location.href);
+            if (url.origin !== location.origin || !/^\/(?:jupyter\/)?lab\//.test(url.pathname) || url.username || url.password) {
+              throw new Error('JupyterLab 地址配置无效，请检查后端配置');
+            }
+            workspace.classList.add('ready');
+            var frame = document.createElement('iframe');
+            frame.className = 'bt-lab-frame';
+            frame.title = '原生 JupyterLab Notebook';
+            frame.src = url.href;
+            host.replaceChildren(frame);
+            var standalone = root.querySelector('#btLabStandalone');
+            standalone.href = url.href;
+            standalone.hidden = false;
+          }).catch(function (error) {
+            if (!workspace.isConnected || version !== requestVersion) return;
+            root.querySelector('#btLabTitle').textContent = 'JupyterLab 尚未就绪';
+            root.querySelector('#btLabStatus').textContent = error.code === 'HTTP_404'
+              ? 'JupyterLab 连接接口尚未接入，当前演示回测暂无实际执行的 Notebook。'
+              : error.message || '连接失败，请稍后重试';
+            retry.disabled = false;
+          });
+        }
+        retry.addEventListener('click', openLab);
+        openLab();
       }
     };
   };

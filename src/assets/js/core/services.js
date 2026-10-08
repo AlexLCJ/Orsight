@@ -92,6 +92,10 @@
       'backtest.job.get': notConnected('BACKTEST_NOT_CONNECTED', 'Python 回测任务接口尚未接入'),
       'backtest.job.cancel': notConnected('BACKTEST_NOT_CONNECTED', 'Python 回测任务接口尚未接入'),
       'backtest.experiment.get': notConnected('BACKTEST_NOT_CONNECTED', '回测实验区接口尚未接入'),
+      'backtest.lab.open': function (p) {
+        if (!p || !p.backtestId) throw serviceError('INVALID_INPUT', '缺少回测 ID');
+        return http('backtest/lab?backtestId=' + encodeURIComponent(p.backtestId));
+      },
       'backtest.notebook.download': notConnected('BACKTEST_NOT_CONNECTED', 'Notebook 导出接口尚未接入')
     };
   }
@@ -170,6 +174,7 @@
       backtestJobGet: 'backtest.job.get',
       backtestJobCancel: 'backtest.job.cancel',
       backtestExperimentGet: 'backtest.experiment.get',
+      backtestLabOpen: 'backtest.lab.open',
       backtestNotebookDownload: 'backtest.notebook.download'
     },
 
