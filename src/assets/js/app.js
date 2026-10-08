@@ -29,8 +29,8 @@
   // 兼容旧收藏链接：/home 不再展示独立工作台，直接呈现行情看板。
   R.add('/home', h(P.dashboard), { module: 'market', nav: 'dashboard', title: '行情看板' });
   R.add('/market/watchlist', h(P.watchlist), { module: 'market', nav: 'watchlist', title: '自选清单' });
-  R.add('/market/heatmap', h(P.heatmap), { module: 'market', nav: 'heatmap', title: '板块热力图' });
-  R.add('/market/alerts', h(P.alerts), { module: 'market', nav: 'alerts', title: '行情预警' });
+  R.add('/market/heatmap', h(P.heatmap), { module: 'market', nav: 'heatmap', title: '市场分布' });
+  R.add('/market/alerts', h(P.alerts), { module: 'market', nav: 'alerts', title: '行情预警（Demo）' });
   R.add('/stock/:code', h(P.stock), { module: 'market', nav: 'watchlist', title: '个股详情' });
 
   /* ---------------- 选股 ---------------- */

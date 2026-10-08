@@ -13,8 +13,8 @@
       groups: [{ label: '行情中心', items: [
         { id: 'dashboard', name: '行情看板', icon: 'activity', path: '/market/dashboard' },
         { id: 'watchlist', name: '自选清单', icon: 'star', path: '/market/watchlist', badge: 'watchlistCount' },
-        { id: 'heatmap', name: '板块热力图', icon: 'grid', path: '/market/heatmap' },
-        { id: 'alerts', name: '行情预警', icon: 'bell', path: '/market/alerts', badge: 'alertCount' }
+        { id: 'heatmap', name: '市场分布', icon: 'grid', path: '/market/heatmap' },
+        { id: 'alerts', name: '行情预警（Demo）', icon: 'bell', path: '/market/alerts' }
       ] }]
     },
     {
@@ -322,7 +322,8 @@
 
           function render() {
             var kw = input.value.trim();
-            var stocks = kw ? TA.mock.search(kw).slice(0, 6) : TA.store.recent().slice(0, 5).map(function (r) { return { code: r.id, name: r.name, recent: true }; });
+            var stocks = kw ? TA.marketLive.search(kw, 6) : TA.store.recent().slice(0, 5).map(function (r) { return { code: r.id, name: r.name, recent: true }; });
+            stocks = stocks.filter(function (s) { return !!TA.marketLive.stock(s.code); });
             var pagesHit = kw ? pages.filter(function (p) { return p.name.indexOf(kw) >= 0; }).slice(0, 6) : pages.slice(0, 5);
             cur = [];
             var html = '';
@@ -331,10 +332,10 @@
               html += '<div class="dd-label">' + (kw ? '股票' : '') + '</div>';
               html += stocks.map(function (s) {
                 cur.push({ type: 'stock', id: s.code });
-                var full = TA.mock.stock(s.code);
+                var full = TA.marketLive.stock(s.code);
                 return '<button class="dd-item" data-i="' + cur.length + '">' + TA.icon('trendingUp') +
                   '<span><b>' + TA.esc(s.name || full.name) + '</b> <span class="muted-2">' + s.code + '</span></span>' +
-                  '<span class="dd-short ' + fmt.dir(full.pct) + '">' + fmt.pct(full.pct) + '</span></button>';
+                  '<span class="dd-short ' + (full.pct === null ? '' : fmt.dir(full.pct)) + '">' + (full.pct === null ? '无报价' : fmt.pct(full.pct)) + '</span></button>';
               }).join('');
             }
             if (pagesHit.length) {
@@ -359,7 +360,7 @@
             if (!item) return;
             close();
             if (item.type === 'stock') {
-              var s = TA.mock.stock(item.id);
+              var s = TA.marketLive.stock(item.id);
               TA.store.pushRecent({ id: s.code, name: s.name });
               TA.router.go('/stock/' + s.code);
             } else {
@@ -367,6 +368,7 @@
             }
           }
           input.addEventListener('input', render);
+          TA.marketLive.ensure().then(function () { if (node.isConnected) render(); }).catch(function () { if (node.isConnected) render(); });
           input.addEventListener('keydown', function (e) {
             if (e.key === 'ArrowDown') { idx = Math.min(cur.length - 1, idx + 1); highlight(); e.preventDefault(); }
             else if (e.key === 'ArrowUp') { idx = Math.max(0, idx - 1); highlight(); e.preventDefault(); }
