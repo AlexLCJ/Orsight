@@ -1,0 +1,552 @@
+#!/usr/bin/env python3
+"""Local TradingAssistant web server and read-only A-share market adapter.
+
+Run with ``python3 server.py`` and open http://127.0.0.1:8765.
+The market endpoints use public Tencent and East Money web requests. They are not an
+official data contract, so failures are surfaced instead of replaced by demo
+numbers.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import datetime as dt
+import json
+import math
+import os
+from pathlib import Path
+import re
+import threading
+import time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import Request, urlopen
+
+
+ROOT = Path(__file__).resolve().parent
+PUBLIC = ROOT / "src"
+CACHE_DIR = ROOT / ".cache"
+SOURCE = "腾讯财经公开网页行情"
+TENCENT_RANK_URL = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
+TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
+TENCENT_MINUTE_URL = "https://ifzq.gtimg.cn/appstock/app/kline/mkline"
+TENCENT_INTRADAY_URL = "https://ifzq.gtimg.cn/appstock/app/minute/query"
+SINA_KLINE_URL = "https://quotes.sina.cn/cn/api/openapi.php/CN_MarketDataService.getKLineData"
+LIST_URL = "https://82.push2.eastmoney.com/api/qt/clist/get"
+QUOTE_URL = "https://push2.eastmoney.com/api/qt/stock/get"
+HISTORY_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+TRENDS_URL = "https://push2his.eastmoney.com/api/qt/stock/trends2/get"
+PAGE_SIZE = 100  # Provider currently caps each response at 100 even if pz is larger.
+TENCENT_PAGE_SIZE = 200
+QUOTE_TTL = 180
+HISTORY_TTL = 300
+STOCK_CODE = re.compile(r"^(?:00|30|43|60|68|83|87|92)\d{4}$")
+FIELDS = "f2,f3,f4,f5,f6,f7,f8,f9,f10,f12,f13,f14,f15,f16,f17,f18,f20,f21,f23"
+
+
+class DataUnavailable(Exception):
+    pass
+
+
+def number(value):
+    try:
+        result = float(value)
+        return result if math.isfinite(result) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def request_json(url, params, attempts=2):
+    address = url + "?" + urlencode(params)
+    last_error = None
+    for attempt in range(attempts):
+        request = Request(address, headers={
+            "User-Agent": "Mozilla/5.0",
+            "Referer": "https://gu.qq.com/" if "qq.com" in url or "gtimg.cn" in url else "https://quote.eastmoney.com/",
+            "Accept": "application/json,text/plain,*/*",
+        })
+        try:
+            with urlopen(request, timeout=12) as response:
+                payload = json.load(response)
+            if not isinstance(payload, dict):
+                raise DataUnavailable("行情接口返回格式异常")
+            return payload
+        except (HTTPError, URLError, OSError, ValueError, DataUnavailable) as exc:
+            last_error = exc
+            if attempt + 1 < attempts:
+                time.sleep(0.4 * (attempt + 1))
+    raise DataUnavailable("行情接口暂不可用：" + str(last_error))
+
+
+def list_page(page):
+    params = {
+        "pn": page, "pz": PAGE_SIZE, "po": 1, "np": 1,
+        "ut": "bd1d9ddb04089700cf9c27f6f7426281", "fltt": 2,
+        "invt": 2, "fid": "f12",
+        "fs": "m:0 t:6,m:0 t:80,m:1 t:2,m:1 t:23,m:0 t:81 s:2048",
+        "fields": FIELDS,
+    }
+    data = request_json(LIST_URL, params).get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("diff"), list):
+        raise DataUnavailable("股票列表第 %d 页为空" % page)
+    return int(data.get("total") or 0), data["diff"]
+
+
+def normalize_stock(row):
+    code = str(row.get("f12") or "")
+    if not STOCK_CODE.fullmatch(code):
+        return None
+    exchange = "上海" if code.startswith(("60", "68")) else ("北京" if code.startswith(("43", "83", "87", "92")) else "深圳")
+    price = number(row.get("f2"))
+    if price is not None and price <= 0:
+        price = None
+    return {
+        "code": code, "name": str(row.get("f14") or code), "exchange": exchange,
+        "market": "A", "price": price, "pct": number(row.get("f3")),
+        "change": number(row.get("f4")), "volumeHands": number(row.get("f5")),
+        "amount": number(row.get("f6")), "amplitude": number(row.get("f7")),
+        "turnover": number(row.get("f8")), "pe": number(row.get("f9")),
+        "volumeRatio": number(row.get("f10")), "high": number(row.get("f15")),
+        "low": number(row.get("f16")), "open": number(row.get("f17")),
+        "prev": number(row.get("f18")), "mktcap": number(row.get("f20")),
+        "floatMktcap": number(row.get("f21")), "pb": number(row.get("f23")),
+        "quoteStatus": "有报价" if price is not None else "无报价",
+    }
+
+
+def fetch_indices():
+    items = []
+    for secid in ("1.000001", "0.399001", "0.399006"):
+        try:
+            data = request_json(QUOTE_URL, {
+                "secid": secid,
+                "fields": "f43,f48,f57,f58,f169,f170",
+                "ut": "bd1d9ddb04089700cf9c27f6f7426281",
+                "invt": 2, "fltt": 2,
+            }, attempts=1).get("data") or {}
+            if number(data.get("f43")) is not None:
+                items.append({"code": data.get("f57"), "name": data.get("f58"),
+                              "value": number(data.get("f43")), "change": number(data.get("f169")),
+                              "pct": number(data.get("f170")), "amount": number(data.get("f48"))})
+        except DataUnavailable:
+            pass
+    return items
+
+
+def fetch_eastmoney_universe():
+    reported, first = list_page(1)
+    if reported < len(first) or reported <= 0:
+        raise DataUnavailable("股票列表总数异常")
+    pages = math.ceil(reported / PAGE_SIZE)
+    rows = list(first)
+    # Request each page once. A partial snapshot must never masquerade as all A shares.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {pool.submit(list_page, page): page for page in range(2, pages + 1)}
+        page_rows = {}
+        for future in concurrent.futures.as_completed(futures):
+            page = futures[future]
+            total, chunk = future.result()
+            if total != reported or not chunk:
+                raise DataUnavailable("股票列表分页总数变化或第 %d 页为空" % page)
+            page_rows[page] = chunk
+    for page in range(2, pages + 1):
+        rows.extend(page_rows[page])
+    keys = [(str(row.get("f13")), str(row.get("f12"))) for row in rows]
+    if len(rows) != reported or len(set(keys)) != reported:
+        raise DataUnavailable("股票列表分页不完整：得到 %d / %d 条" % (len(set(keys)), reported))
+    stocks = [stock for row in rows if (stock := normalize_stock(row)) is not None]
+    if not stocks:
+        raise DataUnavailable("没有可识别的 A 股代码")
+    priced = [stock for stock in stocks if stock["price"] is not None]
+    up = sum(1 for stock in priced if (stock["pct"] or 0) > 0)
+    down = sum(1 for stock in priced if (stock["pct"] or 0) < 0)
+    flat = len(priced) - up - down
+    return {
+        "source": "东方财富公开网页行情", "sourceUrl": "https://quote.eastmoney.com/center/gridlist.html#hs_a_board",
+        "retrievedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "marketTime": None, "delayKnown": False,
+        "reportedEntries": reported, "recognizedStocks": len(stocks),
+        "quotedStocks": len(priced), "unquotedStocks": len(stocks) - len(priced),
+        "completePages": True, "stocks": stocks, "indices": fetch_indices(),
+        "summary": {"up": up, "down": down, "flat": flat,
+                    "amount": sum(stock["amount"] or 0 for stock in priced)},
+    }
+
+
+def tencent_list_page(page):
+    data = request_json(TENCENT_RANK_URL, {
+        "_appver": "11.17.0", "board_code": "aStock", "sort_type": "price",
+        "direct": "down", "offset": page * TENCENT_PAGE_SIZE,
+        "count": TENCENT_PAGE_SIZE,
+    })
+    body = data.get("data") or {}
+    rows = body.get("rank_list")
+    if data.get("code") != 0 or not isinstance(rows, list):
+        raise DataUnavailable("腾讯股票列表第 %d 页格式异常" % (page + 1))
+    return int(body.get("total") or 0), rows
+
+
+def normalize_tencent_stock(row):
+    full_code = str(row.get("code") or "")
+    prefix, code = full_code[:2], full_code[2:]
+    if prefix not in ("sh", "sz", "bj") or not STOCK_CODE.fullmatch(code):
+        return None
+    exchange = {"sh": "上海", "sz": "深圳", "bj": "北京"}[prefix]
+    price = number(row.get("zxj"))
+    if price is not None and price <= 0:
+        price = None
+    # Tencent's ranking endpoint reports turnover in 万元, volume in 手,
+    # and market capitalisation in 亿元. Keep the API's internal units in 元.
+    amount = number(row.get("turnover"))
+    cap = number(row.get("zsz"))
+    float_cap = number(row.get("ltsz"))
+    return {
+        "code": code, "name": str(row.get("name") or code), "exchange": exchange,
+        "market": "A", "price": price, "pct": number(row.get("zdf")),
+        "change": number(row.get("zd")), "volumeHands": number(row.get("volume")),
+        "amount": amount * 10000 if amount is not None else None,
+        "amplitude": number(row.get("zf")), "turnover": number(row.get("hsl")),
+        "pe": number(row.get("pe_ttm")), "volumeRatio": number(row.get("lb")),
+        "high": None, "low": None, "open": None, "prev": None,
+        "mktcap": cap * 1e8 if cap is not None else None,
+        "floatMktcap": float_cap * 1e8 if float_cap is not None else None,
+        "pb": None, "quoteStatus": "有报价" if price is not None else "无报价",
+    }
+
+
+def fetch_tencent_indices():
+    indices = []
+    for full_code in ("sh000001", "sz399001", "sz399006"):
+        try:
+            data = request_json(TENCENT_KLINE_URL, {"param": full_code + ",day,,,2"}, attempts=1)
+            quote = data["data"][full_code]["qt"][full_code]
+            if number(quote[3]) is not None:
+                indices.append({"code": quote[2], "name": quote[1], "value": number(quote[3]),
+                                "change": number(quote[31]), "pct": number(quote[32]), "amount": None})
+        except (DataUnavailable, KeyError, IndexError, TypeError):
+            pass
+    return indices
+
+
+def fetch_tencent_universe():
+    reported, first = tencent_list_page(0)
+    if reported <= 0 or not first or len(first) > reported:
+        raise DataUnavailable("腾讯股票列表总数异常")
+    pages = math.ceil(reported / TENCENT_PAGE_SIZE)
+    rows = list(first)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {pool.submit(tencent_list_page, page): page for page in range(1, pages)}
+        chunks = {}
+        for future in concurrent.futures.as_completed(futures):
+            page = futures[future]
+            total, chunk = future.result()
+            expected = min(TENCENT_PAGE_SIZE, reported - page * TENCENT_PAGE_SIZE)
+            if total != reported or len(chunk) != expected:
+                raise DataUnavailable("腾讯股票列表第 %d 页不完整" % (page + 1))
+            chunks[page] = chunk
+    for page in range(1, pages):
+        rows.extend(chunks[page])
+    keys = [str(row.get("code")) for row in rows]
+    if len(rows) != reported or len(set(keys)) != reported:
+        raise DataUnavailable("腾讯股票列表分页不完整：得到 %d / %d 条" % (len(set(keys)), reported))
+    stocks = [stock for row in rows if (stock := normalize_tencent_stock(row)) is not None]
+    if len(stocks) != reported:
+        raise DataUnavailable("腾讯列表包含 %d 条无法识别的 A 股代码" % (reported - len(stocks)))
+    priced = [stock for stock in stocks if stock["price"] is not None]
+    up = sum(1 for stock in priced if (stock["pct"] or 0) > 0)
+    down = sum(1 for stock in priced if (stock["pct"] or 0) < 0)
+    return {
+        "source": SOURCE, "sourceUrl": "https://gu.qq.com/",
+        "retrievedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "marketTime": None, "delayKnown": False,
+        "reportedEntries": reported, "recognizedStocks": len(stocks),
+        "quotedStocks": len(priced), "unquotedStocks": len(stocks) - len(priced),
+        "completePages": True, "stocks": stocks, "indices": fetch_tencent_indices(),
+        "summary": {"up": up, "down": down, "flat": len(priced) - up - down,
+                    "amount": sum(stock["amount"] or 0 for stock in priced)},
+    }
+
+
+def fetch_universe():
+    try:
+        return fetch_tencent_universe()
+    except DataUnavailable as primary_error:
+        try:
+            return fetch_eastmoney_universe()
+        except DataUnavailable as fallback_error:
+            raise DataUnavailable("腾讯、东方财富行情均暂不可用：%s；%s" % (primary_error, fallback_error)) from fallback_error
+
+
+def fetch_eastmoney_kline(code, period):
+    if not STOCK_CODE.fullmatch(code):
+        raise ValueError("仅支持六位沪深京 A 股代码")
+    if period not in ("day", "week", "month", "minute"):
+        raise ValueError("不支持的 K 线周期")
+    secid = ("1." if code.startswith("6") else "0.") + code
+    if period == "minute":
+        data = request_json(TRENDS_URL, {
+            "fields1": "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58",
+            "ut": "7eea3edcaed734bea9cbfc24409ed989",
+            "ndays": 5, "iscr": 0, "secid": secid,
+        }).get("data") or {}
+        raw = data.get("trends") or []
+    else:
+        data = request_json(HISTORY_URL, {
+            "fields1": "f1,f2,f3,f4,f5,f6",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+            "ut": "7eea3edcaed734bea9cbfc24409ed989",
+            "klt": {"day": 101, "week": 102, "month": 103}[period],
+            "fqt": 0, "secid": secid, "beg": "20100101", "end": "20500101",
+        }).get("data") or {}
+        raw = data.get("klines") or []
+    bars = []
+    for line in raw:
+        parts = line.split(",")
+        if len(parts) < 6:
+            continue
+        values = [number(parts[i]) for i in (1, 3, 4, 2, 5)]
+        if any(value is None for value in values):
+            continue
+        stamp = parts[0]
+        bars.append({"d": stamp, "label": stamp[5:16], "o": values[0],
+                     "h": values[1], "l": values[2], "c": values[3], "v": values[4]})
+    if not bars:
+        raise DataUnavailable("该股票暂无 %s K 线数据" % period)
+    return {"code": code, "period": period, "adjustment": "不复权",
+            "volumeUnit": "手", "source": "东方财富公开网页行情",
+            "sourceUrl": "https://quote.eastmoney.com/", "retrievedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "bars": bars}
+
+
+def fetch_tencent_kline(code, period):
+    prefix = "sh" if code.startswith(("60", "68")) else ("bj" if code.startswith(("43", "83", "87", "92")) else "sz")
+    full_code = prefix + code
+    if period == "minute":
+        data = request_json(TENCENT_MINUTE_URL, {"param": full_code + ",m1,,320"})
+        raw = ((data.get("data") or {}).get(full_code) or {}).get("m1") or []
+    else:
+        data = request_json(TENCENT_KLINE_URL, {"param": full_code + "," + period + ",,,320"})
+        raw = ((data.get("data") or {}).get(full_code) or {}).get(period) or []
+    bars = []
+    for item in raw:
+        if not isinstance(item, list) or len(item) < 6:
+            continue
+        values = [number(item[i]) for i in (1, 3, 4, 2, 5)]
+        if any(value is None for value in values):
+            continue
+        stamp = str(item[0])
+        if period == "minute" and len(stamp) == 12 and stamp.isdigit():
+            stamp = stamp[:4] + "-" + stamp[4:6] + "-" + stamp[6:8] + " " + stamp[8:10] + ":" + stamp[10:12]
+        bars.append({"d": stamp, "label": stamp[5:16], "o": values[0],
+                     "h": values[1], "l": values[2], "c": values[3], "v": values[4]})
+    adjustment = "不复权"
+    if not bars and period == "minute":
+        # Some Beijing securities have no minute OHLC endpoint. Use actual
+        # intraday traded prices and label the resulting series accurately.
+        data = request_json(TENCENT_INTRADAY_URL, {"code": full_code})
+        intraday = ((data.get("data") or {}).get(full_code) or {}).get("data") or {}
+        day = str(intraday.get("date") or "")
+        if len(day) == 8 and day.isdigit():
+            date = day[:4] + "-" + day[4:6] + "-" + day[6:8]
+            last_volume = 0.0
+            for line in intraday.get("data") or []:
+                parts = line.split()
+                if len(parts) < 3:
+                    continue
+                price, cumulative_volume = number(parts[1]), number(parts[2])
+                if price is None or cumulative_volume is None or len(parts[0]) != 4:
+                    continue
+                stamp = date + " " + parts[0][:2] + ":" + parts[0][2:]
+                bars.append({"d": stamp, "label": stamp[5:16], "o": price,
+                             "h": price, "l": price, "c": price,
+                             "v": max(0.0, cumulative_volume - last_volume)})
+                last_volume = cumulative_volume
+            adjustment = "分时成交价，非分钟 OHLC"
+    if not bars:
+        raise DataUnavailable("该股票暂无 %s K 线数据" % period)
+    return {"code": code, "period": period, "adjustment": adjustment,
+            "volumeUnit": "手", "source": SOURCE, "sourceUrl": "https://gu.qq.com/",
+            "retrievedAt": dt.datetime.now(dt.timezone.utc).isoformat(), "bars": bars}
+
+
+def fetch_sina_kline(code, period):
+    scale = {"day": 240, "week": 1200, "month": 7200, "minute": 1}[period]
+    data = request_json(SINA_KLINE_URL, {
+        "symbol": "bj" + code, "scale": scale, "ma": "no", "datalen": 320,
+    })
+    result = data.get("result") or {}
+    raw = result.get("data") or []
+    if (result.get("status") or {}).get("code") != 0 or not isinstance(raw, list):
+        raise DataUnavailable("新浪北交所 K 线格式异常")
+    bars = []
+    for item in raw:
+        values = [number(item.get(key)) for key in ("open", "high", "low", "close", "volume")]
+        if any(value is None for value in values):
+            continue
+        stamp = str(item.get("day") or "")
+        if not stamp:
+            continue
+        bars.append({"d": stamp[:16], "label": stamp[5:16], "o": values[0],
+                     "h": values[1], "l": values[2], "c": values[3],
+                     "v": values[4] / 100})  # Sina reports shares; chart uses hands.
+    if not bars:
+        raise DataUnavailable("新浪暂无该北交所股票 K 线")
+    source = "新浪财经公开网页行情"
+    if period != "minute":
+        # Sina's completed daily/weekly/monthly candles can lag during the
+        # session. Tencent supplies the current, still forming candle.
+        try:
+            current = fetch_tencent_kline(code, period)["bars"][-1]
+            if current["d"] > bars[-1]["d"]:
+                bars.append(current)
+                source += "、腾讯财经公开网页行情"
+        except DataUnavailable:
+            pass
+    return {"code": code, "period": period, "adjustment": "不复权",
+            "volumeUnit": "手", "source": source, "sourceUrl": "https://finance.sina.com.cn/",
+            "retrievedAt": dt.datetime.now(dt.timezone.utc).isoformat(), "bars": bars}
+
+
+def fetch_kline(code, period):
+    if not STOCK_CODE.fullmatch(code):
+        raise ValueError("仅支持六位沪深京 A 股代码")
+    if period not in ("day", "week", "month", "minute"):
+        raise ValueError("不支持的 K 线周期")
+    if code.startswith(("43", "83", "87", "92")):
+        try:
+            return fetch_sina_kline(code, period)
+        except DataUnavailable:
+            pass
+    try:
+        return fetch_tencent_kline(code, period)
+    except DataUnavailable as primary_error:
+        try:
+            return fetch_eastmoney_kline(code, period)
+        except DataUnavailable as fallback_error:
+            raise DataUnavailable("腾讯、东方财富 K 线均暂不可用：%s；%s" % (primary_error, fallback_error)) from fallback_error
+
+
+class Cache:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.snapshot = None
+        self.snapshot_at = 0.0
+        self.retry_after = 0.0
+        self.klines = {}
+        self.refreshing = False
+        self.condition = threading.Condition(self.lock)
+        CACHE_DIR.mkdir(exist_ok=True)
+        try:
+            self.snapshot = json.loads((CACHE_DIR / "market_snapshot.json").read_text(encoding="utf-8"))
+            self.snapshot_at = 0.0  # A disk snapshot is always visibly stale until refreshed.
+        except (OSError, ValueError):
+            pass
+
+    def get_snapshot(self):
+        now = time.monotonic()
+        with self.condition:
+            if self.snapshot is not None and now - self.snapshot_at < QUOTE_TTL:
+                return {**self.snapshot, "stale": False}
+            if self.snapshot is not None and now < self.retry_after:
+                return {**self.snapshot, "stale": True, "refreshError": "数据源刷新失败，稍后重试"}
+            if self.refreshing:
+                self.condition.wait_for(lambda: not self.refreshing, timeout=45)
+                if self.snapshot is not None:
+                    return {**self.snapshot, "stale": time.monotonic() - self.snapshot_at >= QUOTE_TTL}
+            self.refreshing = True
+        try:
+            result = fetch_universe()
+            with self.condition:
+                self.snapshot = result
+                self.snapshot_at = time.monotonic()
+                self.retry_after = 0.0
+            temp = CACHE_DIR / "market_snapshot.tmp"
+            temp.write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            os.replace(temp, CACHE_DIR / "market_snapshot.json")
+            return {**result, "stale": False}
+        except (DataUnavailable, OSError, ValueError) as exc:
+            with self.condition:
+                self.retry_after = time.monotonic() + 60
+                if self.snapshot is None:
+                    raise DataUnavailable(str(exc))
+                return {**self.snapshot, "stale": True, "refreshError": str(exc)}
+        finally:
+            with self.condition:
+                self.refreshing = False
+                self.condition.notify_all()
+
+    def get_kline(self, code, period):
+        key = (code, period)
+        with self.lock:
+            item = self.klines.get(key)
+            if item and time.monotonic() - item[0] < HISTORY_TTL:
+                return item[1]
+        result = fetch_kline(code, period)
+        with self.lock:
+            self.klines[key] = (time.monotonic(), result)
+        return result
+
+
+CACHE = Cache()
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(PUBLIC), **kwargs)
+
+    def log_message(self, format, *args):
+        print("%s - %s" % (self.address_string(), format % args))
+
+    def send_json(self, status, payload):
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = urlparse(self.path)
+        if path.path == "/api/health":
+            return self.send_json(200, {"ok": True, "source": SOURCE})
+        if path.path == "/api/market/snapshot":
+            try:
+                return self.send_json(200, CACHE.get_snapshot())
+            except DataUnavailable as exc:
+                return self.send_json(503, {"message": str(exc), "source": SOURCE})
+        if path.path == "/api/market/kline":
+            params = parse_qs(path.query)
+            code = params.get("code", [""])[0]
+            period = params.get("period", ["day"])[0]
+            try:
+                return self.send_json(200, CACHE.get_kline(code, period))
+            except ValueError as exc:
+                return self.send_json(400, {"message": str(exc)})
+            except DataUnavailable as exc:
+                return self.send_json(503, {"message": str(exc), "source": SOURCE})
+        if path.path.startswith("/api/"):
+            return self.send_json(404, {"message": "接口不存在"})
+        return super().do_GET()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="TradingAssistant local market server")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    print("TradingAssistant: http://%s:%d/" % (args.host, args.port), flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
