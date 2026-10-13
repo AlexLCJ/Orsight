@@ -78,7 +78,20 @@
       'agent.session.create': notConnected('AGENT_NOT_CONNECTED', 'Pi 投研服务尚未接入'),
       'agent.session.list': notConnected('AGENT_NOT_CONNECTED', '历史对话列表尚未接入'),
       'agent.session.get': notConnected('AGENT_NOT_CONNECTED', '历史对话详情尚未接入'),
-      'agent.models.list': notConnected('AGENT_NOT_CONNECTED', '可用模型列表尚未接入'),
+      // 模型配置由本机 server.py 保存在 .cache/；密钥只提交、不回传，浏览器不持久保存。
+      'agent.provider.list': function () {
+        return http('agent/providers').then(function (data) { return (data && data.providers) || []; });
+      },
+      'agent.provider.save': function (p) {
+        if (!p || !p.provider) throw serviceError('INVALID_INPUT', '缺少提供方配置');
+        return http('agent/providers', { method: 'POST', body: { provider: p.provider } }).then(function (data) { return data.provider; });
+      },
+      'agent.provider.delete': function (p) {
+        if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少提供方 ID');
+        return http('agent/providers/' + encodeURIComponent(p.id), { method: 'DELETE' });
+      },
+      'agent.provider.test': notConnected('AGENT_NOT_CONNECTED', '模型连接测试尚未接入'),
+      'agent.models.list': function () { return http('agent/models'); },
       'agent.config.get': notConnected('AGENT_NOT_CONNECTED', 'Pi 模型 API 配置尚未接入'),
       'agent.config.save': notConnected('AGENT_NOT_CONNECTED', 'Pi 模型 API 配置尚未接入'),
       'agent.config.test': notConnected('AGENT_NOT_CONNECTED', '模型 API 连接测试尚未接入'),
@@ -161,6 +174,10 @@
       agentSessionList: 'agent.session.list',
       agentSessionGet: 'agent.session.get',
       agentModelsList: 'agent.models.list',
+      agentProviderList: 'agent.provider.list',
+      agentProviderSave: 'agent.provider.save',
+      agentProviderDelete: 'agent.provider.delete',
+      agentProviderTest: 'agent.provider.test',
       agentConfigGet: 'agent.config.get',
       agentConfigSave: 'agent.config.save',
       agentConfigTest: 'agent.config.test',
