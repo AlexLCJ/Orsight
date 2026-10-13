@@ -493,6 +493,106 @@ class Cache:
 CACHE = Cache()
 LAB_DEMO = None
 
+# Model API settings live only on this machine (.cache/ is git-ignored). API keys
+# are accepted from the page but never sent back; responses carry a masked hint.
+AGENT_PROVIDERS = CACHE_DIR / "agent_providers.json"
+PROVIDER_TYPES = {"deepseek", "qwen", "kimi", "glm", "custom"}
+PROVIDER_ID = re.compile(r"^[\w-]{1,40}$")
+MODEL_NAME = re.compile(r"^[\w.\-:/@]{1,100}$")
+API_KEY = re.compile(r"^[\x21-\x7e]{1,500}$")
+PROVIDER_LOCK = threading.Lock()
+
+
+class InvalidInput(ValueError):
+    pass
+
+
+def load_providers():
+    try:
+        data = json.loads(AGENT_PROVIDERS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [item for item in data if isinstance(item, dict) and PROVIDER_ID.fullmatch(str(item.get("id", "")))] \
+        if isinstance(data, list) else []
+
+
+def write_providers(providers):
+    AGENT_PROVIDERS.parent.mkdir(exist_ok=True)
+    temp = AGENT_PROVIDERS.with_suffix(".tmp")
+    temp.write_text(json.dumps(providers, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        os.chmod(temp, 0o600)
+    except OSError:
+        pass
+    os.replace(temp, AGENT_PROVIDERS)
+
+
+def clean_provider(raw, existing=None):
+    if not isinstance(raw, dict):
+        raise InvalidInput("缺少提供方配置")
+    provider_id = str(raw.get("id") or "")
+    name = str(raw.get("name") or "").strip()
+    base_url = str(raw.get("baseUrl") or "").strip()
+    models = []
+    for model in raw.get("models") if isinstance(raw.get("models"), list) else []:
+        model = str(model or "").strip()
+        if model and model not in models:
+            models.append(model)
+    if not PROVIDER_ID.fullmatch(provider_id):
+        raise InvalidInput("提供方 ID 无效")
+    if not name or len(name) > 40:
+        raise InvalidInput("显示名称需为 1～40 个字符")
+    if not re.fullmatch(r"https?://\S+", base_url) or len(base_url) > 200:
+        raise InvalidInput("API 地址需以 http:// 或 https:// 开头")
+    if not models or len(models) > 20:
+        raise InvalidInput("请填写 1～20 个模型名称")
+    if not all(MODEL_NAME.fullmatch(model) for model in models):
+        raise InvalidInput("模型名称只能包含字母、数字和 . - _ : / @")
+    key = str(raw.get("apiKey") or "").strip()
+    if key and not API_KEY.fullmatch(key):
+        raise InvalidInput("API 密钥格式不正确")
+    if raw.get("clearKey") is True:
+        key = ""
+    elif not key:
+        key = (existing or {}).get("apiKey", "")
+    provider_type = str(raw.get("type") or "custom")
+    return {"id": provider_id, "type": provider_type if provider_type in PROVIDER_TYPES else "custom",
+            "name": name, "baseUrl": base_url, "models": models, "apiKey": key,
+            "updatedAt": dt.datetime.now(dt.timezone.utc).isoformat()}
+
+
+def public_provider(provider):
+    key = provider.get("apiKey") or ""
+    return {"id": provider["id"], "type": provider.get("type", "custom"), "name": provider.get("name", ""),
+            "baseUrl": provider.get("baseUrl", ""), "models": list(provider.get("models") or []),
+            "hasKey": bool(key), "keyHint": ("…" + key[-4:]) if len(key) >= 12 else ("已保存" if key else ""),
+            "updatedAt": provider.get("updatedAt")}
+
+
+def save_provider(raw):
+    with PROVIDER_LOCK:
+        providers = load_providers()
+        existing = next((item for item in providers if item["id"] == (raw or {}).get("id")), None)
+        provider = clean_provider(raw, existing)
+        write_providers([item for item in providers if item["id"] != provider["id"]] + [provider])
+    return public_provider(provider)
+
+
+def delete_provider(provider_id):
+    with PROVIDER_LOCK:
+        providers = load_providers()
+        write_providers([item for item in providers if item["id"] != provider_id])
+
+
+def list_models():
+    models = []
+    for provider in load_providers():
+        for model in provider.get("models") or []:
+            models.append({"id": provider["id"] + ":" + model, "name": model, "providerId": provider["id"],
+                           "providerName": provider.get("name", ""), "providerType": provider.get("type", "custom"),
+                           "hasKey": bool(provider.get("apiKey")), "status": "untested"})
+    return models
+
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
@@ -530,6 +630,10 @@ class Handler(SimpleHTTPRequestHandler):
                 "backtestId": backtest_id,
                 "message": "JupyterLab 服务尚未接入；当前演示回测没有实际执行的 Notebook。"
             })
+        if path.path == "/api/agent/providers":
+            return self.send_json(200, {"providers": [public_provider(item) for item in load_providers()]})
+        if path.path == "/api/agent/models":
+            return self.send_json(200, {"models": list_models()})
         if path.path == "/api/market/snapshot":
             try:
                 return self.send_json(200, CACHE.get_snapshot())
@@ -549,9 +653,41 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(404, {"message": "接口不存在"})
         return super().do_GET()
 
+    def same_origin(self):
+        origin = self.headers.get("Origin")
+        return origin is None or origin == "http://" + self.headers.get("Host", "")
+
+    def read_json(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            raise InvalidInput("请求格式需为 JSON")
+        if length <= 0 or length > 16384:
+            raise InvalidInput("请求内容为空或过大")
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise InvalidInput("请求内容不是有效 JSON") from exc
+
     def do_POST(self):
-        if urlparse(self.path).path.startswith('/jupyter/') and LAB_DEMO:
+        path = urlparse(self.path).path
+        if path.startswith('/jupyter/') and LAB_DEMO:
             return LAB_DEMO.proxy(self)
+        if path == "/api/agent/providers" or path.startswith("/api/agent/providers/"):
+            # Reject cross-site writes: only pages served by this local server may change settings.
+            if not self.same_origin():
+                return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本站页面修改模型配置"})
+            try:
+                if path == "/api/agent/providers" and self.command == "POST":
+                    body = self.read_json()
+                    return self.send_json(200, {"provider": save_provider(body.get("provider") if isinstance(body, dict) else None)})
+                provider_id = path.rsplit("/", 1)[1]
+                if self.command == "DELETE" and PROVIDER_ID.fullmatch(provider_id):
+                    delete_provider(provider_id)
+                    return self.send_json(200, {"id": provider_id, "status": "deleted"})
+            except InvalidInput as exc:
+                return self.send_json(400, {"code": "INVALID_INPUT", "message": str(exc)})
+            except OSError:
+                return self.send_json(500, {"code": "SAVE_FAILED", "message": "模型配置保存失败，请检查 .cache 目录权限"})
         return self.send_json(405, {"message": "该接口不支持此请求方式"})
 
     do_PUT = do_POST
