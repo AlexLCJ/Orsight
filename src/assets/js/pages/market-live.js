@@ -247,9 +247,9 @@
       [['up', '涨幅'], ['down', '跌幅'], ['amount', '成交额']].map(function (x) { return '<button data-kind="' + x[0] + '" class="' + (ranks.kind === x[0] ? 'active' : '') + '" aria-pressed="' + (ranks.kind === x[0]) + '">' + x[1] + '</button>'; }).join('') +
       '</div></div><div class="live-list-head"><span>股票</span><span>最新价</span><span>涨跌幅</span></div>' +
       '<div class="live-market-list" id="liveRank"></div><button class="live-list-foot" id="liveRankMore" type="button"></button></section></div>' +
-      '<div class="table-wrap mt16"><div class="table-bar"><div class="tb-left"><b>沪深京 A 股完整来源列表</b></div>' +
+      '<section class="table-wrap mt16 live-universe-panel"><div class="table-bar"><div class="tb-left"><b>沪深京 A 股完整来源列表</b></div>' +
       '<div class="tb-right"><input class="input" id="liveSearch" placeholder="搜索代码或名称" aria-label="搜索 A 股"></div></div>' +
-      '<div id="liveUniverse"></div></div>';
+      '<div id="liveUniverse"></div></section>';
     return { html: html, mount: function (root) {
       bindStockRows(root);
       renderRank(root, snapshot);
@@ -269,16 +269,26 @@
         ranks.expanded = !ranks.expanded;
         renderRank(root, snapshot);
       };
+      var universe = root.querySelector('#liveUniverse');
+      function syncUniverseSort() { dashboardView.tableState = universe.__t; }
       function drawUniverse() {
         var keyword = root.querySelector('#liveSearch').value.trim().toLowerCase();
         var rows = keyword ? snapshot.stocks.filter(function (s) {
           return s.code.indexOf(keyword) >= 0 || s.name.toLowerCase().indexOf(keyword) >= 0;
         }) : snapshot.stocks;
-        TA.table.render(root.querySelector('#liveUniverse'), { rows: rows, rowKey: 'code', pageSize: 50,
-          columns: stockColumns(), onRowClick: function (s) { TA.router.go('/stock/' + s.code); } });
+        var widths = Array(7).fill((100 / 7) + '%');
+        var columns = stockColumns().map(function (col, index) {
+          col.width = widths[index];
+          col.sortable = ['price', 'pct', 'amount'].indexOf(col.key) >= 0;
+          return col;
+        });
+        TA.table.render(root.querySelector('#liveUniverse'), { rows: rows, rowKey: 'code', pageSize: 50, sortArrows: true,
+          columns: columns, onSort: syncUniverseSort, onRowClick: function (s) { TA.router.go('/stock/' + s.code); } });
+        syncUniverseSort();
       }
       root.querySelector('#liveSearch').oninput = function () {
         dashboardView.query = this.value;
+        if (universe.__t) universe.__t.page = 1;
         drawUniverse();
       };
       root.querySelector('#refreshLive').onclick = function () {
