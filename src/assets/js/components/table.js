@@ -37,8 +37,8 @@
         return '<th class="' + (col.sortable === false ? '' : 'sortable ') + (sorted ? 'sorted ' : '') +
           (col.align === 'right' ? 'num' : '') + '"' +
           (col.width ? ' style="width:' + col.width + '"' : '') +
-          ' data-key="' + TA.esc(col.key) + '">' + TA.esc(col.title) +
-          (col.sortable === false ? '' : '<span class="sort-ind">' + TA.svg(sorted && st.sortDir === 'desc' ? 'arrowDown' : 'arrowUp') + '</span>') +
+          ' data-key="' + TA.esc(col.key) + '"' + (o.sortArrows && col.sortable !== false ? ' tabindex="0" aria-label="' + TA.esc(col.title) + '，点击切换升降序" aria-sort="' + (sorted ? (st.sortDir === 'asc' ? 'ascending' : 'descending') : 'none') + '"' : '') + '>' + (o.sortArrows && col.sortable !== false ? '<span class="live-sort-title">' + TA.esc(col.title) + '</span>' : TA.esc(col.title)) +
+          (col.sortable === false ? '' : o.sortArrows ? '<span class="live-sort-arrows" aria-hidden="true"><i class="' + (sorted && st.sortDir === 'asc' ? 'active' : '') + '">▴</i><i class="' + (sorted && st.sortDir === 'desc' ? 'active' : '') + '">▾</i></span>' : '<span class="sort-ind">' + TA.svg(sorted && st.sortDir === 'desc' ? 'arrowDown' : 'arrowUp') + '</span>') +
           '</th>';
       }).join('');
     }
@@ -79,6 +79,10 @@
       if (st.sortKey) {
         rows.sort(function (a, b) {
           var va = a[st.sortKey], vb = b[st.sortKey];
+          // 缺失报价不当作 0；升序和降序都放在末尾。
+          var missingA = va === null || va === undefined || (typeof va === 'number' && !Number.isFinite(va));
+          var missingB = vb === null || vb === undefined || (typeof vb === 'number' && !Number.isFinite(vb));
+          if (missingA || missingB) return missingA === missingB ? 0 : missingA ? 1 : -1;
           if (typeof va === 'string' || typeof vb === 'string') {
             return st.sortDir === 'asc' ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
           }
@@ -98,6 +102,7 @@
         html += TA.ui.empty(o.empty || { title: '没有符合条件的数据', desc: '试试放宽条件，或换个思路。' });
       } else {
         html += '<div class="table-scroll"><table class="tbl' + (o.compact ? ' compact' : '') + '">' +
+          (o.sortArrows ? '<colgroup>' + o.columns.map(function (col) { return '<col' + (col.width ? ' style="width:' + col.width + '"' : '') + '>'; }).join('') + '</colgroup>' : '') +
           '<thead><tr>' + headers() + '</tr></thead><tbody>' +
           slice.map(rowHtml).join('') +
           '</tbody></table></div>' + pager(total);
@@ -106,11 +111,16 @@
 
       // 事件
       c.querySelectorAll('th.sortable').forEach(function (th) {
+        if (o.sortArrows) th.addEventListener('keydown', function (event) {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); th.click(); }
+        });
         th.addEventListener('click', function () {
           var k = th.getAttribute('data-key');
           if (st.sortKey === k) st.sortDir = st.sortDir === 'asc' ? 'desc' : 'asc';
           else { st.sortKey = k; st.sortDir = 'asc'; }
+          st.page = 1;
           draw();
+          if (o.onSort) o.onSort(st.sortKey, st.sortDir);
         });
       });
       c.querySelectorAll('.pg-btn').forEach(function (b) {

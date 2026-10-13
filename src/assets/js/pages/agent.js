@@ -1,4 +1,4 @@
-/* 统一的 Pi 投研对话入口；模型与研究插件在 AI 配置中规划。 */
+/* 投研对话入口：模型选择与研究流程选择彼此独立。 */
 (function (global) {
   'use strict';
   var TA = global.TA;
@@ -21,11 +21,6 @@
     { id: 'market-brief', icon: 'activity', name: '市场速览', desc: '梳理行情变化和不同解释' },
     { id: 'company-research', icon: 'fileText', name: '公司研究', desc: '从财务和公告寻找证据' },
     { id: 'strategy-review', icon: 'sliders', name: '策略验证', desc: '先整理规则，再交给回测' }
-  ];
-  var MODELS = [
-    { id: 'pi-default', name: 'Pi 默认模型', detail: '由服务端配置' },
-    { id: 'qwen3', name: 'Qwen3', detail: '示例 · 需接入 API' },
-    { id: 'minicpm5-2b', name: 'MiniCPM 5 2B', detail: '示例 · 需接入 API' }
   ];
   var clearHistoryMedia = null;
 
@@ -55,8 +50,8 @@
     return ['确认市场、板块与日期', '查询行情及同期资料', '整理解释、反例与风险'];
   }
   function modelById(id, options) {
-    options = options || MODELS;
-    return options.filter(function (item) { return item.id === id; })[0] || options[0];
+    options = options || [];
+    return options.filter(function (item) { return item.id === id; })[0] || options[0] || null;
   }
   function capabilityById(kind, id) {
     return (kind === 'skill' ? SKILLS : PLUGINS).filter(function (item) {
@@ -105,19 +100,20 @@
     if (record.clarification) out.push({ role: 'assistant', kind: 'clarification', text: record.clarification });
     else if (record.report && Array.isArray(record.report.sources) && record.report.sources.length)
       out.push({ role: 'assistant', kind: 'report', report: record.report });
-    else if (record.status === 'disconnected') out.push({ role: 'assistant', kind: 'unavailable', intent: record.intent });
+    else if (record.status === 'disconnected') out.push({ role: 'assistant', kind: 'unavailable', intent: record.intent, harnessId: record.harnessId });
     return out;
   }
-  function chosenHtml(capabilities) {
-    if (!Array.isArray(capabilities) || !capabilities.length) return '';
-    return '<div class="ag-turn-tags">' + capabilities.map(function (entry) {
+  function chosenHtml(capabilities, harnessId) {
+    capabilities = Array.isArray(capabilities) ? capabilities : [];
+    return '<div class="ag-turn-tags"><span>' + (harnessId === 'tradingagents' ? '深度投研 · TradingAgents' : '基础研究 · Pi') + '</span>' + capabilities.map(function (entry) {
       var item = capabilityById(entry.kind, entry.id);
       return item ? '<span>' + (entry.kind === 'skill' ? 'Skill · ' : '插件 · ') + TA.esc(item.name) + '</span>' : '';
     }).join('') + '</div>';
   }
   function assistantHtml(message) {
     if (message.kind === 'unavailable') {
-      return '<div class="ag-answer-title">Pi 服务尚未接入</div><p>问题已保存在本地。以下处理路径仅用于界面演示，尚未调用模型或真实数据。</p>' +
+      return '<div class="ag-answer-title">' + (message.harnessId === 'tradingagents' ? 'TradingAgents 深度投研服务尚未接入' : 'Pi 研究服务尚未接入') +
+        '</div><p>问题已保存在本地。以下处理路径仅用于界面演示，尚未调用模型或真实数据。</p>' +
         '<div class="ag-answer-plan"><span>计划的研究步骤</span>' + planFor(message.intent || '市场研究').map(function (step, index) {
           return '<div><i>' + (index + 1) + '</i>' + TA.esc(step) + '</div>';
         }).join('') + '</div>';
@@ -139,7 +135,7 @@
     return '<div class="ag-conversation"><div class="ag-conversation-date">本地研究记录 · ' + TA.esc(record.createdAt) + '</div>' +
       messages.map(function (message) {
         if (message.role === 'user') return '<div class="ag-turn ag-turn-user"><div class="ag-user-message">' + TA.esc(message.text) +
-          '</div>' + chosenHtml(message.capabilities) + '</div>';
+          '</div>' + chosenHtml(message.capabilities, message.harnessId) + '</div>';
         return '<div class="ag-turn ag-turn-assistant"><span class="ag-agent-avatar">研</span><div class="ag-agent-message">' +
           (message.kind === 'loading' ? '<div class="ag-loading"><i></i><i></i><i></i></div>' : assistantHtml(message)) + '</div></div>';
       }).join('') + '</div>';
@@ -161,15 +157,15 @@
       '<a href="#/agent/config?section=plugins">在 AI 配置查看插件 ' + TA.icon('arrowRight', 'sm') + '</a></div>';
   }
   function modelMenuHtml(selectedModel, effort, options) {
-    return '<div class="ag-menu-head"><b>选择模型</b><small>由服务端接入 API</small></div><div class="ag-menu-items">' +
-      options.map(function (item) {
-        return '<button type="button" class="ag-model-row' + (item.id === selectedModel ? ' selected' : '') + '" data-model="' + item.id +
+    return '<div class="ag-menu-head"><b>选择模型</b><small>仅显示已配置模型</small></div><div class="ag-menu-items">' +
+      (options.length ? options.map(function (item) {
+        return '<button type="button" class="ag-model-row' + (item.id === selectedModel ? ' selected' : '') + '" data-model="' + TA.esc(item.id) +
           '"><span><b>' + TA.esc(item.name) + '</b><small>' + TA.esc(item.detail) + '</small></span>' +
           (item.id === selectedModel ? TA.icon('check', 'sm') : '') + '</button>';
-      }).join('') + '</div><div class="ag-effort"><b>思考强度 <small>接入后由服务端校验</small></b><div>' +
+      }).join('') : '<p class="ag-model-empty">尚无可用模型。请先到 AI 配置添加并测试模型 API。</p>') + '</div><div class="ag-effort"><b>思考强度 <small>接入后由服务端校验</small></b><div>' +
       [['quick', '快速'], ['standard', '标准'], ['deep', '深入']].map(function (item) {
         return '<button type="button" data-effort="' + item[0] + '" class="' + (effort === item[0] ? 'active' : '') + '">' + item[1] + '</button>';
-      }).join('') + '</div></div><div class="ag-menu-foot">API 密钥未来保存在服务端，当前页面不收集密钥。</div>';
+      }).join('') + '</div></div><div class="ag-menu-foot"><a href="#/agent/config">前往 AI 配置 ' + TA.icon('arrowRight', 'sm') + '</a><span>模型与研究流程分别选择。</span></div>';
   }
 
   P.agentAssistant = function (params) {
@@ -177,8 +173,9 @@
     var selected = records().filter(function (item) { return item.id === params.run; })[0] || null;
     var strategy = params.strategy && TA.store.strategies().filter(function (item) { return item.id === params.strategy; })[0];
     var preset = strategy ? '请帮我研究策略「' + strategy.name + '」的假设、风险和需要明确的回测参数。' : '';
-    var initialModel = selected && selected.modelId || TA.store.get('agentDemoModel', 'pi-default');
+    var initialModel = selected && selected.modelId || TA.store.get('agentDemoModel', '');
     var initialEffort = selected && selected.reasoningEffort || TA.store.get('agentDemoEffort', 'standard');
+    var initialHarness = selected && selected.harnessId === 'tradingagents' ? 'tradingagents' : 'pi';
     var html = '<div class="ag-stage" id="agStage"><aside class="ag-history-rail" id="agHistoryRail" aria-label="对话历史">' +
       '<div class="ag-rail-head"><div><b>历史对话</b><span>仅保存在本浏览器</span></div>' +
       '<button type="button" class="ag-rail-collapse" id="agRailCollapse" aria-label="收起历史对话" title="收起历史对话">' + TA.icon('layout', 'sm') + '</button></div>' +
@@ -189,19 +186,21 @@
       '<button type="button" class="ag-history-scrim" id="agHistoryScrim" aria-label="关闭历史对话" hidden></button>' +
       '<div class="ag-chat-panel"><header class="ag-chat-header"><div class="ag-chat-heading">' +
       '<button type="button" class="ag-history-toggle" id="agHistoryToggle" aria-label="收起历史对话" aria-controls="agHistoryRail" aria-expanded="true" title="收起历史对话">' + TA.icon('layout') + '</button>' +
-      '<div class="ag-chat-identity"><b>投研智能助手</b><small>Pi Agent · 前端演示</small></div></div>' +
-      '<div class="ag-chat-head-actions"><a class="ag-ai-config-link" href="#/agent/config" aria-label="AI 配置" title="配置 Pi 模型 API">' + TA.icon('settings', 'sm') + '<span>AI 配置</span></a>' +
+      '<div class="ag-chat-identity"><b>投研智能助手</b><small>Pi / TradingAgents · 前端演示</small></div></div>' +
+      '<div class="ag-chat-head-actions"><a class="ag-ai-config-link" href="#/agent/config" aria-label="AI 配置" title="配置模型 API">' + TA.icon('settings', 'sm') + '<span>AI 配置</span></a>' +
       '<button type="button" class="ag-new-chat" id="agHeaderNew">' + TA.icon('plus', 'sm') + '新对话</button></div></header>' +
       '<div class="ag-chat-feed" id="agFeed" aria-live="polite">' + feedHtml(selected, false) + '</div>' +
       '<div class="ag-compose-dock"><div class="ag-compose"><div class="ag-selected" id="agSelected" hidden></div>' +
       '<label class="ag-compose-label" for="agQuestion">输入你的投研问题</label><textarea id="agQuestion" rows="2" maxlength="1000" placeholder="向投研助手提问，或描述你的投资想法…">' + TA.esc(preset) + '</textarea>' +
       '<div class="ag-compose-toolbar"><div class="ag-compose-left"><div class="ag-menu-anchor"><button type="button" class="ag-add-button" id="agAdd" aria-label="添加研究技能" aria-expanded="false" aria-controls="agToolsMenu">' + TA.icon('plus', 'lg') + '</button>' +
-      '<div class="ag-popover ag-tools-menu" id="agToolsMenu" hidden></div></div><span class="ag-permission">' + TA.icon('shield', 'sm') + '只读研究</span></div>' +
+      '<div class="ag-popover ag-tools-menu" id="agToolsMenu" hidden></div></div>' +
+      '<button type="button" class="ag-harness-toggle' + (initialHarness === 'tradingagents' ? ' active' : '') + '" id="agHarness" aria-pressed="' + (initialHarness === 'tradingagents') + '" title="切换到 TradingAgents 深度投研流程">深度投研</button>' +
+      '<span class="ag-permission">' + TA.icon('shield', 'sm') + '只读研究</span></div>' +
       '<div class="ag-compose-right"><div class="ag-menu-anchor ag-model-anchor"><button type="button" class="ag-model-button" id="agModel" aria-expanded="false" aria-controls="agModelMenu"><span id="agModelName">' +
-      TA.esc(modelById(initialModel).name) + '</span><span class="ag-effort-label" id="agEffortName">' + ({ quick: '快速', standard: '标准', deep: '深入' }[initialEffort] || '标准') + '</span>' + TA.icon('chevronDown', 'sm') + '</button>' +
+      '未配置模型</span><span class="ag-effort-label" id="agEffortName">' + ({ quick: '快速', standard: '标准', deep: '深入' }[initialEffort] || '标准') + '</span>' + TA.icon('chevronDown', 'sm') + '</button>' +
       '<div class="ag-popover ag-model-menu" id="agModelMenu" hidden></div></div><button type="button" class="ag-mic-button" id="agMic" aria-label="语音输入（待接入）" title="语音输入待接入">' + TA.icon('mic') + '</button>' +
       '<button type="button" class="ag-send-button" id="agSend" aria-label="发送问题" title="发送问题">' + TA.icon('arrowUp') + '</button></div></div></div>' +
-      '<div class="ag-compose-hint">前端演示 · 模型和数据尚未接入，研究内容请核对原始来源</div></div></div></div>';
+      '<div class="ag-compose-hint" id="agComposeHint">前端演示 · 模型和数据尚未接入，研究内容请核对原始来源</div></div></div></div>';
     return { html: html, mount: function (root) {
       var stage = root.querySelector('#agStage');
       var feed = root.querySelector('#agFeed');
@@ -213,13 +212,15 @@
       var input = root.querySelector('#agQuestion');
       var send = root.querySelector('#agSend');
       var add = root.querySelector('#agAdd');
+      var harnessButton = root.querySelector('#agHarness');
       var toolsMenu = root.querySelector('#agToolsMenu');
       var modelButton = root.querySelector('#agModel');
       var modelMenu = root.querySelector('#agModelMenu');
       var selectedBox = root.querySelector('#agSelected');
       var selectedCapabilities = [];
-      var modelId = initialModel;
-      var modelOptions = MODELS.slice();
+      var modelId = '';
+      var modelOptions = [];
+      var harnessId = initialHarness;
       var effort = initialEffort;
       var busy = false;
       var historyMedia = global.matchMedia('(max-width: 960px)');
@@ -272,23 +273,34 @@
         feed.innerHTML = feedHtml(selected, busy);
         requestAnimationFrame(function () { if (root.isConnected) feed.scrollTop = feed.scrollHeight; });
       }
+      function renderHarness() {
+        var deep = harnessId === 'tradingagents';
+        harnessButton.classList.toggle('active', deep);
+        harnessButton.setAttribute('aria-pressed', deep ? 'true' : 'false');
+        root.querySelector('#agComposeHint').textContent = deep
+          ? '深度投研 · TradingAgents 流程待接入；发送后在当前对话查看任务与结果'
+          : '基础研究 · Pi 流程待接入；模型和数据尚未接入';
+      }
       function submit() {
         var question = input.value.trim();
         if (busy || !question) { input.focus(); return; }
+        if (!modelId) { modelMenu.innerHTML = modelMenuHtml(modelId, effort, modelOptions); modelMenu.hidden = false; modelButton.setAttribute('aria-expanded', 'true'); return; }
         var capabilities = selectedCapabilities.slice();
+        var requestedHarness = harnessId;
         var isNew = !selected;
         if (!selected) {
-          selected = { id: TA.uid('research'), question: question, intent: intentOf(question), mode: 'general', status: 'submitted',
+          selected = { id: TA.uid('research'), question: question, intent: intentOf(question), harnessId: requestedHarness, status: 'submitted',
             createdAt: new Date().toLocaleString('zh-CN', { hour12: false }), createdAtISO: new Date().toISOString(), report: null,
-            messages: [{ role: 'user', text: question, capabilities: capabilities }] };
+            messages: [{ role: 'user', text: question, capabilities: capabilities, harnessId: requestedHarness }] };
           history.replaceState(null, '', '#/agent?run=' + encodeURIComponent(selected.id));
         }
         selected.modelId = modelId;
         selected.reasoningEffort = effort;
         if (!isNew) {
           selected.messages = recordMessages(selected);
-          selected.messages.push({ role: 'user', text: question, capabilities: capabilities });
+          selected.messages.push({ role: 'user', text: question, capabilities: capabilities, harnessId: requestedHarness });
         }
+        selected.harnessId = requestedHarness;
         selected.status = 'submitted';
         selected.updatedAtISO = new Date().toISOString();
         saveRecord(selected);
@@ -299,7 +311,8 @@
         // 后端接入点：服务端校验模型与能力 ID；API 密钥只保存在服务端。
         TA.services.call('agent.message.send', {
           message: question, localRunId: record.id, sessionId: record.sessionId || null,
-          modelId: modelId, reasoningEffort: effort, capabilities: capabilities, mode: 'general'
+          modelId: modelId, reasoningEffort: effort, capabilities: capabilities,
+          harnessId: requestedHarness, mode: requestedHarness === 'tradingagents' ? 'deep_research' : 'general'
         }).then(function (result) {
           if (result && result.sessionId) record.sessionId = result.sessionId;
           if (result && result.clarification) {
@@ -315,7 +328,7 @@
           saveRecord(record);
         }).catch(function () {
           record.status = 'disconnected';
-          record.messages.push({ role: 'assistant', kind: 'unavailable', intent: intentOf(question) });
+          record.messages.push({ role: 'assistant', kind: 'unavailable', intent: intentOf(question), harnessId: requestedHarness });
           saveRecord(record);
         }).finally(function () {
           if (!root.isConnected) return;
@@ -326,6 +339,10 @@
       add.addEventListener('click', function (event) {
         event.stopPropagation(); var opening = toolsMenu.hidden; closeMenus();
         if (opening) { toolsMenu.hidden = false; add.setAttribute('aria-expanded', 'true'); }
+      });
+      harnessButton.addEventListener('click', function () {
+        harnessId = harnessId === 'pi' ? 'tradingagents' : 'pi';
+        renderHarness();
       });
       modelButton.addEventListener('click', function (event) {
         event.stopPropagation(); var opening = modelMenu.hidden; closeMenus();
@@ -381,25 +398,26 @@
       input.addEventListener('keydown', function (event) {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
       });
-      // 后端接入点：有模型配置服务后用真实可用列表替换静态演示选项。
+      // 模型列表只由配置服务提供；未接入时不展示任何虚构的模型选项。
       TA.services.call('agent.models.list').then(function (result) {
         var list = Array.isArray(result) ? result : result && result.models;
         if (!root.isConnected || !Array.isArray(list)) return;
         list = list.filter(function (item) { return item && typeof item.id === 'string' && typeof item.name === 'string'; });
-        if (!list.length) return;
-        modelOptions = list.map(function (item) {
+        modelOptions = list.filter(function (item) { return item.available !== false && item.configured !== false; }).map(function (item) {
           return { id: item.id, name: item.name, detail: item.detail || '服务端已配置' };
         });
-        modelId = modelById(modelId, modelOptions).id;
-        root.querySelector('#agModelName').textContent = modelById(modelId, modelOptions).name;
+        var activeModel = modelById(initialModel, modelOptions);
+        modelId = activeModel ? activeModel.id : '';
+        root.querySelector('#agModelName').textContent = activeModel ? activeModel.name : '未配置模型';
         if (!modelMenu.hidden) modelMenu.innerHTML = modelMenuHtml(modelId, effort, modelOptions);
-      }).catch(function () { /* Demo 保留清楚标注的静态示例。 */ });
+        resizeInput();
+      }).catch(function () { /* 未接入时保持空模型列表。 */ });
       if (TA.store.get('agentHistoryCollapsed', false)) stage.classList.add('ag-history-collapsed');
       syncHistoryControl();
       if (clearHistoryMedia) clearHistoryMedia();
       historyMedia.addEventListener('change', syncHistoryControl);
       clearHistoryMedia = function () { historyMedia.removeEventListener('change', syncHistoryControl); };
-      renderSelected(); resizeInput();
+      renderSelected(); renderHarness(); resizeInput();
     } };
   };
 
@@ -419,7 +437,7 @@
       { id: 'anthropic', name: 'Anthropic API', detail: '使用服务端配置的 Anthropic 模型' }
     ];
     var html = crumbs('AI 配置') +
-      '<div class="ag-config-page"><div class="ag-config-title"><div><h1>AI 配置</h1><p>选择 Pi 投研助手使用的模型 API。模型请求由服务端发起。</p></div>' +
+      '<div class="ag-config-page"><div class="ag-config-title"><div><h1>AI 配置</h1><p>在这里配置模型 API；对话页只列出已经配置且可用的模型。模型请求由服务端发起。</p></div>' +
       '<div class="ag-config-title-actions"><button type="button" id="agJumpPlugins" class="ag-config-jump">' + TA.icon('tool', 'sm') + 'Agent 插件</button>' +
       '<a href="#/agent" class="ag-config-back">' + TA.icon('arrowLeft', 'sm') + '返回对话</a></div></div>' +
       '<div class="ag-config-layout"><section class="ag-config-main" aria-label="模型 API 设置">' +
@@ -435,10 +453,10 @@
       '<label>API 密钥<input type="password" placeholder="后端接入后填写" disabled autocomplete="off"></label>' +
       '<p>当前 Demo 不接收或保存密钥。正式接入时由服务端加密保存，再提供可选模型给对话页。</p>' +
       '<button type="button" class="ag-config-save" disabled>保存并测试连接 · 待接入</button></div></section>' +
-      '<aside class="ag-config-aside"><div class="ag-config-aside-icon">' + TA.icon('cpu') + '</div><h2>Pi 使用你配置的模型</h2>' +
-      '<p>用户在对话页选择模型；服务端检查配置与权限，再把模型和受限投研工具交给 Pi 运行。</p>' +
-      '<div class="ag-config-flow"><span>模型 API</span>' + TA.icon('arrowRight', 'sm') + '<span>Pi Agent</span>' + TA.icon('arrowRight', 'sm') + '<span>投研对话</span></div>' +
-      '<small>当前状态：Pi 服务和模型 API 均未接入。</small></aside></div>' +
+      '<aside class="ag-config-aside"><div class="ag-config-aside-icon">' + TA.icon('cpu') + '</div><h2>模型与研究流程分别选择</h2>' +
+      '<p>对话页选择这里配置的模型；左侧“深度投研”按钮选择 TradingAgents 流程，未选时使用 Pi 基础研究流程。服务端分别适配两套运行时。</p>' +
+      '<div class="ag-config-flow"><span>已配置模型</span>' + TA.icon('arrowRight', 'sm') + '<span>Pi / TradingAgents</span>' + TA.icon('arrowRight', 'sm') + '<span>投研对话</span></div>' +
+      '<small>当前状态：模型配置和两套研究服务均未接入。</small></aside></div>' +
       '<section class="ag-config-plugins" id="agConfigPlugins" aria-labelledby="agPluginsTitle">' +
       '<div class="ag-config-plugins-head"><div><span>PI / TOOLS</span><h2 id="agPluginsTitle">Agent 插件</h2>' +
       '<p>这些是计划交给 Pi 的受限研究能力。接入前先明确数据来源、输入和返回内容。</p></div>' +

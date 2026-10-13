@@ -114,6 +114,9 @@ html[data-theme="dark"] .ag-stage {
 .ag-add-button, .ag-mic-button { width: 33px; height: 33px; display: grid; place-items: center; border-radius: 8px; color: var(--ag-muted); }
 .ag-add-button:hover, .ag-add-button[aria-expanded="true"], .ag-mic-button:hover { background: var(--ag-soft); color: var(--ag-text); }
 .ag-add-button .si svg { width: 19px; height: 19px; }
+.ag-harness-toggle { min-height: 30px; padding: 0 10px; border: 1px solid var(--ag-line); border-radius: 8px; color: var(--ag-muted); font-size: 11px; white-space: nowrap; }
+.ag-harness-toggle:hover { background: var(--ag-soft); color: var(--ag-text); }
+.ag-harness-toggle.active { border-color: var(--ag-accent); background: var(--ag-soft); color: var(--ag-accent); font-weight: 600; }
 .ag-permission { display: inline-flex; align-items: center; gap: 5px; color: var(--ag-muted); font-size: 11px; white-space: nowrap; }
 .ag-model-button { display: inline-flex; align-items: center; gap: 5px; max-width: 205px; padding: 7px 8px; border-radius: 8px; color: var(--ag-text); font-size: 11px; white-space: nowrap; }
 .ag-model-button:hover, .ag-model-button[aria-expanded="true"] { background: var(--ag-soft); }
@@ -143,6 +146,8 @@ html[data-theme="dark"] .ag-stage {
 .ag-tool-row.selected .ag-tool-state, .ag-model-row.selected > .si { color: var(--ag-accent); }
 .ag-menu-foot { padding: 9px 9px 4px; border-top: 1px solid var(--ag-line); color: var(--ag-subtle); font-size: 10px; line-height: 1.6; }
 .ag-menu-foot a { display: inline-flex; align-items: center; gap: 3px; margin-left: 5px; color: var(--ag-accent); }
+.ag-menu-foot span { display: block; margin-top: 4px; }
+.ag-model-empty { margin: 0; padding: 12px 9px; color: var(--ag-muted); font-size: 11px; line-height: 1.6; }
 .ag-effort { margin-top: 6px; padding: 10px 8px; border-top: 1px solid var(--ag-line); }
 .ag-effort b { display: block; margin-bottom: 8px; font-size: 11px; } .ag-effort b small { color: var(--ag-subtle); font-size: 10px; font-weight: 400; }
 .ag-effort > div { display: flex; gap: 5px; }
@@ -252,6 +257,7 @@ html[data-theme="dark"] .ag-stage {
   .ag-chat-head-actions { gap: 4px; }
   .ag-permission { font-size: 0; gap: 0; }
   .ag-permission .si { width: 26px; }
+  .ag-harness-toggle { padding: 0 7px; font-size: 10px; }
   .ag-model-button { max-width: 170px; }
   .ag-model-button > span:first-child { max-width: 95px; }
   .ag-model-menu { right: -79px; }
