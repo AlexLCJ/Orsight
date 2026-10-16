@@ -1,5 +1,7 @@
 # TradingAssistant
 
+<img src="assets/brand/tradingassistant-logo.png" alt="TradingAssistant 产品 Logo" width="160">
+
 面向 A 股个人投资者的 AI 投研与策略研究 Web 工作台，将行情、自选、选股、策略和回测放在同一个界面中。
 
 你可以从行情看板发现研究对象，在投研助手中提出问题，再通过 Notebook 查看策略的 Python 代码和运行输出。回测既能直接运行，也能打开代码逐步检查和修改。
