@@ -1,8 +1,8 @@
 # TradingAssistant AI Solution：AI 功能与技术架构
 
-> 文档版本：V0.2
-> 日期：2026-10-08
-> 状态：项目正式开发前的方案草案；已有 Web Demo，以下 AI 服务和真实回测尚未实现。
+> 文档版本：V0.3
+> 日期：2026-10-16
+> 状态：方案推进中：真实 A 股行情与模型配置已上线；第 10 章为 Pi 投研服务（B1/B2）实施设计，待实现；真实回测计算尚未接入。
 
 ## 版本记录
 
@@ -10,6 +10,7 @@
 |---|---|---|
 | V0.1 | 2026-09-19 | 首版 AI 方案：说明四个 Agent Demo 页面、可收起的对话历史、AI 配置入口与模型选择、Pi SDK 改造方案、TradingAgents 启发的研究流程、模型与数据接口、策略验证、Notebook 式回测和实施边界。 |
 | V0.2 | 2026-10-08 | 将 Pi AI 与大屏行情看板列为最高 P0；统一外部 API、本地及微调模型接入；确定回测页用 Jupyter Notebook 形式展示 Agent 代码和输出，用户或 Agent 可运行，专业用户可审阅和编辑。 |
+| V0.3 | 2026-10-16 | 新增第 10 章 Pi 投研服务实施设计：定稿 B1/B2 交付范围、进程拓扑、Pi SDK 映射（按上游固定 commit 核实）、模型配置复用、会话存储、业务工具与证据契约、输出协议、接口字段与安全边界。 |
 
 后续修改时保留已有记录，在表中新增版本和变化摘要。产品功能及验收以 [PRD](./PRD.md) 为准；本文说明 AI 能力怎样设计和接入。开发顺序见[项目学习路线](./项目学习路线.md)与[实施路线](./plans/2026-09-19-resume-project-roadmap.md)。
 
@@ -205,3 +206,138 @@ MiniCPM5-2B、Qwen3 等小模型的后训练只选**一个可测量的窄任务*
 | 事实、推断与程序计算分工 | 让来源和回测可复查 | 需要保存数据版本、引用、代码和错误记录 |
 
 以上是 **V0.1 设计决定，不表示功能已实现**。未来取舍变化应记录原因、替代方案和对已有功能的影响。历史的“个人 CLI 研究台”设想已归档，不覆盖本 Web 产品方案。
+
+## 10. Pi 投研服务实施设计（B1 会话与模型 / B2 可核查快速问答）
+
+> 2026-10-16 定稿。API 名称已按 Pi `441f5767c4fe4eebbec6ebe9bb4a57f430871eba` 的 sdk.md、extensions.md、models.md 核实；交付顺序对应 [PRD](./PRD.md) 8.1.1 的 B1→B2。本章细化第 3、4 章的高层设计并定稿接口字段；与第 3/4 章不一致处，以本章为准。
+
+### 10.1 范围与不做的事
+
+**B1 交付：** 独立 Pi 服务进程、复用现有模型配置、会话创建与历史、`agent.message.send` 返回真实回答（同步）、`agent.provider.test` 连接测试、刷新恢复会话。
+**B2 交付：** 投研系统提示词与工具白名单、行情/个股/K 线等只读业务工具、统一证据字段、程序化澄清预检、运行记录与用量、报告存储、前端切服务端历史。
+**本轮不做：** TradingAgents 深度投研（B3/B4 独立验收）、策略草案与确认交接（P1）、异步任务队列与 SSE 流式（B2 之后的增强）、登录与多用户、任意插件安装。
+
+`harnessId=tradingagents`（`mode=deep_research`）在 B1/B2 返回 `MODE_NOT_CONNECTED` 明确状态，不静默降级为基础回答（PRD 7.2.4.D）。
+
+### 10.2 服务拓扑与进程边界
+
+```text
+浏览器（现有 ES5 前端，不新增构建步骤）
+   │  同源请求 /api/agent/*
+   ▼
+server.py（Python 标准库；唯一对外入口 127.0.0.1:8765）
+   ├─ 行情接口（已上线）        ├─ 模型配置 CRUD（已上线，.cache/agent_providers.json）
+   └─ /api/agent/* 反向代理 ──── HTTP(仅 127.0.0.1:8766) ────▶ agent/（Node.js ≥ 20）
+                                                                 ├─ Pi AgentSession 池（Pi SDK 内嵌）
+                                                                 ├─ 业务工具（HTTP 回调 server.py 数据接口）
+                                                                 └─ 会话/运行记录 → .cache/agent_store.json
+```
+
+| 决策 | 理由 |
+|---|---|
+| Pi 进程只绑定 `127.0.0.1:8766`，前端不直连 | 保持同源与 same-origin 写保护；Pi 崩溃不影响行情与静态页 |
+| server.py 继续持有模型密钥；Pi 经仅回环可达的 `GET /internal/agent/providers/full` 读取明文配置 | 密钥不跨文件双写；前端仍只见遮罩版本（现有 `public_provider` 不变） |
+| 代理探测不到 Pi 服务时返回 `503 AGENT_NOT_CONNECTED` | 与前端现有 `catch → status=disconnected` 分支兼容；Pi 服务是可选增强，离线 Demo 行为不变 |
+| 代理用标准库 `http.client` 转发 | 延续 server.py 零第三方依赖原则 |
+
+### 10.3 需求 → Pi SDK 映射（按 commit 441f5767 核实）
+
+| 产品需求 | SDK 能力 |
+|---|---|
+| 一次提问完成“理解→工具→回答” | `createAgentSession()` + `await session.prompt(text)`；`session.subscribe()` 订阅 `message_update`/`message_end`/`agent_end`（步骤流式展示留作增强） |
+| 关闭编码 Agent 内置工具 | 会话工厂 `noTools`/`excludeTools` 参数；启动后用 `session.getActiveToolNames()` 断言最终名单 ⊆ 业务白名单（落实 PRD“核对最终工具名单”） |
+| 只开放审核过的投研工具 | `customTools` 注册：name、模型可见 description、TypeBox 参数 schema、`execute()`；返回模型可见 `content` + 结构化 `details` |
+| 投研系统提示词 | SDK 示例 03 的系统提示词替换/追加；或扩展 `before_agent_start` 事件返回 `systemPrompt` |
+| 历史会话与连续追问 | `SessionManager.inMemory()` + 产品存储为事实源；官方支持“用包含既有条目的 SessionManager 构造会话恢复外部历史” |
+| 切换模型与思考强度 | 工厂参数 `model`、`thinkingLevel`；会话内变更自动记录进 transcript |
+| 用量与费用 | 事件流与工具结果聚合 `usage`（嵌套调用已计入）；按 run 持久化 |
+| OpenAI 兼容模型 | `models.json` 的 `providers { baseUrl, api: "openai-completions", apiKey, models[] }`；SDK 侧等价经工厂 `modelRuntime`/`model` 注入 |
+
+对第 3 章的两处勘误（按上游实际 API）：V0.1 写的 `noTools: "builtin"`，实际参数为 `noTools`/`excludeTools`/`customTools`（取值为工具名单，不是类别枚举）；`systemPromptOverride` 对应 SDK 示例 03 的提示词替换，实现时以包导出的 TypeScript 声明为准。
+
+### 10.4 模型接入：现有配置直接映射为 Pi 模型
+
+- `.cache/agent_providers.json` 的每个提供方均为 OpenAI 兼容协议（前端 `PROVIDER_PRESETS`：DeepSeek、通义、Kimi、GLM、自定义），逐一映射为 Pi provider 条目：`{ baseUrl, api: "openai-completions", apiKey, models: [{ id }] }`；本地 Ollama/vLLM 用同一写法（`baseUrl` 指向本地服务）。
+- `agent.models.list`（已有）继续由 server.py 返回，Pi 不另设模型目录，避免两份来源。
+- `agent.provider.test`（B1 新增，Pi 服务实现）：对 `baseUrl` 请求 `/models` 列表 + 一次最小补全，并探测工具调用能力（携带 tool 定义发起请求），返回 `{ ok, latencyMs, models, supportsTools, error }`；不回传密钥。
+
+### 10.5 会话与存储
+
+- 存储：`.cache/agent_store.json`（会话、消息、运行记录、用量），写时全量落盘 + 原子替换；结构稳定后迁 SQLite，不影响接口（PRD 7.3.1 将数据库细节留给技术设计）。
+- 记录字段（对齐 PRD 7.2.4.C）：session `{ sessionId, title, createdAt, updatedAt, messages[] }`；run `{ runId, sessionId, mode, providerId, modelId, reasoningEffort, capabilities, status(submitted/clarification/complete/partial/failed/cancelled), steps[{ toolName, status, durationMs }], usage{ requests, tokens, costKnown }, report, error, createdAt, finishedAt }`。
+- 生命周期：每条产品会话一个内存 `AgentSession`，LRU 上限 20、闲置 30 分钟 `dispose()`；服务重启后**延迟恢复**（追问到达时才从存储重建），避免启动即载全量。
+- 幂等：`agent.message.send` 携带 `localRunId`，服务端以 `(sessionId, localRunId)` 去重——重试返回同一 run，不重复调用模型（PRD 7.2.4.B）。
+
+### 10.6 业务工具与证据契约
+
+B2 工具白名单（全部只读，HTTP 回调 server.py 复用其 CACHE 与来源标注；无文件/命令/任意网页工具）：
+
+| 工具 | 输入 | 数据来源 |
+|---|---|---|
+| `resolve_security` | 名称或代码 | `/api/market/snapshot` 股票列表匹配；多命中返回候选（供澄清） |
+| `get_market_snapshot` | 无 | `/api/market/snapshot`（指数、涨跌分布、来源与抓取时间） |
+| `get_stock_quote` | code | snapshot 内个股行 |
+| `get_kline` | code, period | `/api/market/kline`（day/week/month/minute） |
+| `search_documents` | query, scope, dateRange? | B2 新增最小公告/新闻检索；来源未核验前不上线该工具 |
+
+工具结果统一携带最小证据字段：`source`、`sourceUrl`、`retrievedAt`、`asOf`（数据时点）、`dataVersion`；`details` 保留结构化原文供报告引用。数值只来自工具返回，提示词不得改写程序结果（PRD 7.2.4.C）。`search_documents` 的来源核验是 B2 唯一外部依赖：不可用时上线其余 4 个工具并如实标注“公告/资讯待接入”，KR4 只对已上线工具范围验收。
+
+### 10.7 输出协议与澄清
+
+双层澄清，程序优先、模型兜底：
+1. **发送前服务端预检**：识别证券代码与已知公司名；意图需要标的而缺失时直接返回 `{ clarification }`，不调用模型——KR3 的确定性案例 100% 稳定触发，且省模型费用。
+2. **模型澄清**：系统提示词要求信息不足先追问；最终回答按约定 JSON 输出，由服务端解析：
+
+```json
+{ "type": "report", "summary": "...", "facts": [], "inferences": [], "risks": [], "gaps": [],
+  "sources": [{ "title": "", "url": "", "publishedAt": "", "asOf": "" }] }
+{ "type": "clarification", "question": "..." }
+```
+
+服务端校验：`sources` 非空且 URL 合法才判定为 `report`（与前端现有“带非空 sources 的 report”判定一致）；解析失败降级为纯文本回答并标 `unstructured: true`。B1 最小协议仅 `report{summary, sources}`；facts/inferences/risks/gaps 分层在 B2 扩全并同步前端渲染。
+
+### 10.8 接口契约定稿（对应 TA.services 已预留契约）
+
+**不变：** `agent.provider.list/save/delete`、`agent.models.list`（server.py）。
+**B1 新增实现（经代理，前端零改动即可用）：**
+- `POST /api/agent/message`：body `{ message, localRunId, sessionId?, modelId, providerId?, reasoningEffort, capabilities[], harnessId, mode, context? }`；同步返回 `{ sessionId, status: "complete"|"clarification"|"failed", report?, clarification?, error? }`。代理与前端 fetch 超时同步调大（建议 180s）。
+- `GET /api/agent/session/list?query=&cursor=`、`GET /api/agent/session/:id`：服务端历史；B1 先落库，前端从本地 store 切换放 B2 收尾（避免 B1 同时动两处）。
+- `POST /api/agent/providers/test`：见 10.4。
+**B2 新增：** `GET /api/agent/run/:runId`、`POST /api/agent/run/:runId/cancel`、`GET /api/agent/report/:runId`（异步化，默认轮询；SSE 步骤流为可选增强）。
+**维持 notConnected：** `strategy.draft.*`、`backtest.job.*`、`agent.config.*`。
+**统一错误码：** `AGENT_NOT_CONNECTED`(503)、`PROVIDER_UNAVAILABLE`、`CLARIFICATION_REQUIRED`、`MODE_NOT_CONNECTED`、`RUN_NOT_FOUND`、`CANCELLED`；文案不直接透出后端原始错误。
+
+### 10.9 安全与确认边界
+
+- 密钥只存 server.py（`.cache`，Git 忽略）；Pi 经 127.0.0.1 内部端点读取；日志与运行记录不含密钥。
+- same-origin 写校验扩展到全部 `/api/agent/*` POST（沿用现有 providers 实现）。
+- 会话启动断言 `getActiveToolNames()` ⊆ 白名单；`noTools`/`excludeTools` 关闭内置读取/写入/执行；`resourceLoader` 用受控 `DefaultResourceLoader` 且 `additionalExtensionPaths` 为空，不加载项目级扩展——落实“扩展运行不是权限隔离，Web 实例只开放登记的业务工具”（PRD 7.2.4.D）。
+- 研究输出不生成有效确认或订单；深度投研显式请求返回 `MODE_NOT_CONNECTED`。
+
+### 10.10 分阶段任务与验收映射
+
+**B1（约 2～3 个工作日）**
+1. `agent/` 脚手架 + `createAgentSession` 冒烟（一个 OpenAI 兼容 provider 跑通 `prompt()`）。
+2. providers → Pi 模型注册映射 + `provider.test`。
+3. HTTP 服务 + server.py 代理 + `agent.message.send` 同步真实回答（前端零改动）。
+4. `agent_store` 持久化 + `session.list/get`。
+**B2（约 3～5 个工作日）**
+5. 系统提示词 + 工具白名单 + 名单断言。
+6. 4 个行情工具 + 预检澄清。
+7. 输出协议 + 证据校验 + 运行/用量记录。
+8. 前端切服务端历史与步骤展示；视来源核验上线 `search_documents`。
+
+验收映射：B1 → PRD 8.1.1 B1 检查（一个外部 API + 一个本地服务同入口验证、刷新恢复会话、错误反馈明确）；B2 → KR3（40 条意图正确率 ≥90%，歧义/缺参案例全触发澄清）、KR4（20 个研究任务来源覆盖 100%、引用正确率 ≥95%）及五类异常检查。
+
+### 10.11 测试计划
+
+- Node（node:test）：输出协议解析、幂等重试、工具名单断言、providers 映射快照、Mock 模型的 prompt 循环。
+- Python（unittest，扩展 `tests/test_market_server.py`）：代理转发、503 降级、same-origin 拒绝、内部配置端点仅回环可达。
+- 端到端冒烟：DeepSeek 真实配置 × 3 条固定问题 + 本地 Ollama × 1 条；逐条核对来源、澄清与失败路径。
+- 前端竞态：沿用 `tests/test_backtest_lab_race.js` 模式为 Agent 页补连接/断开态测试（B2）。
+
+### 10.12 未决项
+
+- `search_documents` 公告/新闻来源选型与核验——阻塞 KR4 全量验收，不阻塞其余 B2 交付。
+- SQLite 迁移时机、并发会话上限、是否引入 SSE：B2 结束后按实际工时决定。
+- Pi SDK 锁定当前 commit 对应包版本；升级前必须重跑 10.11 全部测试与工具名单断言。

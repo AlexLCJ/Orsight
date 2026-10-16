@@ -95,7 +95,11 @@
       'agent.config.get': notConnected('AGENT_NOT_CONNECTED', 'Pi 模型 API 配置尚未接入'),
       'agent.config.save': notConnected('AGENT_NOT_CONNECTED', 'Pi 模型 API 配置尚未接入'),
       'agent.config.test': notConnected('AGENT_NOT_CONNECTED', '模型 API 连接测试尚未接入'),
-      'agent.message.send': notConnected('AGENT_NOT_CONNECTED', 'Pi 投研服务尚未接入'),
+      // Pi 投研问答：原样透传页面请求体，字段校验在服务端完成。
+      // 超时放宽到 190 秒，避免前端先于服务端的模型超时中断请求。
+      'agent.message.send': function (p) {
+        return http('agent/message', { method: 'POST', body: p, timeout: 190000 });
+      },
       'agent.run.get': notConnected('AGENT_NOT_CONNECTED', '研究任务接口尚未接入'),
       'agent.run.cancel': notConnected('AGENT_NOT_CONNECTED', '研究任务接口尚未接入'),
       'research.report.get': notConnected('AGENT_NOT_CONNECTED', '证据报告接口尚未接入'),

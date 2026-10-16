@@ -12,11 +12,13 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import datetime as dt
+import http.client
 import json
 import math
 import os
 from pathlib import Path
 import re
+import socket
 import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -502,6 +504,33 @@ MODEL_NAME = re.compile(r"^[\w.\-:/@]{1,100}$")
 API_KEY = re.compile(r"^[\x21-\x7e]{1,500}$")
 PROVIDER_LOCK = threading.Lock()
 
+# --- POST /api/agent/message：Pi 投研网关 ------------------------------------
+# 不再直连上游模型：把解析后的用户请求封装为私密内部 envelope，经仅回环可达的
+# 127.0.0.1:8766 转发给 Pi Agent 服务，由 Pi 负责模型调用与报告生成。
+# 密钥只在 .cache/agent_providers.json 与本次内存转发中出现，绝不写入其他文件、
+# 日志或回传浏览器。
+AGENT_SYSTEM_PROMPT = (
+    "你是一位专业的A股投研助手。请基于你的知识为用户提供投资研究分析。\n"
+    "要求：\n"
+    "1. 回答要专业、有条理，用 Markdown 标题与要点组织内容\n"
+    "2. 涉及个股分析时，请从基本面、技术面、资金面等角度分析\n"
+    "3. 所有投资相关的输出必须附带声明：“以上内容仅供参考，不构成投资建议”\n"
+    "4. 红涨绿跌（A股习惯）\n"
+    "5. 如果用户的问题不够明确，请先澄清"
+)
+PI_AGENT_HOST = "127.0.0.1"
+PI_AGENT_PORT = 8766
+PI_AGENT_PATH = "/agent/message"
+PI_TIMEOUT = 180  # Pi 内部链路含模型生成，比行情请求大幅放宽
+PI_MAX_RESPONSE = 8 * 1024 * 1024  # 内部响应体积上限，超出视为不可信
+AGENT_REPLY_LIMIT = 200_000  # 报告正文最大字符数，超出截断
+# 只转发白名单状态码；其余状态一律收敛为 502，避免内部服务异常码直通浏览器。
+PI_FORWARD_STATUSES = frozenset({400, 401, 403, 404, 405, 408, 409, 413, 415, 422, 429, 500, 501, 502, 503, 504})
+# 尚未保存任何 provider 时的默认预设（DeepSeek）：只缺省地址与模型名，密钥仍必须由
+# 用户在设置页填写。以对象标识（is）区分「非用户配置」，用于生成不同的提示文案。
+DEEPSEEK_PRESET = {"id": "deepseek", "type": "deepseek", "name": "DeepSeek",
+                   "baseUrl": "https://api.deepseek.com", "models": ["deepseek-chat"], "apiKey": ""}
+
 
 class InvalidInput(ValueError):
     pass
@@ -594,6 +623,211 @@ def list_models():
     return models
 
 
+class PiNotConnected(Exception):
+    """无法连接 Pi 服务（未启动/端口不可达）→ 503 AGENT_NOT_CONNECTED。"""
+
+
+class PiTimeout(Exception):
+    """Pi 服务响应超时 → 504 TIMEOUT。"""
+
+
+class PiBadResponse(Exception):
+    """Pi 服务返回内容不可信（非 JSON/结构异常/非白名单状态码/超长）→ 502 AGENT_BAD_RESPONSE。"""
+
+
+class PiResponseError(Exception):
+    """Pi 服务白名单内的业务错误，按原状态码转发（文案已脱敏）。"""
+
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+def redact_secrets(text):
+    """服务商错误信息偶会回显（遮罩后的）密钥，透出给前端前统一抹掉。"""
+    return re.sub(r"(?:sk|rk)-[A-Za-z0-9_\-]{6,}", "sk-***", str(text))
+
+
+def agent_error_text(text, secret=""):
+    """错误文案脱敏：现有 redact_secrets + 已知密钥精确抹除，归一化并截断。"""
+    cleaned = redact_secrets(text)
+    if secret:
+        cleaned = cleaned.replace(str(secret), "sk-***")
+    return " ".join(cleaned.split())[:300]
+
+
+def strip_secret(text, secret):
+    """出站文本防泄漏：把已知密钥精确抹除（不触碰报告正文里的普通词形）。"""
+    value = str(text)
+    return value.replace(secret, "sk-***") if secret else value
+
+
+def pi_error_fields(payload):
+    """提取 Pi 错误响应中的 (code, message)。
+
+    非 JSON 或字段缺失时返回通用文案，绝不透传原始 body，避免意外回显内部信息。
+    """
+    if isinstance(payload, dict):
+        code = re.sub(r"[^A-Za-z0-9_.\-]", "", str(payload.get("code") or ""))[:60] or "AGENT_ERROR"
+        for key in ("message", "error"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return code, value
+        return code, ""
+    return "AGENT_ERROR", ""
+
+
+def resolve_agent_model(requested):
+    """把请求中的 model 解析为 (provider, 模型名)。
+
+    requested 兼容 "providerId:模型名"（agent.models.list 的 id）与裸模型名两种写法；
+    未指定或匹配不到时用第一个已填密钥的 provider，再退到第一个有模型的 provider，
+    都没有则回退内置 DeepSeek 预设（无密钥，由调用方提示去设置页填写）。
+    """
+    providers = load_providers()
+    requested = str(requested or "").strip()
+    if requested:
+        provider_id, _, model_name = requested.partition(":")
+        provider = next((item for item in providers if provider_id and item.get("id") == provider_id), None)
+        if provider is not None:
+            if model_name:
+                return provider, model_name
+            models = provider.get("models") or []
+            if models:
+                return provider, models[0]
+        elif provider_id == DEEPSEEK_PRESET["id"]:
+            return DEEPSEEK_PRESET, model_name or DEEPSEEK_PRESET["models"][0]
+        for item in providers:
+            if requested in (item.get("models") or []):
+                return item, requested
+    for item in providers:
+        if item.get("apiKey") and (item.get("models") or []):
+            return item, (item.get("models") or [])[0]
+    for item in providers:
+        if item.get("models") or []:
+            return item, (item.get("models") or [])[0]
+    return DEEPSEEK_PRESET, DEEPSEEK_PRESET["models"][0]
+
+
+def post_to_pi(envelope):
+    """经 127.0.0.1 把内部 envelope 转发给 Pi 服务，返回 (状态码, JSON 或 None)。
+
+    连接失败 → PiNotConnected；超时 → PiTimeout；HTTP 层异常 → PiBadResponse。
+    """
+    body = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
+    connection = http.client.HTTPConnection(PI_AGENT_HOST, PI_AGENT_PORT, timeout=PI_TIMEOUT)
+    try:
+        try:
+            connection.request("POST", PI_AGENT_PATH, body=body, headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            })
+            response = connection.getresponse()
+            raw = response.read(PI_MAX_RESPONSE + 1)
+        except (socket.timeout, TimeoutError) as exc:
+            raise PiTimeout("Pi 投研服务响应超时") from exc
+        except OSError as exc:
+            raise PiNotConnected("无法连接 Pi 投研服务（%s）" % type(exc).__name__) from exc
+        except http.client.HTTPException as exc:
+            raise PiBadResponse("Pi 投研服务返回非法 HTTP 响应") from exc
+    finally:
+        connection.close()
+    if len(raw) > PI_MAX_RESPONSE:
+        raise PiBadResponse("Pi 投研服务响应体积异常")
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        payload = None
+    return response.status, payload
+
+
+def validated_agent_report(payload, provider, model_name, fallback_session, secret):
+    """校验 Pi 成功响应结构，返回可回传浏览器的净化报告。
+
+    不盲信内部服务：字段类型逐一校验，只复制白名单字段，全部文本再抹除已知密钥；
+    结构不合法 → PiBadResponse（对外 502 AGENT_BAD_RESPONSE）。
+    """
+    if not isinstance(payload, dict) or payload.get("status") != "complete" or payload.get("type") != "report":
+        raise PiBadResponse("Pi 服务成功响应缺少 status=complete / type=report 标记")
+    report = payload.get("report")
+    if not isinstance(report, dict):
+        raise PiBadResponse("Pi 服务成功响应缺少 report 对象")
+    detail = report.get("detail")
+    if not isinstance(detail, str) or not detail.strip():
+        raise PiBadResponse("Pi 服务成功响应缺少正文 detail")
+    summary = report.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        summary = re.sub(r"^[#>\-*\s]+", "", " ".join(detail.split()))[:100]
+    sources = []
+    for item in (report.get("sources") if isinstance(report.get("sources"), list) else []):
+        if not isinstance(item, dict):
+            continue
+        title = item.get("title")
+        if not isinstance(title, str) or not title.strip():
+            continue
+        kind = item.get("type")
+        entry = {"title": strip_secret(title.strip(), secret)[:200],
+                 "type": strip_secret(kind.strip(), secret)[:40] if isinstance(kind, str) and kind.strip() else "model"}
+        if isinstance(item.get("url"), str) and item["url"]:
+            entry["url"] = strip_secret(item["url"], secret)[:500]
+        sources.append(entry)
+        if len(sources) >= 50:
+            break
+    if not sources:
+        # 与约定一致地标注回答出处，避免前端落到「等待研究任务返回」的误导态。
+        sources = [{"title": "模型回答 · %s（%s）" % (provider.get("name") or provider.get("id"), model_name), "type": "model"}]
+    session = payload.get("sessionId")
+    if not isinstance(session, str) or not session.strip():
+        session = fallback_session
+    model_label = payload.get("model")
+    if not isinstance(model_label, str) or not model_label.strip():
+        model_label = "%s:%s" % (provider.get("id") or "", model_name)
+    return {
+        "sessionId": strip_secret(session.strip(), secret)[:120],
+        "status": "complete",
+        "type": "report",
+        "report": {
+            "summary": strip_secret(summary.strip(), secret)[:500],
+            "detail": strip_secret(detail.strip(), secret)[:AGENT_REPLY_LIMIT],
+            "sources": sources,
+        },
+        "model": strip_secret(model_label.strip(), secret)[:160],
+    }
+
+
+def forward_agent_message(provider, model_name, message, session_id, reasoning_effort=""):
+    """把用户请求封装为私密内部 envelope，转发到本机 Pi 服务并校验、净化其响应。
+
+    仅本函数接触 apiKey；envelope 只在内存中构造，绝不写日志或落盘。
+    """
+    secret = str(provider.get("apiKey") or "")
+    envelope = {
+        "message": message,
+        "provider": {
+            "id": str(provider.get("id") or ""),
+            "name": str(provider.get("name") or provider.get("id") or ""),
+            "baseUrl": str(provider.get("baseUrl") or ""),
+            "apiKey": secret,
+        },
+        "model": {"id": model_name},
+        "systemPrompt": AGENT_SYSTEM_PROMPT,
+    }
+    if session_id:
+        envelope["sessionId"] = session_id
+    if reasoning_effort:
+        envelope["reasoningEffort"] = reasoning_effort
+    status, payload = post_to_pi(envelope)
+    if not 200 <= status < 300:
+        if status not in PI_FORWARD_STATUSES:
+            raise PiBadResponse("Pi 服务返回非白名单状态码 %d" % status)
+        code, raw_message = pi_error_fields(payload)
+        message_text = agent_error_text(raw_message, secret) or ("Pi 投研服务调用失败（HTTP %d）" % status)
+        raise PiResponseError(status, code, message_text)
+    return validated_agent_report(payload, provider, model_name, session_id, secret)
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
@@ -668,6 +902,46 @@ class Handler(SimpleHTTPRequestHandler):
         except (UnicodeDecodeError, ValueError) as exc:
             raise InvalidInput("请求内容不是有效 JSON") from exc
 
+    def agent_error(self, status, code, message):
+        # /api/agent/message 的错误体按约定带 error 字段；同时补 message，前端 http() 才能直接展示文案。
+        return self.send_json(status, {"error": message, "message": message, "code": code})
+
+    def agent_message(self):
+        """POST /api/agent/message — Pi 投研网关：转发本机 Pi 服务并回传校验后的报告。"""
+        try:
+            body = self.read_json()
+        except InvalidInput as exc:
+            return self.agent_error(400, "INVALID_REQUEST", str(exc))
+        payload = body if isinstance(body, dict) else {}
+        message = str(payload.get("message") or "").strip()
+        if not message:
+            return self.agent_error(400, "INVALID_REQUEST", "请输入问题")
+        provider, model_name = resolve_agent_model(payload.get("model") or payload.get("modelId"))
+        if not provider.get("apiKey"):
+            if provider is DEEPSEEK_PRESET:
+                return self.agent_error(400, "NO_PROVIDER", "请先在设置页面配置 DeepSeek API 密钥")
+            return self.agent_error(400, "NO_PROVIDER",
+                                    "请先在设置页面为「%s」填写 API 密钥" % (provider.get("name") or provider.get("id") or "模型服务商"))
+        session_id = str(payload.get("sessionId") or payload.get("session_id") or "").strip()
+        if not re.fullmatch(r"[\w.\-]{1,120}", session_id):
+            # 会话 ID 由本机生成并回传，浏览器后续原样带回；不信任来路不明的长串。
+            session_id = "sess-" + os.urandom(8).hex()
+        reasoning_effort = str(payload.get("reasoningEffort") or "").strip()
+        if not re.fullmatch(r"[\w.\-]{1,20}", reasoning_effort):
+            reasoning_effort = ""
+        try:
+            reply = forward_agent_message(provider, model_name, message, session_id, reasoning_effort)
+        except PiNotConnected:
+            return self.agent_error(503, "AGENT_NOT_CONNECTED",
+                                    "Pi 投研服务未启动或无法连接，请确认本机 agent 服务运行后重试")
+        except PiTimeout:
+            return self.agent_error(504, "TIMEOUT", "Pi 投研服务响应超时，请稍后重试")
+        except PiBadResponse:
+            return self.agent_error(502, "AGENT_BAD_RESPONSE", "Pi 投研服务返回内容异常，请稍后重试")
+        except PiResponseError as exc:
+            return self.agent_error(exc.status, exc.code, exc.message)
+        return self.send_json(200, reply)
+
     def do_POST(self):
         path = urlparse(self.path).path
         if path.startswith('/jupyter/') and LAB_DEMO:
@@ -688,6 +962,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"code": "INVALID_INPUT", "message": str(exc)})
             except OSError:
                 return self.send_json(500, {"code": "SAVE_FAILED", "message": "模型配置保存失败，请检查 .cache 目录权限"})
+        if path == "/api/agent/message" and self.command == "POST":
+            # 同模型配置写接口：只允许本站页面触发，避免跨站请求消耗用户的模型额度。
+            if not self.same_origin():
+                return self.agent_error(403, "FORBIDDEN", "只允许本站页面调用模型服务")
+            return self.agent_message()
         return self.send_json(405, {"message": "该接口不支持此请求方式"})
 
     do_PUT = do_POST
