@@ -18,6 +18,7 @@ import math
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import threading
 import time
@@ -823,7 +824,7 @@ def forward_agent_message(provider, model_name, message, session_id, reasoning_e
         if status not in PI_FORWARD_STATUSES:
             raise PiBadResponse("Pi 服务返回非白名单状态码 %d" % status)
         code, raw_message = pi_error_fields(payload)
-        message_text = agent_error_text(raw_message, secret) or ("Pi 投研服务调用失败（HTTP %d）" % status)
+        message_text = agent_error_text(raw_message, secret) or ("投研智能助手调用失败（HTTP %d）" % status)
         raise PiResponseError(status, code, message_text)
     return validated_agent_report(payload, provider, model_name, session_id, secret)
 
@@ -831,6 +832,13 @@ def forward_agent_message(provider, model_name, message, session_id, reasoning_e
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
+
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionResetError, BrokenPipeError):
+            # A readiness probe or browser may disconnect before a response is sent.
+            self.close_connection = True
 
     def log_message(self, format, *args):
         print("%s - %s" % (self.address_string(), format % args))
@@ -849,7 +857,8 @@ class Handler(SimpleHTTPRequestHandler):
         if path.path.startswith('/jupyter/') and LAB_DEMO:
             return LAB_DEMO.proxy(self)
         if path.path == "/api/health":
-            return self.send_json(200, {"ok": True, "source": SOURCE})
+            return self.send_json(200, {"ok": True, "source": SOURCE,
+                                        "service": "tradingassistant-web", "pid": os.getpid()})
         if path.path == "/api/backtest/lab":
             backtest_id = parse_qs(path.query).get("backtestId", [""])[0]
             if not backtest_id:
@@ -933,11 +942,11 @@ class Handler(SimpleHTTPRequestHandler):
             reply = forward_agent_message(provider, model_name, message, session_id, reasoning_effort)
         except PiNotConnected:
             return self.agent_error(503, "AGENT_NOT_CONNECTED",
-                                    "Pi 投研服务未启动或无法连接，请确认本机 agent 服务运行后重试")
+                                    "投研智能助手服务未启动或无法连接，请确认已通过 main.py 启动服务后重试")
         except PiTimeout:
-            return self.agent_error(504, "TIMEOUT", "Pi 投研服务响应超时，请稍后重试")
+            return self.agent_error(504, "TIMEOUT", "投研智能助手响应超时，请稍后重试")
         except PiBadResponse:
-            return self.agent_error(502, "AGENT_BAD_RESPONSE", "Pi 投研服务返回内容异常，请稍后重试")
+            return self.agent_error(502, "AGENT_BAD_RESPONSE", "投研智能助手返回内容异常，请稍后重试")
         except PiResponseError as exc:
             return self.agent_error(exc.status, exc.code, exc.message)
         return self.send_json(200, reply)
@@ -979,18 +988,31 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_HEAD()
 
 
+def interrupt_server(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main():
-    global LAB_DEMO
+    global LAB_DEMO, PI_AGENT_PORT
     parser = argparse.ArgumentParser(description="TradingAssistant local market server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--agent-port", type=int, default=8766, help="本机投研智能助手运行端口")
     parser.add_argument('--lab-demo', action='store_true', help='启动原生 JupyterLab 与合成数据演示 Notebook')
     parser.add_argument('--lab-python', help='已安装 jupyterlab 与 ipykernel 的 Python 路径')
     args = parser.parse_args()
+    if not 1 <= args.agent_port <= 65535:
+        parser.error('--agent-port 必须为 1～65535')
     if args.lab_demo and args.host != '127.0.0.1':
         parser.error('Lab Demo 仅支持 --host 127.0.0.1')
+    PI_AGENT_PORT = args.agent_port
     server = ThreadingHTTPServer((args.host, args.port), Handler)
+    previous_signals = {}
     try:
+        for name in ("SIGTERM", "SIGBREAK"):
+            sig = getattr(signal, name, None)
+            if sig is not None:
+                previous_signals[sig] = signal.signal(sig, interrupt_server)
         if args.lab_demo:
             from lab_demo import LabDemo
             LAB_DEMO = LabDemo(ROOT, server.server_port, args.lab_python)
@@ -1003,6 +1025,8 @@ def main():
         server.server_close()
         if LAB_DEMO:
             LAB_DEMO.close()
+        for sig, handler in previous_signals.items():
+            signal.signal(sig, handler)
 
 
 if __name__ == "__main__":

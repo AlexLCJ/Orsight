@@ -194,6 +194,8 @@ class AgentGatewayTests(unittest.TestCase):
             status, data = self.post_message({"message": "分析 600519"})
         self.assertEqual(status, 503)
         self.assertEqual(data["code"], "AGENT_NOT_CONNECTED")
+        self.assertIn("投研智能助手", data["message"])
+        self.assertNotIn("Pi", data["message"])
         for key in ("code", "message", "error"):
             self.assertTrue(data.get(key), "缺少错误字段 %s" % key)
         self.assertNotIn(FAKE_KEY, json.dumps(data, ensure_ascii=False))

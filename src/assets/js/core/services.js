@@ -75,7 +75,7 @@
       'ai.factor.generate': notConnected('AI_FACTOR_NOT_CONNECTED', 'AI 因子生成接口尚未接入'),
       'ai.agent.create': notConnected('AI_AGENT_LEGACY', '旧版 Agent 创建接口已停用'),
       'ai.research.ask': notConnected('AI_QA_NOT_CONNECTED', '研报问答接口尚未接入'),
-      'agent.session.create': notConnected('AGENT_NOT_CONNECTED', 'Pi 投研服务尚未接入'),
+      'agent.session.create': notConnected('AGENT_NOT_CONNECTED', '投研智能助手会话服务尚未接入'),
       'agent.session.list': notConnected('AGENT_NOT_CONNECTED', '历史对话列表尚未接入'),
       'agent.session.get': notConnected('AGENT_NOT_CONNECTED', '历史对话详情尚未接入'),
       // 模型配置由本机 server.py 保存在 .cache/；密钥只提交、不回传，浏览器不持久保存。
@@ -92,10 +92,10 @@
       },
       'agent.provider.test': notConnected('AGENT_NOT_CONNECTED', '模型连接测试尚未接入'),
       'agent.models.list': function () { return http('agent/models'); },
-      'agent.config.get': notConnected('AGENT_NOT_CONNECTED', 'Pi 模型 API 配置尚未接入'),
-      'agent.config.save': notConnected('AGENT_NOT_CONNECTED', 'Pi 模型 API 配置尚未接入'),
+      'agent.config.get': notConnected('AGENT_NOT_CONNECTED', '投研智能助手模型配置旧接口尚未接入'),
+      'agent.config.save': notConnected('AGENT_NOT_CONNECTED', '投研智能助手模型配置旧接口尚未接入'),
       'agent.config.test': notConnected('AGENT_NOT_CONNECTED', '模型 API 连接测试尚未接入'),
-      // Pi 投研问答：原样透传页面请求体，字段校验在服务端完成。
+      // 投研智能助手问答：原样透传页面请求体，字段校验在服务端完成。
       // 超时放宽到 190 秒，避免前端先于服务端的模型超时中断请求。
       'agent.message.send': function (p) {
         return http('agent/message', { method: 'POST', body: p, timeout: 190000 });

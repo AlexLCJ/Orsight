@@ -453,6 +453,17 @@ function buildSummary(reply) {
 // Agent 服务核心
 // ---------------------------------------------------------------------------
 
+function sessionConfigKey(norm) {
+  return JSON.stringify([
+    norm.provider.id,
+    norm.provider.baseUrl,
+    createHash("sha256").update(norm.provider.apiKey).digest("hex"),
+    norm.model.id,
+    norm.reasoningEffort ?? "off",
+    createHash("sha256").update(norm.systemPrompt).digest("hex"),
+  ]);
+}
+
 async function createAgentService(options = {}) {
   const logger = options.logger ?? defaultLogger;
   const maxSessions = options.maxSessions ?? DEFAULT_MAX_SESSIONS;
@@ -572,18 +583,11 @@ async function createAgentService(options = {}) {
       );
     }
 
-    const configKey = JSON.stringify([
-      norm.provider.id,
-      norm.model.id,
-      norm.reasoningEffort ?? "off",
-      createHash("sha256").update(norm.systemPrompt).digest("hex"),
-    ]);
-
     const entry = {
       sessionId,
       session,
       runtimeProviderId,
-      configKey,
+      configKey: sessionConfigKey(norm),
       createdAt: now(),
       lastUsedAt: now(),
       busy: false,
@@ -635,23 +639,17 @@ async function createAgentService(options = {}) {
     pool.sweepIdle();
 
     let entry = pool.get(sessionId);
-    if (entry && entry.configKey !== JSON.stringify([
-      norm.provider.id,
-      norm.model.id,
-      norm.reasoningEffort ?? "off",
-      createHash("sha256").update(norm.systemPrompt).digest("hex"),
-    ])) {
-      // provider / model / 推理档位 / 系统提示词任一变化 -> 重建会话（保留稳定 sessionId）
+    if (entry && (entry.busy || entry.session.isStreaming)) {
+      entry.lastUsedAt = now();
+      return fail(409, "SESSION_BUSY", `session ${sessionId} is still processing a previous request`);
+    }
+    if (entry && entry.configKey !== sessionConfigKey(norm)) {
+      // Rebuild for credential/address changes too; never retain old credentials after an edit.
       pool.remove(sessionId);
       void entry.dispose().catch((err) =>
         logger.warn(`rebuild dispose failed for session ${sessionId}: ${errorToText(err)}`),
       );
       entry = null;
-    }
-
-    if (entry && (entry.busy || entry.session.isStreaming)) {
-      entry.lastUsedAt = now();
-      return fail(409, "SESSION_BUSY", `session ${sessionId} is still processing a previous request`);
     }
 
     if (!entry) {
@@ -750,6 +748,7 @@ async function createAgentService(options = {}) {
       return {
         status: "ok",
         service: SERVICE_NAME,
+        pid: process.pid,
         version: SERVICE_VERSION,
         sessions: pool.size,
         maxSessions,
@@ -931,6 +930,9 @@ async function main() {
   };
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
+  if (process.platform === "win32") {
+    process.on("SIGBREAK", () => shutdown("SIGBREAK"));
+  }
 }
 
 const invokedScript = process.argv[1] ? path.resolve(process.argv[1]) : "";
