@@ -1,5 +1,7 @@
 # TradingAssistant 产品需求文档（PRD）
 
+<img src="../assets/brand/tradingassistant-logo.png" alt="TradingAssistant 产品 Logo" width="160">
+
 > 文档版本：V1.3
 >
 > 更新日期：2026-10-12
