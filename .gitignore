@@ -1,3 +1,4 @@
 .cache/
 __pycache__/
 docs/.DS_Store
+agent/node_modules/

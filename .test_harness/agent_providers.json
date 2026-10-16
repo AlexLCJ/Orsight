@@ -1,0 +1,11 @@
+[
+  {
+    "id": "mockai",
+    "type": "custom",
+    "name": "MockAI E2E Test",
+    "baseUrl": "http://127.0.0.1:8767/v1",
+    "models": ["mock-model"],
+    "apiKey": "sk-MOCK-FAKE-KEY-FOR-E2E-TEST-0001",
+    "updatedAt": "2026-10-16T00:00:00.000Z"
+  }
+]

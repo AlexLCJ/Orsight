@@ -1,0 +1,19 @@
+{
+  "name": "tradingassistant-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TradingAssistant Pi Agent Node runtime. Loopback-only service hosting Pi coding-agent sessions for investment research Q&A.",
+  "type": "module",
+  "main": "index.mjs",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "start": "node index.mjs",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.3.0",
+    "@earendil-works/pi-coding-agent": "1.3.0"
+  }
+}
