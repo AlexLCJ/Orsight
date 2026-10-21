@@ -43,6 +43,8 @@ function harness(options = {}) {
   const research = [];
   const timers = [];
   const confirms = [];
+  const extra = [];
+  const sessionGets = [];
   let uid = 0;
   const window = { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
   const context = vm.createContext({
@@ -78,6 +80,14 @@ function harness(options = {}) {
     if (name.startsWith('research.run.')) {
       return new Promise((resolve, reject) => research.push({ name, payload, resolve, reject }));
     }
+    if (name === 'agent.session.list') return Promise.resolve(options.sessions || []);
+    if (name === 'agent.session.get') {
+      sessionGets.push(payload);
+      return options.session ? Promise.resolve(options.session) : Promise.reject(new Error('missing'));
+    }
+    if (['agent.capability.match', 'agent.stock.resolve', 'market.entry.setEnabled'].includes(name)) {
+      return new Promise((resolve, reject) => extra.push({ name, payload, resolve, reject }));
+    }
     assert.equal(name, 'agent.message.send');
     return new Promise((resolve, reject) => requests.push({ payload, resolve, reject }));
   }};
@@ -107,7 +117,7 @@ function harness(options = {}) {
       },
     };
   }
-  return { mount, stored, requests, modelRequests, catalogRequests, research, timers, confirms, TA };
+  return { mount, stored, requests, modelRequests, catalogRequests, research, timers, confirms, extra, sessionGets, TA };
 }
 
 function answer(detail, sources = [{ title: 'Mock model', type: 'model' }]) {
@@ -382,7 +392,12 @@ test('an old or forged unconnected executor cannot submit a default-model reques
   const view = app.mount();
   await flush();
   view.send('DO_NOT_FALL_BACK');
+  // A team request that is not a ticker is resolved as a company name, never sent as ordinary Q&A.
+  assert.equal(app.extra[0].name, 'agent.stock.resolve');
+  app.extra[0].resolve({ candidates: [] });
+  await flush();
   assert.equal(app.requests.length, 0);
+  assert.equal(app.research.length, 0);
   assert.equal(view.nodes['#agQuestion'].value, 'DO_NOT_FALL_BACK');
   assert.equal(view.nodes['#agSubmitNotice'].hidden, false);
 });
@@ -485,6 +500,9 @@ test('the full team asks for a ticker, confirms cost and starts a server-side ru
   assert.equal(view.nodes['#agTradeDateWrap'].hidden, false);
   assert.match(view.nodes['#agQuestion'].placeholder, /股票代码/);
   view.send('not a ticker!');
+  assert.equal(app.extra[0].name, 'agent.stock.resolve');
+  app.extra[0].resolve({ candidates: [] });
+  await flush();
   assert.equal(app.confirms.length, 0);
   assert.equal(view.nodes['#agSubmitNotice'].hidden, false);
   view.send('600519');
@@ -565,4 +583,181 @@ test('research cards show the server-recorded limits, not a guessed cost or dura
   assert.match(html, /研究达到本次时限/);
   assert.doesNotMatch(html, /data-cancel-run/);
   assert.doesNotMatch(app.TA.agentResearch.cardHtml(teamRun('complete', 12)), /请求输出上限/);
+});
+
+// ---- 2026-10-21: method Skills, conversational configuration, idempotent retry, follow-ups, name resolution ----
+const METHOD = { id: 'earnings-analysis', name: '财报业绩解读', executor: 'method', enabled: true, status: 'available', triggers: ['财报', '季报'] };
+const chip = id => ({ getAttribute: () => id });
+
+test('method Skills are auto-selected by keywords, can be toggled per message, and every send has a message ID', async () => {
+  const app = harness({ skills: [METHOD] });
+  const view = app.mount();
+  await flush();
+  view.send('宁德时代三季报怎么样');
+  assert.deepEqual(app.requests[0].payload.skillIds, ['earnings-analysis']);
+  assert.match(app.requests[0].payload.clientMessageId, /^msg-[0-9a-f]{24}$/);
+  app.requests[0].resolve({ ...answer('ANSWER_ONE'), skillsUsed: [{ id: 'earnings-analysis', name: '财报业绩解读', kind: 'method', version: '1.0.0-ta' }],
+    toolsUsed: [{ id: 'market-snapshot', name: '行情与板块', status: 'ok', stocks: [{ code: '300750', name: '宁德时代' }] }] });
+  await flush();
+  assert.ok(view.feed().includes('方法 Skill · 财报业绩解读 1.0.0-ta'));
+  assert.ok(view.feed().includes('工具 · 行情与板块（宁德时代）'));
+  view.send('今天大盘怎么样');
+  assert.deepEqual(app.requests[1].payload.skillIds, [], 'no keyword, no method');
+  assert.notEqual(app.requests[1].payload.clientMessageId, app.requests[0].payload.clientMessageId);
+  app.requests[1].resolve(answer('ANSWER_TWO'));
+  await flush();
+  view.root.delegated['[data-skill-chip]']({}, chip('earnings-analysis'));
+  view.send('今天大盘怎么样');
+  assert.deepEqual(app.requests[2].payload.skillIds, ['earnings-analysis'], 'manual choice applies to one message');
+  app.requests[2].resolve(answer('ANSWER_THREE'));
+  await flush();
+  view.nodes['#agQuestion'].value = '再看看财报';
+  view.nodes['#agQuestion'].fire('input');
+  view.root.delegated['[data-skill-chip]']({}, chip('earnings-analysis'));
+  view.nodes['#agSend'].fire('click');
+  assert.deepEqual(app.requests[3].payload.skillIds, [], 'a manual off overrides the keyword');
+});
+
+test('asking to switch a capability confirms and changes the switch without calling a model', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  view.send('帮我关闭可比公司分析');
+  assert.equal(app.extra[0].name, 'agent.capability.match');
+  app.extra[0].resolve([{ kind: 'skills', id: 'comps-analysis', name: '可比公司分析', summary: 'S', toggleable: true,
+    enabled: true, permissions: ['只作为研究方法说明加入提示词'] }]);
+  await flush(); await flush();
+  assert.equal(app.confirms.length, 1);
+  assert.match(app.confirms[0].title, /停用「可比公司分析」/);
+  assert.deepEqual(clone(app.extra[1].payload), { kind: 'skills', id: 'comps-analysis', enabled: false });
+  app.extra[1].resolve({});
+  await flush(); await flush();
+  assert.ok(view.feed().includes('已停用「可比公司分析」'));
+  assert.ok(view.feed().includes('未调用模型'));
+  assert.equal(app.requests.length, 0);
+  assert.equal(view.nodes['#agQuestion'].value, '');
+  view.send('启用一个不存在的技能');
+  app.extra[2].resolve([]);
+  await flush(); await flush();
+  assert.ok(view.feed().includes('没有找到你说的能力'));
+  view.send('我想导入一个 skill');
+  assert.equal(app.extra.length, 3, 'import requests only explain the controlled import');
+  assert.ok(view.feed().includes('#/agent/market?tab=skills'));
+  assert.equal(app.requests.length, 0);
+});
+
+test('fixed workflow roles and pending imports explain why they cannot be switched', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  view.send('关闭交易代理 agent');
+  app.extra[0].resolve([{ kind: 'agents', id: 'ta-trader', name: '交易代理', toggleable: false, statusReason: '流程必需步骤' }]);
+  await flush(); await flush();
+  assert.equal(app.confirms.length, 0);
+  assert.ok(view.feed().includes('不能单独启用或停用：流程必需步骤'));
+  assert.ok(view.feed().includes('#/agent/market/agents/ta-trader'));
+});
+
+test('a timed-out message can be fetched again with the same message ID', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  view.send('超时的问题');
+  const id = app.requests[0].payload.clientMessageId;
+  app.requests[0].reject(Object.assign(new Error('timeout'), { code: 'TIMEOUT' }));
+  await flush();
+  assert.ok(view.feed().includes('data-retry-same="1"'));
+  view.root.delegated['[data-retry-same]']({}, chip('1'));
+  assert.equal(app.requests.length, 2);
+  assert.equal(app.requests[1].payload.clientMessageId, id);
+  assert.equal(app.requests[1].payload.message, '超时的问题');
+  app.requests[1].resolve({ ...answer('RECOVERED'), replayed: true });
+  await flush();
+  assert.ok(view.feed().includes('RECOVERED'));
+  assert.ok(view.feed().includes('未重复调用模型'));
+  assert.ok(!view.feed().includes('data-retry-same'), 'the failure is replaced by the recovered answer');
+  assert.equal(app.stored.agentResearchRuns[0].messages.filter(m => m.role === 'user').length, 1);
+});
+
+test('a finished expert-team report can be followed up by the default assistant in the same conversation', async () => {
+  const record = { id: 'research-1', question: '专家团研究 600519', executor: { type: 'team', id: 'full-research', name: '完整投研专家团' },
+    createdAt: 'now', messages: [{ role: 'user', text: '600519' }, { role: 'assistant', kind: 'research', run: teamRun('complete', 12) }] };
+  const app = harness({ stored: { agentResearchRuns: [record] } });
+  const view = app.mount({ run: 'research-1' });
+  await flush();
+  assert.ok(view.page.html.includes('data-followup-run="run-0123456789abcdef"'));
+  view.root.delegated['[data-followup-run]']({}, { getAttribute: name => name === 'data-followup-run' ? 'run-0123456789abcdef' : '600519.SS' });
+  assert.ok(view.nodes['#agSelected'].innerHTML.includes('追问报告 · 600519.SS'));
+  view.send('为什么给持有？');
+  assert.equal(app.research.length, 0, 'a follow-up never starts a new run');
+  assert.equal(app.requests[0].payload.contextRunId, 'run-0123456789abcdef');
+  assert.equal(app.requests[0].payload.executorId, 'default-assistant');
+  view.root.delegated['[data-clear-followup]']();
+  app.requests[0].resolve(answer('FOLLOW_UP'));
+  await flush();
+  view.send('换个问题');
+  assert.equal(app.requests[1].payload.contextRunId, undefined);
+});
+
+test('company names are resolved for the expert team and ambiguous names ask the user to choose', async () => {
+  const app = harness({ stored: { agentMarketSelection: TEAM } });
+  const view = app.mount();
+  await flush();
+  view.send('平安');
+  assert.deepEqual(clone(app.extra[0].payload), { query: '平安' });
+  app.extra[0].resolve({ candidates: [{ code: '601318', name: '中国平安', exchange: '上海' }, { code: '000001', name: '平安银行', exchange: '深圳' },
+    { code: 'x<y', name: 'bad' }] });
+  await flush();
+  assert.ok(view.feed().includes('data-pick-ticker="601318"'));
+  assert.ok(!view.feed().includes('x&lt;y'), 'invalid candidates are dropped');
+  assert.equal(app.confirms.length, 0);
+  view.root.delegated['[data-pick-ticker]']({}, { getAttribute: () => '601318', querySelector: () => ({ textContent: '中国平安' }) });
+  await flush();
+  assert.match(app.confirms[0].message, /中国平安（601318）/);
+  assert.equal(app.research[0].payload.ticker, '601318');
+  const single = harness({ stored: { agentMarketSelection: TEAM } });
+  const singleView = single.mount();
+  await flush();
+  singleView.send('研究一下贵州茅台');
+  single.extra[0].resolve({ candidates: [{ code: '600519', name: '贵州茅台', exchange: '上海' }] });
+  await flush(); await flush();
+  assert.match(single.confirms[0].message, /贵州茅台（600519）/);
+});
+
+test('server-side conversations appear in history and open from the server record', async () => {
+  const app = harness({ sessions: [{ sessionId: 'sess-srv', title: '服务端问题 <b>', messageCount: 2, updatedAt: '2026-10-21T00:00:00Z' }] });
+  const view = app.mount();
+  await flush();
+  const rail = view.nodes['#agHistoryList'].innerHTML;
+  assert.ok(rail.includes('#/agent?run=srv-sess-srv'));
+  assert.ok(rail.includes('服务端记录'));
+  assert.ok(rail.includes('服务端问题 &lt;b&gt;'));
+  const opened = harness({ session: { sessionId: 'sess-srv', title: 'T', createdAt: '2026-10-21T00:00:00Z',
+    messages: [{ role: 'user', text: 'SERVER_Q' }, { role: 'assistant', text: 'SERVER_A <i>', sources: [] }] } });
+  const openedView = opened.mount({ run: 'srv-sess-srv' });
+  await flush(); await flush();
+  assert.deepEqual(clone(opened.sessionGets[0]), { id: 'sess-srv' });
+  assert.ok(openedView.feed().includes('SERVER_Q'));
+  assert.ok(openedView.feed().includes('SERVER_A &lt;i&gt;'));
+  assert.equal(opened.stored.agentResearchRuns[0].sessionId, 'sess-srv', 'follow-up questions continue the same server session');
+});
+
+test('research cards show disabled analysts, data gaps and an escaped execution trace', () => {
+  const app = harness();
+  const roles = teamRun('complete', 12).roles;
+  roles['ta-sentiment'] = { status: 'disabled' };
+  const html = app.TA.agentResearch.cardHtml(teamRun('complete', 12, {
+    roles, limits: { modelCalls: 60, outputTokensPerCall: 4096, timeoutSeconds: 1800, totalTokens: 600000 },
+    dataGaps: [{ tool: 'get_news', input: '600519', reason: '返回为空 <script>' }],
+    trace: [{ kind: 'node', name: 'Bull Researcher', status: 'ok', ms: 1200 }, { kind: 'tool', name: 'get_news<x>', status: 'error', ms: 10, input: 'q' }] }));
+  assert.match(html, /已完成 11 \/ 11 个角色（1 位分析师已停用）/);
+  assert.match(html, /已停用/);
+  assert.match(html, /总 Token 上限 600000/);
+  assert.match(html, /资料缺口 1 处/);
+  assert.match(html, /返回为空 &lt;script&gt;/);
+  assert.match(html, /执行轨迹 · 2 步/);
+  assert.match(html, /多头研究员/);
+  assert.match(html, /工具 · get_news&lt;x&gt;/);
+  assert.match(html, /data-followup-run/);
+  assert.doesNotMatch(app.TA.agentResearch.cardHtml(teamRun('running', 3)), /data-followup-run/);
 });

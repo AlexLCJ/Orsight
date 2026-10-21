@@ -26,7 +26,7 @@ class BrowserRunManager(research_runs.RunManager):
         return super().create(provider, model_name, ticker, trade_date, **kwargs)
 
 
-def mock_answer(provider, model, message, session_id, reasoning_effort=""):
+def mock_answer(provider, model, message, session_id, reasoning_effort="", history=None):
     CALLS.append({"executor": "default-assistant", "model": model, "prompt": message[:300]})
     if "FAIL_PLEASE" in message:
         raise server.PiResponseError(502, "PROVIDER_UNAVAILABLE", "fixture failure")
@@ -43,6 +43,18 @@ def mock_neodata(question, token):
         "apiData": {"entity": [{"name": "600519.SH", "code": "Fixture Moutai"}],
                     "apiRecall": [{"desc": "Fixture quote", "content": "MOCK_NEODATA_QUOTE price=1"}]},
         "docData": {"docRecall": []}}}
+
+
+FIXTURE_STOCKS = [{"code": "600519", "name": "贵州茅台", "exchange": "上海", "price": 1, "pct": 0},
+                  {"code": "601318", "name": "中国平安", "exchange": "上海", "price": 1, "pct": 0},
+                  {"code": "000001", "name": "平安银行", "exchange": "深圳", "price": 1, "pct": 0}]
+
+
+def fixture_resolve(text, limit=8):
+    found = [s for s in FIXTURE_STOCKS if s["code"] in text or s["name"] in text]
+    if not found and "平安" in text:
+        found = [s for s in FIXTURE_STOCKS if "平安" in s["name"]]
+    return {"retrievedAt": "2026-10-21T00:00:00+00:00", "stocks": FIXTURE_STOCKS}, found[:limit]
 
 
 class FixtureHandler(server.Handler):
@@ -68,6 +80,11 @@ def main():
     neodata_skill.CREDENTIAL_FILE = directory / "neodata.json"
     neodata_skill._post = mock_neodata
     research_runs.readiness = lambda wait=False: {"ready": True, "reason": ""}
+    # Keep conversations and imports inside the fixture directory; the quote tool stays offline.
+    server.SESSIONS = server.agent_sessions.SessionStore(directory / "sessions")
+    server.agent_skills.IMPORT_DIR = directory / "imported"
+    server.market_quote_block = lambda question: (None, None)
+    server.resolve_stocks = fixture_resolve
     server.RESEARCH_RUNS = BrowserRunManager(
         runs_dir=directory / "runs",
         command=[sys.executable, "-u", str(server.ROOT / "tests" / "fake_research_worker.py")])

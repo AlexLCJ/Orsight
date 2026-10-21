@@ -21,6 +21,9 @@ class CatalogTests(unittest.TestCase):
         settings = patch.object(catalog, "SETTINGS_FILE", Path(self.tmp.name) / "capabilities.json")
         settings.start()
         self.addCleanup(settings.stop)
+        imports = patch.object(catalog.agent_skills, "IMPORT_DIR", Path(self.tmp.name) / "imported")
+        imports.start()
+        self.addCleanup(imports.stop)
 
     def test_counts_and_stable_unique_roles(self):
         result = catalog.list_catalog("agents")
@@ -72,7 +75,7 @@ class CatalogTests(unittest.TestCase):
     def test_pending_capabilities_never_become_available_from_model_settings(self):
         for kind in catalog.KINDS:
             for entry in catalog.list_catalog(kind, configured=True, runtime_ready=True)["items"]:
-                if entry["id"] == "default-assistant" or entry.get("executor"):
+                if entry["id"] == "default-assistant" or entry.get("executor") or entry.get("implemented"):
                     continue
                 self.assertEqual(entry["status"], "unadapted")
                 self.assertFalse(entry["available"])
@@ -88,7 +91,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual([entry["id"] for entry in catalog.list_catalog("agents", query="基本面")["items"]], ["ta-fundamentals"])
         self.assertEqual(len(catalog.list_catalog("agents", query="TA-RISK-")["items"]), 3)
         self.assertEqual(len(catalog.list_catalog("skills", query="ANTHROPIC")["items"]), 2)
-        self.assertEqual([e["id"] for e in catalog.list_catalog("skills", query="NeoData")["items"]], ["neodata-financial-search"])
+        self.assertEqual([e["id"] for e in catalog.list_catalog("skills", query="NeoData")["items"]][0], "neodata-financial-search")
+        self.assertEqual([e["id"] for e in catalog.list_catalog("skills", query="可比公司")["items"]], ["comps-analysis"])
         self.assertEqual(catalog.list_catalog("teams", status="available")["total"], 0)
 
     def test_rejects_invalid_filters_and_paths(self):
@@ -142,8 +146,15 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(error.exception.status, 400)
 
     def test_rejects_skills_and_legacy_tags_instead_of_ignoring_them(self):
-        for payload in ({"skillIds": ["earnings-analysis"]}, {"skillIds": ["neodata-financial-search", "comps-analysis"]},
-                        {"harnessId": "tradingagents"},
+        for skills in (["earnings-analysis"], ["neodata-financial-search", "comps-analysis"]):
+            with self.subTest(skills=skills):
+                self.assertEqual(catalog.validate_selection({"skillIds": skills})["skillIds"], skills)
+        catalog.set_enabled("skills", "comps-analysis", False)
+        with self.assertRaises(catalog.CatalogError) as disabled:
+            catalog.validate_selection({"skillIds": ["comps-analysis"]})
+        self.assertEqual((disabled.exception.status, disabled.exception.code), (409, "SKILL_DISABLED"))
+        catalog.set_enabled("skills", "comps-analysis", True)
+        for payload in ({"harnessId": "tradingagents"},
                         {"mode": "deep_research"}, {"capabilities": [{"kind": "skill", "id": "company-research"}]}):
             with self.subTest(payload=payload), self.assertRaises(catalog.CatalogError) as error:
                 catalog.validate_selection(payload)
@@ -174,10 +185,38 @@ class CatalogTests(unittest.TestCase):
         self.assertTrue(catalog.is_enabled("neodata-financial-search"))
 
     def test_only_adapted_entries_can_be_switched(self):
-        for kind, entry_id, value in (("skills", "earnings-analysis", False), ("teams", "full-research", True),
-                                      ("skills", "neodata-financial-search", "yes")):
+        for kind, entry_id, value in (("agents", "ta-trader", False), ("teams", "analysts", False),
+                                      ("agents", "default-assistant", False), ("mcp", "qq-mail", True),
+                                      ("tools", "company-facts", True), ("skills", "neodata-financial-search", "yes")):
             with self.subTest(entry=entry_id), self.assertRaises(catalog.CatalogError):
                 catalog.set_enabled(kind, entry_id, value)
+        for kind, entry_id in (("skills", "earnings-analysis"), ("skills", "comps-analysis"), ("teams", "full-research"),
+                               ("agents", "ta-news"), ("tools", "market-snapshot")):
+            with self.subTest(switchable=entry_id):
+                catalog.set_enabled(kind, entry_id, False)
+                self.assertFalse(catalog.is_enabled(entry_id))
+                catalog.set_enabled(kind, entry_id, True)
+
+    def test_at_least_one_analyst_stays_enabled_and_disabled_ones_leave_the_run(self):
+        for role in ("ta-technical", "ta-sentiment", "ta-news"):
+            catalog.set_enabled("agents", role, False)
+        self.assertEqual(catalog.enabled_analysts(), ["fundamentals"])
+        with self.assertRaises(catalog.CatalogError) as last:
+            catalog.set_enabled("agents", "ta-fundamentals", False)
+        self.assertEqual((last.exception.status, last.exception.code), (409, "LAST_ANALYST"))
+        entry = catalog.get_entry("agents", "ta-news", research={"ready": True})
+        self.assertEqual((entry["status"], entry["toggleable"]), ("disabled", True))
+        catalog.set_enabled("teams", "full-research", False)
+        team = catalog.get_entry("teams", "full-research", configured=True, research={"ready": True})
+        self.assertEqual((team["status"], team["selectable"]), ("disabled", False))
+
+    def test_method_skills_expose_triggers_and_configuration_requests_match_aliases(self):
+        entry = catalog.get_entry("skills", "earnings-analysis")
+        self.assertEqual((entry["status"], entry["executor"]), ("available", "method"))
+        self.assertIn("财报", entry["triggers"])
+        self.assertEqual([e["id"] for _k, e in catalog.match_entries("帮我启用财报分析 Skill")], ["earnings-analysis"])
+        self.assertEqual([e["id"] for _k, e in catalog.match_entries("关闭情绪分析师")], ["ta-sentiment"])
+        self.assertEqual(catalog.match_entries("今天天气怎么样"), [])
 
     def test_invalid_or_missing_catalog_does_not_break_the_default_execution_contract(self):
         for error in (OSError("missing fixture"), ValueError("broken fixture"), TypeError("wrong fixture")):
@@ -232,6 +271,12 @@ class MarketHttpTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
+        for target, name, value in ((catalog.agent_skills, "IMPORT_DIR", Path(self.tmp.name) / "imported"),
+                                    (server, "SESSIONS", server.agent_sessions.SessionStore(Path(self.tmp.name) / "sessions")),
+                                    (server, "market_quote_block", lambda question: (None, None))):
+            isolated = patch.object(target, name, value)
+            isolated.start()
+            self.addCleanup(isolated.stop)
         for target, name in ((catalog, "SETTINGS_FILE"), (server.neodata_skill, "CREDENTIAL_FILE")):
             isolated = patch.object(target, name, Path(self.tmp.name) / (name.lower() + ".json"))
             isolated.start()
@@ -341,7 +386,8 @@ class MarketHttpTests(unittest.TestCase):
         self.assertEqual(body["entry"]["status"], "available")
         status, body = self.request("/api/agent/market/skills/neodata-financial-search/enabled", "POST", {"enabled": False})
         self.assertEqual((status, body["entry"]["status"]), (200, "disabled"))
-        self.assertEqual(self.request("/api/agent/market/skills/earnings-analysis/enabled", "POST", {"enabled": True})[0], 409)
+        self.assertEqual(self.request("/api/agent/market/agents/ta-trader/enabled", "POST", {"enabled": False})[0], 409)
+        self.assertEqual(self.request("/api/agent/market/mcp/qq-mail/enabled", "POST", {"enabled": True})[0], 409)
         self.assertEqual(self.request("/api/agent/market/skills/neodata-financial-search/enabled", "POST",
                                       {"enabled": True, "extra": 1})[0], 400)
         self.assertEqual(self.request(server.NEODATA_CREDENTIAL_PATH, "POST", {"token": "short"})[0], 400)

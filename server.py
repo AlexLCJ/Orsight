@@ -787,7 +787,8 @@ def resolve_stocks(text, limit=8):
                 found.append(stock)
                 seen.add(code)
     named = sorted((stock for stock in stocks if len(_plain_name(stock.get("name"))) >= 2
-                    and _plain_name(stock.get("name")) in query), key=lambda stock: -len(_plain_name(stock.get("name"))))
+                    and _plain_name(stock.get("name")) in query),
+                   key=lambda stock: (-len(_plain_name(stock.get("name"))), query.find(_plain_name(stock.get("name")))))
     for stock in named:
         name = _plain_name(stock.get("name"))
         # Skip a shorter name that is only part of a longer matched name ("平安" inside "平安银行").

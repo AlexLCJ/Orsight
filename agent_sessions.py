@@ -135,7 +135,8 @@ class SessionStore:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if not isinstance(data, dict) or not SESSION_ID.fullmatch(str(data.get("sessionId", ""))):
+            if not isinstance(data, dict) or data.get("sessionId") != path.stem \
+                    or not SESSION_ID.fullmatch(path.stem):
                 continue
             messages = data.get("messages") or []
             out.append({"sessionId": data["sessionId"], "title": str(data.get("title") or "")[:60],

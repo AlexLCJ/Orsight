@@ -249,3 +249,46 @@ test('market assets, compatibility routes and explanatory terms are registered',
   const terms = harness().TA.TERMS;
   for (const name of ['Agent', 'Skills', 'MCP']) assert.ok(terms[name]);
 });
+
+test('switchable teams keep both the switch and the use action; fixed members only show a switch', async () => {
+  const app = harness(), view = app.mount({ kind: 'teams', id: 'full-research' });
+  app.requests[0].resolve({ entry: entry('teams', 'full-research', {
+    status: 'available', available: true, selectable: true, toggleable: true, enabled: true }) });
+  await flush();
+  assert.ok(view.html().includes('data-entry-toggle'));
+  assert.ok(view.html().includes('data-use-entry'));
+  assert.ok(view.html().includes('停用后不能启动新的专家团研究'));
+  const member = harness(), memberView = member.mount({ kind: 'agents', id: 'ta-news' });
+  member.requests[0].resolve({ entry: entry('agents', 'ta-news', { status: 'in_team', toggleable: true, enabled: true }) });
+  await flush();
+  assert.ok(memberView.html().includes('data-entry-toggle'));
+  assert.ok(!memberView.html().includes('data-use-entry'));
+  assert.ok(memberView.html().includes('至少保留一位分析师'));
+});
+
+test('imported Skills show the inspection result and need explicit approval', async () => {
+  const app = harness(), view = app.mount({ kind: 'skills', id: 'imp-value-check' });
+  app.requests[0].resolve({ entry: {
+    ...entry('skills', 'earnings-analysis'), id: 'imp-value-check', name: '<b>价值</b>', executor: 'method', imported: true,
+    status: 'pending_review', statusReason: '待审核', source: { name: '用户导入的 Skill 包', url: '', version: '', license: '' },
+    importRecord: { filename: 'v.zip', sha256: 'abc', status: 'pending', warnings: ['包含 1 个脚本'], storedFiles: ['SKILL.md'],
+      skippedScripts: ['<script>run.py'], ignoredFiles: [], triggers: ['估值'] } } });
+  await flush();
+  const html = view.html();
+  assert.ok(html.includes('导入检查结果'));
+  assert.ok(html.includes('data-approve-import'));
+  assert.ok(html.includes('data-delete-import'));
+  assert.ok(html.includes('&lt;script&gt;run.py'));
+  assert.ok(!html.includes('<b>价值</b>'));
+  assert.ok(html.includes('待审核'));
+  assert.ok(!html.includes('data-use-entry'));
+});
+
+test('the Skills list offers a controlled import panel', async () => {
+  const app = harness(), view = app.mount({ tab: 'skills' });
+  app.requests[0].resolve(listing('skills', [entry('skills', 'earnings-analysis', {
+    executor: 'method', status: 'available', available: true, selectable: true, toggleable: true, enabled: true })]));
+  await flush();
+  assert.ok(view.html().includes('id="amImportFile"'));
+  assert.ok(view.html().includes('脚本不会被保存或执行'));
+});

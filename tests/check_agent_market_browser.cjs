@@ -128,12 +128,12 @@ async function checkNeoData(base) {
     await page.locator('.am-switch').click();
     await page.locator('.am-readiness .am-status-disabled').waitFor();
     await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
-    assert.equal(await page.locator('[data-skill-chip]').count(), 0, 'disabled Skill is not attached');
+    assert.equal(await page.locator('[data-skill-chip="neodata-financial-search"]').count(), 0, 'disabled Skill is not attached');
     await page.goto(base + '/#/agent/market/skills/neodata-financial-search', { waitUntil: 'networkidle' });
     await page.locator('.am-switch').click();
     await page.locator('.am-readiness .am-status-available').waitFor();
     await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
-    await page.locator('[data-skill-chip].active').waitFor();
+    await page.locator('[data-skill-chip="neodata-financial-search"].active').waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, 'neodata-composer.png') });
     await page.locator('#agQuestion').fill('NeoData question');
     await page.locator('#agSend').click();
@@ -143,8 +143,8 @@ async function checkNeoData(base) {
     let now = await counts();
     assert.equal(now.neodataCalls, before.neodataCalls + 1);
     assert.equal(now.calls, before.calls + 1);
-    assert.ok(now.lastPrompt.includes('NEODATA_BEGIN'), 'model receives quoted NeoData material');
-    await page.locator('[data-skill-chip]').click();
+    assert.ok(now.lastPrompt.includes('DATA_BEGIN NeoData'), 'model receives quoted NeoData material');
+    await page.locator('[data-skill-chip="neodata-financial-search"]').click();
     await page.locator('#agQuestion').fill('FAIL_PLEASE model only');
     await page.locator('#agSend').click();
     await page.locator('.ag-answer-error').last().waitFor();
@@ -192,6 +192,92 @@ async function checkTeam(base, width) {
     await page.goto(base + '/#/agent/market/agents/ta-trader', { waitUntil: 'networkidle' });
     await page.locator('.am-readiness .am-status-in_team').waitFor();
     checks.push({ width, check: 'full team selectable, cost confirmation, 12 role reports from the run, rating and in-team member status', pass: true });
+  } finally {
+    await context.close();
+  }
+}
+function skillZip() {
+  // Minimal stored (uncompressed) ZIP with SKILL.md and a script that must be skipped.
+  const files = [['SKILL.md', '---\nname: Browser Check\ndescription: 浏览器测试方法\n---\n步骤'], ['run.sh', 'echo no']];
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = buf => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const [name, text] of files) {
+    const nameBuf = Buffer.from(name), data = Buffer.from(text), crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nameBuf.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, nameBuf, data); centrals.push(central, nameBuf);
+    offset += 30 + nameBuf.length + data.length;
+  }
+  const centralBuf = Buffer.concat(centrals), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(centralBuf.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, centralBuf, end]);
+}
+async function checkSkillsAndConfiguration(base) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, reducedMotion: 'reduce' });
+  await context.route('**/*', route => {
+    if (new URL(route.request().url()).origin === base) return route.continue();
+    external.push(route.request().url());
+    return route.abort();
+  });
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  const counts = async () => (await context.request.get(base + '/api/test/calls')).json();
+  try {
+    await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
+    await page.locator('.ag-method-chip').first().waitFor();
+    assert.equal(await page.locator('.ag-method-chip.active').count(), 0, 'methods are off until a keyword or a click');
+    await page.locator('#agQuestion').fill('宁德时代三季报的利润质量怎么样');
+    await page.locator('.ag-method-chip.active').waitFor();
+    assert.ok((await page.locator('.ag-method-chip.active').innerText()).includes('财报业绩解读'));
+    const before = await counts();
+    await page.locator('#agSend').click();
+    await page.locator('.ag-used').waitFor();
+    assert.ok((await page.locator('.ag-used').innerText()).includes('方法 Skill · 财报业绩解读'));
+    const after = await counts();
+    assert.equal(after.calls, before.calls + 1);
+    assert.ok(after.lastPrompt.includes('研究方法 Skill：财报业绩解读'), 'the method reaches the model prompt');
+    assert.equal(await page.locator('#agQuestion').inputValue(), '');
+
+    await page.locator('#agQuestion').fill('帮我关闭可比公司分析');
+    await page.locator('#agSend').click();
+    await page.locator('.modal [data-yes]').click();
+    await page.locator('.ag-config-note').last().waitFor();
+    assert.ok((await page.locator('#agFeed').innerText()).includes('已停用「可比公司分析」'));
+    assert.equal((await counts()).calls, after.calls, 'switching by chat never calls the model');
+    await page.waitForFunction(() => ![...document.querySelectorAll('.ag-method-chip')].some(n => n.textContent.includes('可比公司分析')));
+    await page.locator('#agQuestion').fill('启用可比公司分析');
+    await page.locator('#agSend').click();
+    await page.locator('.modal [data-yes]').click();
+    await page.waitForFunction(() => [...document.querySelectorAll('.ag-method-chip')].some(n => n.textContent.includes('可比公司分析')));
+    await noOverflow(page);
+    await page.screenshot({ path: path.join(ARTIFACTS, 'method-skills.png') });
+
+    await page.goto(base + '/#/agent/market?tab=skills', { waitUntil: 'networkidle' });
+    await page.locator('#amImportFile').setInputFiles({ name: 'browser.zip', mimeType: 'application/zip', buffer: skillZip() });
+    await page.locator('.am-import-review').waitFor();
+    assert.ok((await page.locator('.am-import-review').innerText()).includes('run.sh'));
+    assert.ok((await page.locator('.am-readiness').innerText()).includes('待审核'));
+    await page.locator('[data-approve-import]').click();
+    await page.locator('.modal [data-yes]').click();
+    await page.locator('.am-readiness .am-status-available').waitFor();
+    await page.locator('[data-delete-import]').click();
+    await page.locator('.modal [data-yes]').click();
+    await page.waitForURL(/tab=skills/);
+    await waitCards(page, 3);
+    assert.equal((await counts()).calls, after.calls, 'import and review never call the model');
+    checks.push({ width: 1280, check: 'method Skill auto-selection reaches the prompt, chat-based switching and controlled Skill import', pass: true });
   } finally {
     await context.close();
   }
@@ -308,11 +394,13 @@ async function checkWidth(base, width) {
     await page.locator('#agToolsMenu a[href*="tab=skills"]').click();
     await waitCards(page, 3);
     await page.locator('[data-entry-id="earnings-analysis"]').click();
-    await page.locator('.am-primary:disabled').waitFor();
+    await page.locator('.am-readiness .am-status-available').waitFor();
+    assert.equal(await page.locator('[data-entry-toggle]').isChecked(), true);
+    assert.equal(await page.locator('[data-use-entry]').count(), 0, 'Skills are chosen in the composer, not as executors');
     await page.goto(base + '/#/agent/config?section=plugins', { waitUntil: 'domcontentloaded' });
     await waitCards(page, 6);
     assert.ok(page.url().includes('/agent/market?tab=tools'));
-    checks.push({ width, check: 'API-only configuration, pending Skills and legacy plugin redirect', pass: true });
+    checks.push({ width, check: 'API-only configuration, enabled method Skill and legacy plugin redirect', pass: true });
 
     await page.locator('.am-tabs a[href*="tab=mcp"]').click();
     await waitCards(page, 1);
@@ -371,6 +459,7 @@ async function checkWidth(base, width) {
       await checkTeam(base, 1440);
       await checkTeam(base, 390);
       await checkResearchTimeout(base);
+      await checkSkillsAndConfiguration(base);
     }
     assert.deepEqual(errors, [], 'no browser console errors');
     assert.deepEqual(external, [], 'the browser gate must be entirely offline');
