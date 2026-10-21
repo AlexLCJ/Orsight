@@ -62,6 +62,37 @@ class InputTests(unittest.TestCase):
         self.assertEqual(config["max_tokens"], 4096)
         self.assertEqual(config["llm_max_retries"], 0)
 
+    def test_total_token_limit_stops_the_next_call(self):
+        with patch.object(worker, "emit"):
+            usage = worker.make_usage_handler(object, 10, SECRET, token_limit=100)
+            usage.on_chat_model_start({}, [])
+            usage.prompt_tokens, usage.completion_tokens = 80, 20
+            with self.assertRaisesRegex(RuntimeError, "TOKEN_LIMIT"):
+                usage.on_chat_model_start({}, [])
+        self.assertEqual(usage.calls, 1)
+
+    def test_trace_handler_times_nodes_and_flags_empty_or_failed_tools(self):
+        events = []
+        with patch.object(worker, "emit", side_effect=lambda event, secret="": events.append(event)):
+            trace = worker.make_trace_handler(object, SECRET)
+            trace.on_chain_start({}, {}, run_id="n1", metadata={"langgraph_node": "Bull Researcher"}, name="Bull Researcher")
+            trace.on_chain_start({}, {}, run_id="n2", metadata={"langgraph_node": "agent"}, name="agent")
+            trace.on_chain_end({}, run_id="n2")
+            trace.on_chain_end({}, run_id="n1")
+            trace.on_tool_start({"name": "get_news"}, "600519", run_id="t1")
+            trace.on_tool_end("", run_id="t1")
+            trace.on_tool_start({"name": "get_fundamentals"}, "600519", run_id="t2")
+            trace.on_tool_end("营业收入 1000 亿元，同比增长 10%，净利润 500 亿元，经营现金流稳定，资产负债率较低。" * 2, run_id="t2")
+            trace.on_tool_start({"name": "get_insider"}, "600519", run_id="t3")
+            trace.on_tool_error(ValueError("x"), run_id="t3")
+        nodes = [e for e in events if e["type"] == "trace" and e["kind"] == "node"]
+        self.assertEqual([n["name"] for n in nodes], ["Bull Researcher"], "inner sub-graph steps are not listed")
+        tools = [e for e in events if e["type"] == "trace" and e["kind"] == "tool"]
+        self.assertEqual([(t["name"], t["status"]) for t in tools],
+                         [("get_news", "ok"), ("get_fundamentals", "ok"), ("get_insider", "error")])
+        gaps = [e["tool"] for e in events if e["type"] == "gap"]
+        self.assertEqual(gaps, ["get_news", "get_insider"])
+
     def test_model_call_limit_is_checked_before_the_next_call(self):
         with patch.object(worker, "emit") as emitted:
             usage = worker.make_usage_handler(object, 2, SECRET)
@@ -177,7 +208,8 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.manager.get(run["id"])["status"], "complete")
         self.assertNotIn("timeoutRequested", self.manager.get(run["id"]))
         self.assertEqual(run["limits"], {"modelCalls": 60, "outputTokensPerCall": 4096,
-                                         "timeoutSeconds": 1800, "sdkRetries": 0})
+                                         "timeoutSeconds": 1800, "sdkRetries": 0,
+                                         "totalTokens": 600000})
 
     def test_earlier_cancel_is_not_replaced_by_a_timeout(self):
         run_id = self.manager.create(PROVIDER, "m", "SLOW", "2026-10-16")["id"]
@@ -213,6 +245,34 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual((run["status"], run["error"]["code"]), ("partial", "SAVE_FAILED"))
         self.assertTrue(all(role["status"] == "done" for role in run["roles"].values()))
         self.assertNotIn("fixture storage failure", run["error"]["message"])
+
+    def test_disabled_analysts_are_left_out_and_do_not_block_completion(self):
+        sent = []
+        original = runs._Child.send
+
+        def capture(child, text):
+            sent.append(json.loads(text))
+            return original(child, text)
+
+        with patch.object(runs._Child, "send", capture):
+            run = wait(self.manager, self.manager.create(PROVIDER, "m", "AAPL", "2026-10-16",
+                                                         analysts=["news", "market", "fundamentals"])["id"])
+        self.assertEqual(sent[0]["analysts"], ["market", "news", "fundamentals"], "upstream order, unknown keys dropped")
+        self.assertEqual(sent[0]["maxTotalTokens"], runs.MAX_TOTAL_TOKENS)
+        self.assertEqual(run["status"], "complete")
+        self.assertEqual(run["roles"]["ta-sentiment"], {"status": "disabled"}, "a stray report never revives it")
+        self.assertEqual(sum(r["status"] == "done" for r in run["roles"].values()), 11)
+        with self.assertRaises(runs.RunError) as none:
+            self.manager.create(PROVIDER, "m", "AAPL", "2026-10-16", analysts=["unknown"])
+        self.assertEqual(none.exception.code, "LAST_ANALYST")
+
+    def test_trace_and_data_gaps_are_capped_deduplicated_and_scrubbed(self):
+        run = wait(self.manager, self.manager.create(PROVIDER, "m", "TRACE", "2026-10-16")["id"])
+        self.assertEqual(len(run["trace"]), runs.MAX_TRACE)
+        self.assertEqual(run["trace"][0]["kind"], "tool")
+        self.assertEqual(len(run["dataGaps"]), 1)
+        self.assertNotIn(SECRET, json.dumps(run, ensure_ascii=False))
+        self.assertEqual(run["status"], "complete", "gaps are reported, never hidden, but do not fake a failure")
 
     def test_cumulative_usage_cannot_regress_when_parallel_reports_arrive_out_of_order(self):
         run = wait(self.manager, self.manager.create(PROVIDER, "m", "AAPL", "2026-10-16")["id"])

@@ -28,6 +28,14 @@ if ticker.startswith("ENV"):
     leaked = sorted(k for k in os.environ if k.endswith("_API_KEY") or k.endswith("_TOKEN"))
     emit({"type": "role", "role": ROLES[0], "report": "ENV:" + ",".join(leaked)})
     sys.exit(0)
+if ticker.startswith("TRACE"):
+    emit({"type": "job", "analysts": job.get("analysts"), "maxTotalTokens": job.get("maxTotalTokens")})
+    for index in range(450):
+        emit({"type": "trace", "kind": "tool", "name": "get_news", "status": "ok", "ms": index,
+              "input": "key=" + secret, "outputChars": 10})
+    emit({"type": "trace", "kind": "bogus", "name": "", "status": "weird"})
+    for _ in range(2):
+        emit({"type": "gap", "tool": "get_news", "input": "600519", "reason": "返回为空 " + secret})
 if ticker.startswith("FAIL"):
     emit({"type": "error", "code": "AUTH_FAILED", "message": "模型密钥或权限有误", "detail": "upstream said " + secret})
     sys.exit(1)

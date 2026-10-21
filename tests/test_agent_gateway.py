@@ -113,6 +113,12 @@ class AgentGatewayTests(unittest.TestCase):
             isolated = patch.object(target, name, Path(self.tmp.name) / (name.lower() + ".json"))
             isolated.start()
             self.addCleanup(isolated.stop)
+        # Conversation history and the live-quote tool must never touch real .cache data or the network.
+        for name, value in (("SESSIONS", server.agent_sessions.SessionStore(Path(self.tmp.name) / "sessions")),
+                            ("market_quote_block", lambda question: (None, None))):
+            isolated = patch.object(server, name, value)
+            isolated.start()
+            self.addCleanup(isolated.stop)
         self.gateway = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         self.gateway.daemon_threads = True
         threading.Thread(target=self.gateway.serve_forever, daemon=True).start()
@@ -161,7 +167,8 @@ class AgentGatewayTests(unittest.TestCase):
             "modelId": "p1:deepseek-chat", "reasoningEffort": "deep",
         }, origin=self.base)
         self.assertEqual(status, 200)
-        self.assertEqual(data["sessionId"], "sess-pi-1")
+        # The server-side conversation ID stays authoritative so history and replays use one key.
+        self.assertEqual(data["sessionId"], "sess-keep-1")
         self.assertEqual(data["status"], "complete")
         self.assertEqual(data["type"], "report")
         self.assertEqual(data["model"], "p1:deepseek-chat")
@@ -333,7 +340,6 @@ class AgentGatewayTests(unittest.TestCase):
             {"harnessId": "tradingagents", "mode": "deep_research"},
             {"executorType": "team", "executorId": "full-research"},
             {"executorType": "agent", "executorId": "ta-trader"},
-            {"skillIds": ["earnings-analysis"]},
             {"capabilities": [{"kind": "skill", "id": "company-research"}]},
         ]
         with patch.object(server, "load_providers") as providers:
@@ -447,7 +453,7 @@ class AgentGatewayTests(unittest.TestCase):
         self.assertEqual(status, 200)
         query.assert_called_once_with("茅台股价")
         forwarded = pi.requests[0]["body"]["message"]
-        self.assertIn("<<<NEODATA_BEGIN>>>\n最新价:1500", forwarded)
+        self.assertIn("<<<DATA_BEGIN NeoData 金融数据（检索于 2026-10-17 23:00，北京时间）>>>\n最新价:1500", forwarded)
         self.assertTrue(forwarded.endswith("用户问题：茅台股价"))
         self.assertEqual(data["report"]["sources"][0], {"title": "NeoData 金融数据查询", "type": "data"})
         self.assertEqual(data["skillsUsed"][0]["id"], "neodata-financial-search")
