@@ -87,7 +87,7 @@ class LauncherIntegrationTests(unittest.TestCase):
         }
         self.process = subprocess.Popen(
             [sys.executable, "-u", str(launcher.ROOT / "main.py"),
-             "--port", str(self.web_port), "--agent-port", str(self.agent_port)],
+             "--port", str(self.web_port), "--agent-port", str(self.agent_port), "--no-lab"],
             cwd=self.tmp.name, env=dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8"),
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             encoding="utf-8", **options)

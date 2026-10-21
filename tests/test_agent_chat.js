@@ -14,7 +14,7 @@ function element() {
   const classes = new Set();
   return {
     value: '', innerHTML: '', textContent: '', hidden: false, disabled: false,
-    style: {}, attributes: {}, listeners: {}, scrollHeight: 80,
+    style: {}, attributes: {}, listeners: {}, delegated: {}, scrollHeight: 80,
     classList: {
       add(name) { classes.add(name); },
       remove(name) { classes.delete(name); },
@@ -39,23 +39,29 @@ function harness(options = {}) {
   const stored = { agentDemoModel: 'review:mock', ...(options.stored || {}) };
   const requests = [];
   const modelRequests = [];
+  const catalogRequests = [];
+  const research = [];
+  const timers = [];
+  const confirms = [];
   let uid = 0;
   const window = { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
   const context = vm.createContext({
     window, URL, history: { replaceState() {} }, requestAnimationFrame: fn => fn(),
+    setTimeout: (fn, ms) => { timers.push(fn); return timers.length; }, clearTimeout() {},
   });
   vm.runInContext(read('src/assets/js/core/utils.js'), context);
   const TA = window.TA;
   TA.uid = () => 'review-' + (++uid);
   TA.icon = () => '';
   TA.router = { go() {} };
-  TA.ui = { toast() {} };
+  TA.ui = { toast() {}, confirm(opt) { confirms.push(opt); return Promise.resolve(options.confirm !== false); } };
   TA.store = {
     get: (key, fallback) => clone(stored[key] === undefined ? fallback : stored[key]),
     set: (key, value) => { stored[key] = clone(value); },
     update(key, fn, fallback) { this.set(key, fn(this.get(key, fallback))); },
     strategies: () => [],
   };
+  vm.runInContext(read('src/assets/js/core/agent-context.js'), context);
   TA.on = (root, type, selector, fn) => { root.delegated[selector] = fn; };
   TA.services = { call(name, payload) {
     if (name === 'agent.models.list') {
@@ -65,9 +71,17 @@ function harness(options = {}) {
         { id: 'review:mock', name: 'Mock', providerName: 'Review Mock', hasKey: true }
       ] });
     }
+    if (name === 'market.catalog.list') {
+      catalogRequests.push(payload);
+      return Promise.resolve({ kind: 'skills', items: options.skills || [] });
+    }
+    if (name.startsWith('research.run.')) {
+      return new Promise((resolve, reject) => research.push({ name, payload, resolve, reject }));
+    }
     assert.equal(name, 'agent.message.send');
     return new Promise((resolve, reject) => requests.push({ payload, resolve, reject }));
   }};
+  vm.runInContext(read('src/assets/js/pages/agent-research.js'), context);
   vm.runInContext(read('src/assets/js/pages/agent.js'), context);
 
   function mount(params = {}) {
@@ -78,6 +92,7 @@ function harness(options = {}) {
     };
     const page = TA.pages.agentAssistant(params);
     page.mount(root);
+    root.delegated = nodes['#agStage'].delegated;
     return {
       page, root, nodes,
       send(question) {
@@ -92,7 +107,7 @@ function harness(options = {}) {
       },
     };
   }
-  return { mount, stored, requests, modelRequests, TA };
+  return { mount, stored, requests, modelRequests, catalogRequests, research, timers, confirms, TA };
 }
 
 function answer(detail, sources = [{ title: 'Mock model', type: 'model' }]) {
@@ -189,12 +204,11 @@ for (const [expected, error] of errorCases) {
     await flush();
     assert.ok(view.feed().includes('data-error-code="' + expected + '"'));
     assert.doesNotMatch(view.feed(), /FAKE-SECRET-DO-NOT-RENDER|\/internal\/private\/path|UNKNOWN_RAW_INTERNAL_ERROR/);
-    assert.equal(view.nodes['#agQuestion'].value, 'KEEP_MY_QUESTION');
-    assert.equal(view.nodes['#agSend'].disabled, false);
+    assert.equal(view.nodes['#agQuestion'].value, '', 'a sent question must not reappear in the composer');
+    assert.ok(view.feed().includes('KEEP_MY_QUESTION'), 'the sent question stays in the conversation');
     assert.equal(app.stored.agentResearchRuns[0].status, 'failed');
     assert.ok(!JSON.stringify(app.stored).includes('FAKE-SECRET-DO-NOT-RENDER'));
     assert.equal(app.requests.length, 1, 'failure must not trigger an automatic paid retry');
-    view.nodes['#agQuestion'].value = '';
     view.editFailed(1);
     assert.equal(view.nodes['#agQuestion'].value, 'KEEP_MY_QUESTION');
     assert.equal(app.requests.length, 1, 'editing a failed question must not submit it');
@@ -306,7 +320,7 @@ test('legacy failures do not falsely claim a model was never called', () => {
 });
 
 test('a stale model-list response cannot replace the active page model label', async () => {
-  const app = harness({ deferModels: true });
+  const app = harness({ deferModels: true, stored: { agentDemoModel: '' } });
   const previous = app.mount();
   const current = app.mount();
   current.root.querySelector('#agModelName').textContent = 'CURRENT_PAGE';
@@ -319,6 +333,82 @@ test('a stale model-list response cannot replace the active page model label', a
   assert.equal(current.nodes['#agModelName'].textContent, 'NEW_MODEL');
 });
 
+test('an explicitly selected model that disappeared never silently picks another model', async () => {
+  const app = harness({ models: [{ id: 'another:mock', name: 'OTHER_MODEL', hasKey: true }] });
+  const view = app.mount();
+  await flush();
+  view.send('KEEP_MY_MODEL_CHOICE');
+  assert.equal(app.requests.length, 0);
+  assert.equal(view.nodes['#agQuestion'].value, 'KEEP_MY_MODEL_CHOICE');
+  assert.equal(view.nodes['#agSubmitNotice'].hidden, false);
+  assert.equal(app.stored.agentDemoModel, 'review:mock');
+});
+
+test('market navigation preserves a per-conversation unsent draft without sending', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  view.nodes['#agQuestion'].value = 'UNSENT_DRAFT <not-html>';
+  view.nodes['#agQuestion'].fire('input');
+  assert.equal(app.requests.length, 0);
+  const next = app.mount();
+  assert.equal(next.nodes['#agQuestion'].value, 'UNSENT_DRAFT <not-html>');
+  assert.ok(next.page.html.includes('&lt;not-html&gt;'));
+  assert.equal(app.requests.length, 0);
+});
+
+test('default selection returns as a visible executor and never auto-sends', async () => {
+  const app = harness({ stored: { agentMarketSelection: {
+    path: '/agent', type: 'agent', id: 'default-assistant', name: 'Selected assistant', version: 'v1'
+  } } });
+  const view = app.mount();
+  await flush();
+  assert.ok(view.nodes['#agSelected'].innerHTML.includes('Selected assistant'));
+  assert.equal(app.stored.agentMarketSelection, null);
+  assert.equal(app.requests.length, 0);
+  view.send('Now send explicitly');
+  assert.equal(app.requests.length, 1);
+  assert.equal(app.requests[0].payload.executorType, 'agent');
+  assert.equal(app.requests[0].payload.executorId, 'default-assistant');
+  assert.deepEqual(Array.from(app.requests[0].payload.skillIds), []);
+  app.requests[0].resolve(answer('ANSWER'));
+  await flush();
+});
+
+test('an old or forged unconnected executor cannot submit a default-model request', async () => {
+  const app = harness({ stored: { agentMarketSelection: {
+    path: '/agent', type: 'team', id: 'full-research', name: 'Full research', version: 'v1'
+  } } });
+  const view = app.mount();
+  await flush();
+  view.send('DO_NOT_FALL_BACK');
+  assert.equal(app.requests.length, 0);
+  assert.equal(view.nodes['#agQuestion'].value, 'DO_NOT_FALL_BACK');
+  assert.equal(view.nodes['#agSubmitNotice'].hidden, false);
+});
+
+test('new conversation explicitly clears its draft but leaves other drafts intact', async () => {
+  const app = harness({ stored: { agentComposerDrafts: [
+    { path: '/agent', text: 'NEW_DRAFT' }, { path: '/agent?run=previous', text: 'OLD_DRAFT' }
+  ] } });
+  const view = app.mount();
+  await flush();
+  view.nodes['#agHeaderNew'].fire('click');
+  assert.equal(app.TA.agentContext.readDraft({}, ''), '');
+  assert.equal(app.TA.agentContext.readDraft({ run: 'previous' }, ''), 'OLD_DRAFT');
+});
+
+test('model configuration contains no capability management and redirects old plugin bookmarks', () => {
+  const app = harness();
+  const page = app.TA.pages.agentConfig({});
+  assert.doesNotMatch(page.html, /agConfigPlugins|agJumpPlugins|data-expand|Agent 插件/);
+  assert.ok(page.html.includes('API'));
+  let redirected = '';
+  app.TA.router.go = path => { redirected = path; };
+  app.TA.pages.agentConfig({ section: 'plugins' }).mount({});
+  assert.equal(redirected, '/agent/market?tab=tools');
+});
+
 test('readable line wrapping and versioned assets are included in delivery', () => {
   const css = read('src/assets/css/pages-agent.css');
   const index = read('src/index.html');
@@ -327,4 +417,152 @@ test('readable line wrapping and versioned assets are included in delivery', () 
   const jsVersion = index.match(/pages\/agent\.js\?v=([^"]+)/)[1];
   const cssVersion = index.match(/css\/pages-agent\.css\?v=([^"]+)/)[1];
   assert.equal(jsVersion, cssVersion);
+});
+
+test('composer starts compact and long drafts grow only to the bounded height', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  assert.match(view.page.html, /id="agQuestion" rows="1"/);
+  view.nodes['#agQuestion'].value = 'LONG_DRAFT '.repeat(60);
+  view.nodes['#agQuestion'].scrollHeight = 900;
+  view.nodes['#agQuestion'].fire('input');
+  assert.equal(view.nodes['#agQuestion'].style.height, '160px');
+  assert.equal(app.requests.length, 0);
+  const css = read('src/assets/css/pages-agent.css');
+  assert.match(css, /--ag-content-w:\s*800px/);
+  assert.match(css, /grid-template-rows:\s*var\(--ag-header-h\) minmax\(0, 1fr\) auto/);
+  assert.match(css, /@media \(max-height:\s*620px\)/);
+});
+
+const NEODATA = { id: 'neodata-financial-search', name: 'NeoData 金融数据', executor: 'neodata', enabled: true, status: 'available' };
+
+test('an enabled data Skill is used by default and can be skipped for one message', async () => {
+  const app = harness({ skills: [NEODATA, { id: 'earnings-analysis', name: 'Pending', status: 'available' }] });
+  const view = app.mount();
+  await flush();
+  assert.deepEqual({ ...app.catalogRequests[0] }, { kind: 'skills', status: 'available' });
+  const chips = view.nodes['#agSelected'].innerHTML;
+  assert.ok(chips.includes('data-skill-chip="neodata-financial-search"'));
+  assert.ok(!chips.includes('earnings-analysis'), 'unadapted methods are never auto-selected');
+  view.send('茅台今天涨了多少');
+  assert.deepEqual(Array.from(app.requests[0].payload.skillIds), ['neodata-financial-search']);
+  assert.equal(view.nodes['#agQuestion'].value, '');
+  app.requests[0].resolve(answer('ANSWER', [{ title: 'NeoData 金融数据查询', type: 'data' }]));
+  await flush();
+  assert.ok(view.feed().includes('NeoData'));
+  assert.ok(view.feed().includes('Skill · NeoData 金融数据'));
+  view.root.delegated['[data-skill-chip]']({}, { getAttribute: () => 'neodata-financial-search' });
+  view.send('只问模型');
+  assert.deepEqual(Array.from(app.requests[1].payload.skillIds), []);
+});
+
+test('disabled or unconfigured data Skills are not attached to questions', async () => {
+  for (const skill of [{ ...NEODATA, enabled: false, status: 'disabled' }, { ...NEODATA, status: 'unconfigured' }]) {
+    const app = harness({ skills: [skill] });
+    const view = app.mount();
+    await flush();
+    assert.ok(!view.nodes['#agSelected'].innerHTML.includes('data-skill-chip'));
+    view.send('question');
+    assert.deepEqual(Array.from(app.requests[0].payload.skillIds), []);
+  }
+});
+
+const TEAM = { path: '/agent', type: 'team', id: 'full-research', name: '完整投研专家团', version: 'v1' };
+const ROLE_IDS = ['ta-fundamentals', 'ta-sentiment', 'ta-news', 'ta-technical', 'ta-bull', 'ta-bear', 'ta-research-manager',
+  'ta-trader', 'ta-risk-aggressive', 'ta-risk-conservative', 'ta-risk-neutral', 'ta-portfolio-manager'];
+function teamRun(status, done, extra = {}) {
+  const roles = {};
+  ROLE_IDS.forEach((id, i) => { roles[id] = i < done ? { status: 'done', report: 'REPORT_' + id + ' <b>x</b>' } : { status: 'pending' }; });
+  return { id: 'run-0123456789abcdef', status, ticker: '600519.SS', tradeDate: '2026-10-16', modelName: 'Mock', roles,
+    usage: { modelCalls: done, limit: 60 }, ...extra };
+}
+
+test('the full team asks for a ticker, confirms cost and starts a server-side run', async () => {
+  const app = harness({ stored: { agentMarketSelection: TEAM } });
+  const view = app.mount();
+  await flush();
+  assert.equal(view.nodes['#agTradeDateWrap'].hidden, false);
+  assert.match(view.nodes['#agQuestion'].placeholder, /股票代码/);
+  view.send('not a ticker!');
+  assert.equal(app.confirms.length, 0);
+  assert.equal(view.nodes['#agSubmitNotice'].hidden, false);
+  view.send('600519');
+  await flush();
+  assert.equal(app.confirms.length, 1, 'cost confirmation is required');
+  assert.match(app.confirms[0].message, /60 次模型调用/);
+  assert.match(app.confirms[0].message, /4096 Token\/次/);
+  assert.match(app.confirms[0].message, /30 分钟触发停止/);
+  assert.match(app.confirms[0].message, /金额未知/);
+  assert.doesNotMatch(app.confirms[0].message, /5–15/);
+  assert.equal(app.research[0].name, 'research.run.create');
+  assert.deepEqual({ ...app.research[0].payload, tradeDate: 'D' },
+    { ticker: '600519', tradeDate: 'D', modelId: 'review:mock', confirmed: true });
+  assert.equal(app.requests.length, 0, 'teams never fall back to ordinary Q&A');
+  app.research[0].resolve({ run: teamRun('running', 2) });
+  await flush();
+  assert.ok(view.feed().includes('完整投研专家团 · 600519.SS'));
+  assert.ok(view.feed().includes('已完成 2 / 12'));
+  assert.ok(view.feed().includes('data-cancel-run="run-0123456789abcdef"'));
+  assert.ok(view.feed().includes('&lt;b&gt;'), 'role reports are escaped');
+  assert.equal(view.nodes['#agQuestion'].value, '');
+  app.timers.shift()();
+  assert.equal(app.research[1].name, 'research.run.get');
+  app.research[1].resolve({ run: teamRun('complete', 12, { rating: 'Overweight', dataSources: ['腾讯财经日 K 线'] }) });
+  await flush();
+  assert.ok(view.feed().includes('已完成 12 / 12'));
+  assert.ok(view.feed().includes('增持'));
+  assert.ok(!view.feed().includes('data-cancel-run'));
+  assert.equal(app.stored.agentResearchRuns[0].messages[1].run.status, 'complete');
+  assert.equal(app.timers.length, 0, 'polling stops once the run is finished');
+});
+
+test('declining the cost confirmation starts nothing', async () => {
+  const app = harness({ confirm: false, stored: { agentMarketSelection: TEAM } });
+  const view = app.mount();
+  await flush();
+  view.send('AAPL');
+  await flush();
+  assert.equal(app.confirms.length, 1);
+  assert.equal(app.research.length, 0);
+  assert.equal(app.requests.length, 0);
+});
+
+test('server refusal of a team run is shown without creating a record', async () => {
+  const app = harness({ stored: { agentMarketSelection: TEAM } });
+  const view = app.mount();
+  await flush();
+  view.send('600519');
+  await flush();
+  app.research[0].reject({ code: 'HTTP_503', detail: { code: 'RESEARCH_NOT_READY', message: '研究环境未安装：运行 python setup_env.py research' } });
+  await flush();
+  assert.match(view.nodes['#agSubmitNotice'].textContent, /setup_env\.py research/);
+  assert.equal(app.stored.agentResearchRuns, undefined);
+});
+
+test('reopening a conversation resumes polling an unfinished run and can cancel it', async () => {
+  const record = { id: 'r1', question: 'q', createdAt: 'now', executor: TEAM,
+    messages: [{ role: 'user', text: '600519' }, { role: 'assistant', kind: 'research', run: teamRun('running', 5) }] };
+  const app = harness({ stored: { agentResearchRuns: [record] } });
+  const view = app.mount({ run: 'r1' });
+  await flush();
+  assert.equal(app.timers.length, 1);
+  view.root.delegated['[data-cancel-run]']({}, { getAttribute: () => 'run-0123456789abcdef', disabled: false });
+  assert.equal(app.research[0].name, 'research.run.cancel');
+});
+
+test('research cards show the server-recorded limits, not a guessed cost or duration', () => {
+  const app = harness();
+  const run = teamRun('partial', 2, {
+    limits: { modelCalls: 60, outputTokensPerCall: 4096, timeoutSeconds: 1800, sdkRetries: 0 },
+    elapsedSeconds: 1802, error: { code: 'TIMEOUT', message: '研究达到本次时限，进程已停止' }
+  });
+  const html = app.TA.agentResearch.cardHtml(run);
+  assert.match(html, /请求输出上限 4096 Token\/次/);
+  assert.match(html, /时限 30 分钟/);
+  assert.match(html, /已用时 1802 秒/);
+  assert.match(html, /费用未知/);
+  assert.match(html, /研究达到本次时限/);
+  assert.doesNotMatch(html, /data-cancel-run/);
+  assert.doesNotMatch(app.TA.agentResearch.cardHtml(teamRun('complete', 12)), /请求输出上限/);
 });

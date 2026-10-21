@@ -9,19 +9,6 @@
     { icon: 'fileText', title: '研究一家公司', text: '帮我研究宁德时代最近的财报和公告，列出主要风险。' },
     { icon: 'sliders', title: '验证投资想法', text: '低估值、高 ROE 的选股方法过去有效吗？先形成规则再回测。' }
   ];
-  var PLUGINS = [
-    { icon: 'activity', name: '行情与板块', type: '数据工具', phase: 'P0', desc: '查询市场、板块、个股行情。', input: '市场、标的、日期', output: '数值、数据时间、来源' },
-    { icon: 'barChart', name: '公司与财务', type: '数据工具', phase: 'P0', desc: '获取公司事实和财务指标。', input: '股票代码、报告期', output: '指标、单位、报告期、原始出处' },
-    { icon: 'fileText', name: '公告与资讯', type: '资料工具', phase: 'P0', desc: '检索公告、新闻与授权资料。', input: '标的、主题、时间范围', output: '原文链接、发布时间、检索片段' },
-    { icon: 'sliders', name: '策略草案', type: '工作流工具', phase: 'P1', desc: '把想法整理成可编辑规则。', input: '投资想法、对象、约束', output: '规则草案、缺失参数、确认状态' },
-    { icon: 'barChart2', name: '回测连接', type: '工作流工具', phase: 'P1', desc: '提交经用户确认的规则。', input: '已确认规则、数据范围、费用参数', output: 'Python 任务、代码、日志、交易记录' },
-    { icon: 'tool', name: '外部数据适配', type: '扩展接入', phase: '候选', desc: '将核验过的 API 或 MCP 转为受限工具。', input: '授权后的服务配置', output: '统一的权限、来源、时间和错误状态' }
-  ];
-  var SKILLS = [
-    { id: 'market-brief', icon: 'activity', name: '市场速览', desc: '梳理行情变化和不同解释' },
-    { id: 'company-research', icon: 'fileText', name: '公司研究', desc: '从财务和公告寻找证据' },
-    { id: 'strategy-review', icon: 'sliders', name: '策略验证', desc: '先整理规则，再交给回测' }
-  ];
   // 模型提供方预设：均按 OpenAI 兼容接口接入；地址可改，模型名以各平台控制台为准。
   var PROVIDER_PRESETS = [
     { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', example: 'deepseek-chat' },
@@ -47,7 +34,20 @@
     MODE_NOT_CONNECTED: { title: '所选研究能力尚未接入', text: '请改用基础问答；当前请求不能视为已执行深度研究或插件。' },
     INVALID_REQUEST: { title: '问题或请求参数不符合要求', text: '请检查问题长度和所选配置，修改后再发送。' },
     INVALID_MODEL: { title: '所选模型不可用', text: '请重新打开模型列表或到 AI 配置检查该模型。' },
-    PROVIDER_UNAVAILABLE: { title: '模型服务暂时无法回答', text: '请检查服务商状态及模型配置后再试；问题已保留。' },
+    INVALID_EXECUTOR: { title: '所选执行者不可用', text: '请返回能力市场，重新选择已接入的执行者；没有调用模型。' },
+    INVALID_CAPABILITY: { title: '所选研究能力不可用', text: '请返回能力市场核对技能与工具；没有调用模型。' },
+    PROVIDER_UNAVAILABLE: { title: '模型服务暂时无法回答', text: '请检查服务商状态及模型配置后再试；可点「重新编辑问题」修改后再发。' },
+    SKILL_NOT_CONFIGURED: { title: 'NeoData 还没有有效凭证', text: '请在能力市场的 NeoData 详情中填写凭证，或在输入框上方取消本条使用；没有调用模型。' },
+    SKILL_AUTH_FAILED: { title: 'NeoData 凭证已失效', text: '请在能力市场更新凭证后再发送；没有调用模型。' },
+    SKILL_UNAVAILABLE: { title: 'NeoData 金融数据暂时不可用', text: '请检查网络后重试，或取消本条使用 NeoData；没有调用模型，也没有改用模型记忆作答。' },
+    SKILL_NO_RESULT: { title: 'NeoData 没有找到可用数据', text: '请换成更具体的金融数据问法，或取消本条使用 NeoData 后再问；没有调用模型。' },
+    RUN_BUSY: { title: '已有专家团研究在运行', text: '请等待它完成，或在运行卡片上停止后再开始新的研究。' },
+    RESEARCH_NOT_READY: { title: '专家团研究环境未就绪', text: '请在项目目录运行 python setup_env.py research，再重启 main.py；没有调用模型。' },
+    SKILL_DISABLED: { title: '所选 Skill 已停用', text: '请到能力市场重新打开，或取消本条使用；没有调用模型。' },
+    SKILL_PENDING_REVIEW: { title: '所选 Skill 尚未审核启用', text: '请到能力市场查看检查结果并确认启用；没有调用模型。' },
+    DUPLICATE_IN_PROGRESS: { title: '这条消息正在处理中', text: '同一条消息不会重复调用模型，请稍后用“取回结果”查看。' },
+    TEAM_DISABLED: { title: '完整投研专家团已停用', text: '请在能力市场重新打开后再开始研究；没有调用模型。' },
+    LAST_ANALYST: { title: '没有可用的分析师', text: '请在能力市场至少启用一位分析师；没有调用模型。' },
     REQUEST_FAILED: { title: '请求未完成', text: '请检查本机服务或网络后再试；页面不会自动重发问题。' }
   };
   var clearHistoryMedia = null;
@@ -81,7 +81,7 @@
        (typeof report.summary === 'string' && report.summary.trim()));
   }
   function crumbs(name) {
-    return '<div class="crumbs"><a href="#/agent">投研智能助手</a><span class="sep">/</span><span>' + name + '</span></div>';
+    return '<div class="crumbs"><a href="#' + TA.esc(TA.agentContext.returnPath()) + '">投研智能助手</a><span class="sep">/</span><span>' + name + '</span></div>';
   }
   function records() {
     var list = TA.store.get('agentResearchRuns', []);
@@ -107,12 +107,7 @@
   }
   function modelById(id, options) {
     options = options || [];
-    return options.filter(function (item) { return item.id === id; })[0] || options[0] || null;
-  }
-  function capabilityById(kind, id) {
-    return (kind === 'skill' ? SKILLS : PLUGINS).filter(function (item) {
-      return (item.id || item.name) === id;
-    })[0] || null;
+    return options.filter(function (item) { return item.id === id; })[0] || (!id && options[0]) || null;
   }
   function historyGroup(record) {
     var date = new Date(record.updatedAtISO || record.createdAtISO || record.createdAt);
@@ -124,8 +119,20 @@
     if (days < 7) return '最近 7 天';
     return '更早';
   }
-  function historyListHtml(activeId, query) {
-    var list = records();
+  function serverOnly(sessions) {
+    var local = {};
+    records().forEach(function (record) { if (record.sessionId) local[record.sessionId] = true; });
+    return (Array.isArray(sessions) ? sessions : []).filter(function (item) {
+      return item && typeof item.sessionId === 'string' && /^[\w-]{1,64}$/.test(item.sessionId) && !local[item.sessionId];
+    }).map(function (item) {
+      return { id: 'srv-' + item.sessionId, question: typeof item.title === 'string' && item.title ? item.title : '服务端对话',
+        intent: '服务端记录 · ' + (item.messageCount || 0) + ' 条', updatedAtISO: item.updatedAt, server: true };
+    });
+  }
+  function historyListHtml(activeId, query, sessions) {
+    var list = records().concat(serverOnly(sessions)).sort(function (a, b) {
+      return String(b.updatedAtISO || b.createdAtISO || '').localeCompare(String(a.updatedAtISO || a.createdAtISO || ''));
+    });
     var keyword = String(query || '').trim().toLowerCase();
     if (keyword) list = list.filter(function (record) { return String(record.question || '').toLowerCase().indexOf(keyword) >= 0; });
     if (!list.length) return '<div class="ag-rail-empty">' + (keyword ? '没有找到相关对话' : '还没有对话。<br>从右侧输入一个问题开始。') + '</div>';
@@ -140,13 +147,36 @@
         '</span><small>' + TA.esc(record.intent || '投研对话') + '</small></a>';
     }).join('');
   }
-  function reportHtml(report) {
+  function usedHtml(meta) {
+    meta = meta || {};
+    var tags = [];
+    (Array.isArray(meta.skillsUsed) ? meta.skillsUsed : []).forEach(function (item) {
+      if (!item || typeof item.name !== 'string') return;
+      tags.push((item.kind === 'method' ? '方法 Skill · ' : '数据 Skill · ') + item.name +
+        (typeof item.version === 'string' && item.version ? ' ' + item.version : '') + (item.imported ? '（导入）' : ''));
+    });
+    (Array.isArray(meta.toolsUsed) ? meta.toolsUsed : []).forEach(function (item) {
+      if (!item || typeof item.name !== 'string') return;
+      var stocks = Array.isArray(item.stocks) ? item.stocks.map(function (s) { return s && typeof s.name === 'string' ? s.name : ''; }).filter(Boolean) : [];
+      tags.push('工具 · ' + item.name + (item.status === 'ok' ? (stocks.length ? '（' + stocks.slice(0, 5).join('、') + '）' : '') : '（暂不可用，未附行情）'));
+    });
+    if (typeof meta.contextRunId === 'string') tags.push('引用专家团报告');
+    if (meta.contextRestored) tags.push('已从本机记录恢复上下文');
+    if (meta.replayed) tags.push('同一消息的已保存结果，未重复调用模型');
+    return tags.length ? '<div class="ag-used">' + tags.map(function (tag) { return '<span>' + TA.esc(tag) + '</span>'; }).join('') + '</div>' : '';
+  }
+  function reportHtml(report, meta) {
     if (!hasAnswer(report)) return '';
     var text = typeof report.detail === 'string' && report.detail.trim() ? report.detail : report.summary;
     var sources = Array.isArray(report.sources) ? report.sources.filter(function (source) {
       return source && typeof source === 'object' && !Array.isArray(source);
     }) : [];
-    return '<div class="ag-chat-report"><div class="ag-answer-notice">模型回答 · 未经外部资料核查，不代表已查询实时行情或公告</div>' +
+    var hasData = sources.some(function (source) { return source && source.type === 'data'; });
+    var hasReport = sources.some(function (source) { return source && source.type === 'report'; });
+    return '<div class="ag-chat-report">' + usedHtml(meta) + '<div class="ag-answer-notice">' + (hasData
+      ? '模型基于本次检索资料整理 · 数据来自第三方服务，请以来源与检索时间为准'
+      : (hasReport ? '模型基于专家团报告解释 · 报告由模型生成，未经独立核查'
+        : '模型回答 · 未经外部资料核查，不代表已查询实时行情或公告')) + '</div>' +
       '<div class="ag-answer-body">' + TA.esc(text) + '</div>' +
       (sources.length ? '<div class="ag-chat-sources"><b>来源记录（未核查）</b>' + sources.map(function (source) {
         var title = TA.esc(typeof source.title === 'string' ? source.title : (typeof source.name === 'string' ? source.name : '来源记录'));
@@ -165,26 +195,49 @@
     else if (record.status === 'disconnected') out.push({ role: 'assistant', kind: 'unavailable', intent: record.intent, harnessId: record.harnessId });
     return out;
   }
-  function chosenHtml(capabilities, harnessId, modelName) {
+  function chosenHtml(capabilities, harnessId, modelName, executorName, skillNames) {
     capabilities = Array.isArray(capabilities) ? capabilities : [];
-    return '<div class="ag-turn-tags"><span>' + HARNESS_LABEL[harnessId === 'tradingagents' ? 'tradingagents' : 'pi'] + '</span>' +
-      (modelName ? '<span>模型 · ' + TA.esc(modelName) + '</span>' : '') + capabilities.map(function (entry) {
-      var item = capabilityById(entry.kind, entry.id);
-      return item ? '<span>' + (entry.kind === 'skill' ? 'Skill · ' : '插件 · ') + TA.esc(item.name) + '</span>' : '';
+    return '<div class="ag-turn-tags"><span>' + TA.esc(executorName || HARNESS_LABEL[harnessId === 'tradingagents' ? 'tradingagents' : 'pi']) + '</span>' +
+      (modelName ? '<span>模型 · ' + TA.esc(modelName) + '</span>' : '') +
+      (Array.isArray(skillNames) ? skillNames : []).map(function (name) {
+        return typeof name === 'string' ? '<span>Skill · ' + TA.esc(name) + '</span>' : '';
+      }).join('') + capabilities.map(function (entry) {
+      return entry && typeof entry.id === 'string' ? '<span>历史选择（未执行） · ' + TA.esc(entry.id) + '</span>' : '';
     }).join('') + '</div>';
   }
+  var RECOVERABLE = { TIMEOUT: true, REQUEST_FAILED: true, AGENT_NOT_CONNECTED: true, DUPLICATE_IN_PROGRESS: true, AGENT_BAD_RESPONSE: true };
   function assistantHtml(message, index) {
     if (message.kind === 'error') {
       var info = errorInfo({ code: message.errorCode });
+      var recover = RECOVERABLE[info.code] && typeof message.clientMessageId === 'string';
       return '<div class="ag-answer-error" role="alert" data-error-code="' + info.code + '"><div class="ag-answer-title">' +
-        info.title + '</div><p>' + info.text + '</p><p class="ag-error-retry-note">重试由你手动发送，可能再次产生模型用量。</p>' +
-        '<button type="button" class="ag-edit-failed" data-edit-failed="' + index + '">重新编辑问题</button></div>';
+        info.title + '</div><p>' + info.text + '</p><p class="ag-error-retry-note">' + (recover
+          ? '“取回结果”使用同一消息编号：服务端已完成就直接返回保存的回答，不会重复调用模型；未完成时才会重新发送。'
+          : '重试由你手动发送，可能再次产生模型用量。') + '</p>' +
+        '<div class="ag-error-actions">' + (recover ? '<button type="button" class="ag-edit-failed" data-retry-same="' + index + '">取回结果</button>' : '') +
+        '<button type="button" class="ag-edit-failed" data-edit-failed="' + index + '">重新编辑问题</button></div></div>';
+    }
+    if (message.kind === 'config') {
+      return '<div class="ag-answer-title">能力设置</div><p>' + TA.esc(message.text || '') + '</p>' +
+        (typeof message.link === 'string' && /^#\/agent\/market[\w/?=&%.-]*$/.test(message.link)
+          ? '<a class="ag-inline-link" href="' + TA.esc(message.link) + '">' + TA.esc(message.linkText || '打开能力市场') + TA.icon('chevronRight', 'sm') + '</a>' : '') +
+        '<p class="ag-config-note">只修改本机能力开关，未调用模型。</p>';
+    }
+    if (message.kind === 'choose') {
+      var list = Array.isArray(message.candidates) ? message.candidates.filter(function (c) {
+        return c && /^\d{6}$/.test(c.code || '') && typeof c.name === 'string';
+      }) : [];
+      return '<div class="ag-answer-title">请确认要研究的公司</div><p>“' + TA.esc(message.text || '') + '”匹配到多家公司，选择后会再次显示费用确认。</p>' +
+        '<div class="ag-choose">' + list.map(function (c) {
+          return '<button type="button" data-pick-ticker="' + c.code + '"><b>' + TA.esc(c.name) + '</b><small>' + c.code + ' · ' + TA.esc(c.exchange || '') + '</small></button>';
+        }).join('') + '</div>';
     }
     if (message.kind === 'unavailable') {
       return '<div class="ag-answer-title">历史请求未完成</div><p>旧版记录没有保留具体失败原因。问题仍在本地记录中，可重新编辑后手动发送；重试可能产生模型用量。</p>';
     }
     if (message.kind === 'clarification') return '<div class="ag-answer-title">需要补充信息</div><p>' + TA.esc(message.text) + '</p>';
-    if (message.kind === 'report') return '<div class="ag-answer-title">模型回答</div>' + reportHtml(message.report);
+    if (message.kind === 'report') return '<div class="ag-answer-title">模型回答</div>' + reportHtml(message.report, message);
+    if (message.kind === 'research') return TA.agentResearch.cardHtml(message.run, index);
     if (message.kind === 'pending') return '<div class="ag-answer-title">请求已提交</div><p>服务已接收请求，等待研究任务返回。接入后可在这里显示步骤与证据。</p>';
     return '<div class="ag-answer-title">回复</div><p>' + TA.esc(message.text || '') + '</p>';
   }
@@ -200,26 +253,16 @@
     return '<div class="ag-conversation"><div class="ag-conversation-date">本地研究记录 · ' + TA.esc(record.createdAt) + '</div>' +
       messages.map(function (message, index) {
         if (message.role === 'user') return '<div class="ag-turn ag-turn-user"><div class="ag-user-message">' + TA.esc(message.text) +
-          '</div>' + chosenHtml(message.capabilities, message.harnessId, message.modelName) + '</div>';
+          '</div>' + chosenHtml(message.capabilities, message.harnessId, message.modelName, message.executorName, message.skillNames) + '</div>';
         return '<div class="ag-turn ag-turn-assistant"><span class="ag-agent-avatar">研</span><div class="ag-agent-message">' +
           (message.kind === 'loading' ? '<div class="ag-loading"><i></i><i></i><i></i></div>' : assistantHtml(message, index)) + '</div></div>';
       }).join('') + '</div>';
   }
-  function toolsListHtml(kind, selected) {
-    var list = kind === 'skill' ? SKILLS : PLUGINS;
-    return list.map(function (item) {
-      var id = item.id || item.name;
-      var checked = selected.some(function (entry) { return entry.kind === kind && entry.id === id; });
-      return '<button type="button" class="ag-tool-row' + (checked ? ' selected' : '') + '" data-cap-kind="' + kind + '" data-cap-id="' + TA.esc(id) +
-        '" aria-pressed="' + checked + '"><span class="ag-tool-icon">' + TA.icon(item.icon, 'sm') + '</span><span class="ag-tool-copy"><b>' +
-        TA.esc(item.name) + '</b><small>' + TA.esc(item.desc) + '</small></span><span class="ag-tool-state">' +
-        (checked ? TA.icon('check', 'sm') : (kind === 'skill' ? 'Skill' : item.phase)) + '</span></button>';
-    }).join('');
-  }
-  function toolMenuHtml(selected) {
-    return '<div class="ag-menu-head"><b>研究技能</b><small>Demo 选择</small></div><div class="ag-menu-items" id="agMenuItems">' +
-      toolsListHtml('skill', selected) + '</div><div class="ag-menu-foot">选择将随问题提交；工具尚未接入。' +
-      '<a href="#/agent/config?section=plugins">在 AI 配置查看插件 ' + TA.icon('arrowRight', 'sm') + '</a></div>';
+  function toolMenuHtml() {
+    return '<div class="ag-menu-head"><b>能力市场</b><small>浏览不会调用模型</small></div><div class="ag-menu-items">' +
+      [['teams', '专家团', 'users'], ['agents', 'Agent', 'bot'], ['skills', 'Skills', 'book'], ['mcp', 'MCP', 'server'], ['tools', '工具', 'tool']].map(function (item) {
+        return '<a class="ag-tool-row" href="#/agent/market?tab=' + item[0] + '">' + TA.icon(item[2], 'sm') + '<b>' + item[1] + '</b>' + TA.icon('chevronRight', 'sm') + '</a>';
+      }).join('') + '</div><div class="ag-menu-foot">查看职责、依赖和实际状态，已接入后才能在对话中使用。</div>';
   }
   function modelMenuHtml(selectedModel, effort, options) {
     return '<div class="ag-menu-head"><b>选择模型</b><small>来自 AI 配置</small></div><div class="ag-menu-items">' +
@@ -232,7 +275,7 @@
       [['quick', '快速'], ['standard', '标准'], ['deep', '深入']].map(function (item) {
         return '<button type="button" data-effort="' + item[0] + '" class="' + (effort === item[0] ? 'active' : '') + '">' + item[1] + '</button>';
       }).join('') + '</div></div><div class="ag-menu-foot"><a href="#/agent/config">' + (options.length ? '管理模型' : '去添加模型') + ' ' + TA.icon('arrowRight', 'sm') +
-      '</a><span>研究流程由左下角「深度投研」切换，与模型选择无关。</span></div>';
+      '</a><span>执行者与研究方法在能力市场选择，共用这里的模型。</span></div>';
   }
 
   P.agentAssistant = function (params) {
@@ -240,30 +283,37 @@
     var selected = records().filter(function (item) { return item.id === params.run; })[0] || null;
     var strategy = params.strategy && TA.store.strategies().filter(function (item) { return item.id === params.strategy; })[0];
     var preset = strategy ? '请帮我研究策略「' + strategy.name + '」的假设、风险和需要明确的回测参数。' : '';
+    var composerParams = params;
+    preset = TA.agentContext.readDraft(composerParams, preset);
+    var executor = TA.agentContext.takeSelection(params) || (selected && selected.executor) ||
+      (selected && selected.harnessId === 'tradingagents'
+        ? { type: 'team', id: 'full-research', name: '完整投研专家团' }
+        : { type: 'agent', id: 'default-assistant', name: '投研智能助手' });
     var initialModel = selected && selected.modelId || TA.store.get('agentDemoModel', '');
     var initialEffort = selected && selected.reasoningEffort || TA.store.get('agentDemoEffort', 'standard');
     if (!Object.prototype.hasOwnProperty.call(EFFORT_LEVEL, initialEffort)) initialEffort = 'standard';
-    var initialHarness = selected && selected.harnessId === 'tradingagents' ? 'tradingagents' : 'pi';
     var html = '<div class="ag-stage" id="agStage"><aside class="ag-history-rail" id="agHistoryRail" aria-label="对话历史">' +
-      '<div class="ag-rail-head"><div><b>历史对话</b><span>仅保存在本浏览器</span></div>' +
+      '<div class="ag-rail-head"><div><b>历史对话</b><span>问答同步保存在本机服务</span></div>' +
       '<button type="button" class="ag-rail-collapse" id="agRailCollapse" aria-label="收起历史对话" title="收起历史对话">' + TA.icon('layout', 'sm') + '</button></div>' +
       '<button type="button" class="ag-rail-new" id="agNew">' + TA.icon('plus', 'sm') + '新对话</button>' +
       '<label class="ag-rail-search">' + TA.icon('search', 'sm') + '<input id="agHistorySearch" type="search" placeholder="搜索对话" autocomplete="off" aria-label="搜索历史对话"></label>' +
       '<div class="ag-history-list" id="agHistoryList">' + historyListHtml(selected && selected.id, '') + '</div>' +
-      '<div class="ag-rail-foot"><span>研究记录仅保存在本浏览器</span></div></aside>' +
+      '<div class="ag-rail-foot"><a class="ag-market-entry" href="#/agent/market?tab=teams">' + TA.icon('grid', 'sm') + '<b>能力市场</b></a><span>问答保存在本机 .cache，换浏览器也能找回</span></div></aside>' +
       '<button type="button" class="ag-history-scrim" id="agHistoryScrim" aria-label="关闭历史对话" hidden></button>' +
       '<div class="ag-chat-panel"><header class="ag-chat-header"><div class="ag-chat-heading">' +
       '<button type="button" class="ag-history-toggle" id="agHistoryToggle" aria-label="收起历史对话" aria-controls="agHistoryRail" aria-expanded="true" title="收起历史对话">' + TA.icon('layout') + '</button>' +
       '<div class="ag-chat-identity"><b>投研智能助手</b><small id="agHarnessLabel">基础问答 · 模型回答</small></div></div>' +
-      '<div class="ag-chat-head-actions"><a class="ag-ai-config-link" href="#/agent/config" aria-label="AI 配置" title="配置模型 API">' + TA.icon('settings', 'sm') + '<span>AI 配置</span></a>' +
+      '<div class="ag-chat-head-actions"><a class="ag-ai-config-link ag-market-shortcut" href="#/agent/market?tab=teams" aria-label="能力市场">' + TA.icon('grid', 'sm') + '<span>能力市场</span></a>' +
+      '<a class="ag-ai-config-link" href="#/agent/config" aria-label="AI 配置" title="配置模型 API">' + TA.icon('settings', 'sm') + '<span>AI 配置</span></a>' +
       '<button type="button" class="ag-new-chat" id="agHeaderNew">' + TA.icon('plus', 'sm') + '新对话</button></div></header>' +
       '<div class="ag-chat-feed" id="agFeed" aria-live="polite">' + feedHtml(selected, false) + '</div>' +
       '<div class="ag-compose-dock"><div class="ag-compose"><div class="ag-selected" id="agSelected" hidden></div>' +
-      '<label class="ag-compose-label" for="agQuestion">输入你的投研问题</label><textarea id="agQuestion" rows="2" maxlength="1000" placeholder="向投研助手提问，或描述你的投资想法…">' + TA.esc(preset) + '</textarea>' +
+      '<label class="ag-compose-label" for="agQuestion">输入你的投研问题</label><textarea id="agQuestion" rows="1" maxlength="1000" placeholder="向投研助手提问，或描述你的投资想法…">' + TA.esc(preset) + '</textarea>' +
       '<div class="ag-submit-notice" id="agSubmitNotice" role="alert" hidden></div>' +
-      '<div class="ag-compose-toolbar"><div class="ag-compose-left"><div class="ag-menu-anchor"><button type="button" class="ag-add-button" id="agAdd" aria-label="添加研究技能" aria-expanded="false" aria-controls="agToolsMenu">' + TA.icon('plus', 'lg') + '</button>' +
+      '<div class="ag-compose-toolbar"><div class="ag-compose-left"><div class="ag-menu-anchor"><button type="button" class="ag-add-button" id="agAdd" aria-label="浏览研究能力" aria-expanded="false" aria-controls="agToolsMenu">' + TA.icon('plus', 'lg') + '</button>' +
       '<div class="ag-popover ag-tools-menu" id="agToolsMenu" hidden></div></div>' +
-      '<button type="button" class="ag-harness-toggle' + (initialHarness === 'tradingagents' ? ' active' : '') + '" id="agHarness" aria-pressed="' + (initialHarness === 'tradingagents') + '" title="选择 TradingAgents 多角色深度投研（待接入），模型不变">深度投研</button>' +
+      '<a class="ag-harness-toggle" id="agHarness" href="#/agent/market/teams/full-research" title="查看专家团职责、成员和接入状态">专家团</a>' +
+      '<label class="ag-trade-date" id="agTradeDateWrap" hidden><span>截至</span><input type="date" id="agTradeDate" aria-label="研究截止日期"></label>' +
       '<span class="ag-permission">' + TA.icon('shield', 'sm') + '只读研究</span></div>' +
       '<div class="ag-compose-right"><div class="ag-menu-anchor ag-model-anchor"><button type="button" class="ag-model-button" id="agModel" aria-expanded="false" aria-controls="agModelMenu"><span id="agModelName">' +
       '未配置模型</span><span class="ag-effort-label" id="agEffortName">' + ({ quick: '快速', standard: '标准', deep: '深入' }[initialEffort] || '标准') + '</span>' + TA.icon('chevronDown', 'sm') + '</button>' +
@@ -280,21 +330,23 @@
       var railCollapse = root.querySelector('#agRailCollapse');
       var historyScrim = root.querySelector('#agHistoryScrim');
       var input = root.querySelector('#agQuestion');
+      input.value = preset;
       var submitNotice = root.querySelector('#agSubmitNotice');
       var send = root.querySelector('#agSend');
       var add = root.querySelector('#agAdd');
-      var harnessButton = root.querySelector('#agHarness');
       var toolsMenu = root.querySelector('#agToolsMenu');
       var modelButton = root.querySelector('#agModel');
       var modelMenu = root.querySelector('#agModelMenu');
       var selectedBox = root.querySelector('#agSelected');
-      var selectedCapabilities = [];
       var modelId = '';
       var modelOptions = [];
-      var harnessId = initialHarness;
       var effort = initialEffort;
       var busy = false;
       var modelLoadError = null;
+      var activeSkills = [];
+      var skillModes = {};
+      var serverSessions = [];
+      var followRun = null;
       var historyMedia = global.matchMedia('(max-width: 960px)');
       function isActive() { return root.isConnected && root.querySelector('#agStage') === stage; }
       function showNotice(info) {
@@ -302,7 +354,7 @@
         submitNotice.hidden = !info;
       }
       function renderHistory() {
-        historyList.innerHTML = historyListHtml(selected && selected.id, historySearch.value);
+        historyList.innerHTML = historyListHtml(selected && selected.id, historySearch.value, serverSessions);
       }
       function isNarrow() { return historyMedia.matches; }
       function syncHistoryControl() {
@@ -330,83 +382,307 @@
       }
       function resizeInput() {
         input.style.height = 'auto';
-        input.style.height = Math.min(input.scrollHeight, 180) + 'px';
+        input.style.height = Math.min(input.scrollHeight, 160) + 'px';
         send.disabled = busy || !input.value.trim();
       }
       function closeMenus() {
         toolsMenu.hidden = true; modelMenu.hidden = true;
         add.setAttribute('aria-expanded', 'false'); modelButton.setAttribute('aria-expanded', 'false');
       }
+      function triggered(skill) {
+        var text = input.value.toLowerCase();
+        return skill.triggers.some(function (word) { return word && text.indexOf(word.toLowerCase()) >= 0; });
+      }
+      function skillOn(skill) {
+        var mode = skillModes[skill.id];
+        if (mode === 'on') return true;
+        if (mode === 'off') return false;
+        return skill.kind === 'data' || triggered(skill);
+      }
+      function chosenSkills() {
+        if (TA.agentResearch.isTeam(executor) || executor.id !== 'default-assistant') return [];
+        return activeSkills.filter(skillOn);
+      }
       function renderSelected() {
-        selectedBox.hidden = !selectedCapabilities.length;
-        selectedBox.innerHTML = selectedCapabilities.map(function (entry) {
-          var item = capabilityById(entry.kind, entry.id);
-          return item ? '<button type="button" data-remove-cap="' + TA.esc(entry.kind + ':' + entry.id) + '">' +
-            TA.esc(item.name) + TA.icon('x', 'sm') + '</button>' : '';
-        }).join('');
-        toolsMenu.innerHTML = toolMenuHtml(selectedCapabilities);
+        selectedBox.hidden = false;
+        var defaultAgent = executor.type === 'agent' && executor.id === 'default-assistant';
+        selectedBox.innerHTML = '<span class="ag-executor-chip">' + TA.icon(executor.type === 'team' ? 'users' : 'bot', 'sm') +
+          TA.esc(executor.name) + '</span>' + (followRun && defaultAgent ? '<button type="button" class="ag-skill-chip active ag-followup-chip" data-clear-followup title="追问会引用该专家团报告，点击取消">' +
+            TA.icon('fileText', 'sm') + '追问报告 · ' + TA.esc(followRun.label) + TA.icon('x', 'sm') + '</button>' : '') +
+          (defaultAgent ? activeSkills.map(function (skill) {
+            var on = skillOn(skill), auto = !skillModes[skill.id] && skill.kind === 'method' && on;
+            return '<button type="button" class="ag-skill-chip' + (on ? ' active' : '') + (skill.kind === 'method' ? ' ag-method-chip' : '') +
+              '" data-skill-chip="' + TA.esc(skill.id) + '" aria-pressed="' + on + '" title="' + (skill.kind === 'method'
+                ? (on ? '本条问题按该方法分析' + (auto ? '（根据问题关键词自动选中）' : '') + '，点击取消' : '点击后本条问题按该方法分析')
+                : (on ? '本条问题会先查询该数据，点击取消' : '本条问题不使用，点击恢复')) + '">' +
+              TA.icon(on ? 'check' : (skill.kind === 'method' ? 'plus' : 'x'), 'sm') + (skill.kind === 'method' ? '方法 · ' : '') +
+              TA.esc(skill.name) + (auto ? '<small>自动</small>' : '') + '</button>';
+          }).join('') : '') + '<a href="#/agent/market?tab=agents">更换执行者</a>';
+        renderHarness();
+        toolsMenu.innerHTML = toolMenuHtml();
+        TA.agentContext.remember(composerParams, executor, !!selected);
       }
       function renderFeed() {
         feed.innerHTML = feedHtml(selected, busy);
         requestAnimationFrame(function () { if (isActive()) feed.scrollTop = feed.scrollHeight; });
       }
       function renderHarness() {
-        var deep = harnessId === 'tradingagents';
-        harnessButton.classList.toggle('active', deep);
-        harnessButton.setAttribute('aria-pressed', deep ? 'true' : 'false');
-        root.querySelector('#agHarnessLabel').textContent = deep ? '深度投研 · 待接入' : '基础问答 · 模型回答';
-        root.querySelector('#agComposeHint').textContent = deep
-          ? '深度投研待接入；当前模型回复不代表已执行多角色研究'
-          : '基础问答仅由模型生成，未查询实时行情或公告';
+        var team = TA.agentResearch.isTeam(executor);
+        var deep = !team && (executor.id !== 'default-assistant' || executor.type !== 'agent');
+        var picked = !deep && !team ? chosenSkills() : [];
+        var data = picked.some(function (skill) { return skill.kind === 'data'; });
+        var methods = picked.filter(function (skill) { return skill.kind === 'method'; });
+        root.querySelector('#agTradeDateWrap').hidden = !team;
+        input.placeholder = team ? '输入股票代码，例如 600519、000001 或 AAPL' : '向投研助手提问，或描述你的投资想法…';
+        root.querySelector('#agHarnessLabel').textContent = team ? '完整投研专家团 · TradingAgents 四团队'
+          : (deep ? executor.name + ' · 待接入' : (followRun ? '追问专家团报告' : (data ? '基础问答 · 先查 NeoData 金融数据' : '基础问答 · 模型回答')) +
+            (methods.length ? ' · 方法：' + methods.map(function (m) { return m.name; }).join('、') : ''));
+        root.querySelector('#agComposeHint').textContent = team
+          ? '四团队 12 个角色 · 最多 60 次调用，请求输出上限 4096 Token/次 · 30 分钟触发停止；服务商计费金额未知'
+          : (deep ? '所选执行者需要团队上下文，请改用完整投研专家团'
+            : (followRun ? '回答会引用该专家团报告，不会重新运行研究；需要新数据请重新研究'
+              : (data ? '发送后先查询 NeoData 金融数据，再由模型整理；数据来自第三方，请核对来源与时间'
+                : (methods.length ? '按所选方法 Skill 组织回答；没有检索资料时不会补造数值'
+                  : '问题提到 A 股公司时自动附上行情快照；其余内容由模型生成，未查询公告'))));
+      }
+      function researchMessages() {
+        return selected ? recordMessages(selected).filter(function (m) { return m.kind === 'research' && m.run; }) : [];
+      }
+      var pollTimer = null;
+      function pollResearch() {
+        clearTimeout(pollTimer);
+        var active = researchMessages().filter(function (m) { return !TA.agentResearch.isTerminal(m.run); });
+        if (!active.length || !isActive()) return;
+        var record = selected;
+        pollTimer = setTimeout(function () {
+          Promise.all(active.map(function (m) {
+            return TA.services.call('research.run.get', { id: m.run.id }).then(function (data) {
+              if (data && data.run && data.run.id === m.run.id) m.run = data.run;
+            }).catch(function () {});
+          })).then(function () {
+            if (!isActive() || selected !== record) return;
+            record.status = active.every(function (m) { return TA.agentResearch.isTerminal(m.run); }) ? 'complete' : 'running';
+            saveRecord(record);
+            // Keep expanded role reports open across refreshes.
+            var open = feed.querySelectorAll ? Array.prototype.map.call(feed.querySelectorAll('details[open][data-role]'), function (d) {
+              return d.getAttribute('data-role');
+            }) : [];
+            var top = feed.scrollTop;
+            feed.innerHTML = feedHtml(selected, busy);
+            open.forEach(function (role) {
+              var node = feed.querySelector('details[data-role="' + role + '"]');
+              if (node) node.open = true;
+            });
+            feed.scrollTop = top;
+            pollResearch();
+          });
+        }, 2500);
+      }
+      function resolveAndResearch(question) {
+        if (TA.agentResearch.validTicker(question)) { submitResearch(question); return; }
+        busy = true; resizeInput();
+        TA.services.call('agent.stock.resolve', { query: question }).then(function (data) {
+          if (!isActive()) return;
+          var list = data && Array.isArray(data.candidates) ? data.candidates.filter(function (c) {
+            return c && /^\d{6}$/.test(c.code || '') && typeof c.name === 'string';
+          }) : [];
+          if (list.length === 1) { busy = false; submitResearch(list[0].code, list[0].name); return; }
+          if (!list.length) {
+            showNotice({ title: '没有识别到要研究的股票', text: '请输入 A 股公司全称或 6 位代码；美股/港股请直接输入代码（如 AAPL、0700.HK）。' });
+            return;
+          }
+          addLocalTurn(question, { role: 'assistant', kind: 'choose', text: question.slice(0, 60), candidates: list.slice(0, 8) });
+          input.value = ''; TA.agentContext.saveDraft(composerParams, '');
+        }).catch(function (error) {
+          var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+          showNotice({ title: '无法识别公司名称', text: typeof detail.message === 'string' && detail.message ? detail.message : '请直接输入 6 位股票代码。' });
+        }).finally(function () { if (isActive()) { busy = false; resizeInput(); } });
+      }
+      function submitResearch(ticker, displayName) {
+        var tradeDate = root.querySelector('#agTradeDate').value || TA.agentResearch.today();
+        if (!TA.agentResearch.validTicker(ticker)) {
+          showNotice({ title: '股票代码格式不正确', text: 'A 股填 6 位代码（如 600519），美股/港股填代码（如 AAPL、0700.HK）。' });
+          return;
+        }
+        var chosenModel = modelById(modelId, modelOptions);
+        var label = displayName ? displayName + '（' + ticker + '）' : ticker;
+        TA.ui.confirm({
+          title: '开始完整投研专家团研究？',
+          message: '将用「' + TA.esc(chosenModel ? chosenModel.label : modelId) + '」运行 TradingAgents 四团队流程，研究 ' + TA.esc(label) +
+            '（截至 ' + TA.esc(tradeDate) + '）。本次最多 60 次模型调用，请求输出上限 4096 Token/次，30 分钟触发停止，模型 SDK 自动重试已关闭。' +
+            '费用按模型和数据服务商规则计算，金额未知；可随时停止，但已经发出的请求仍可能计费。',
+          okText: '确认并开始'
+        }).then(function (ok) {
+          if (!ok || !isActive()) return;
+          busy = true; resizeInput();
+          TA.services.call('research.run.create', { ticker: ticker, tradeDate: tradeDate, modelId: modelId, confirmed: true }).then(function (data) {
+            if (!data || !data.run || typeof data.run.id !== 'string') throw new Error('Invalid run');
+            var userMessage = { role: 'user', text: label + '（截至 ' + tradeDate + '）', capabilities: [], executorName: executor.name,
+              modelName: chosenModel ? chosenModel.label : '' };
+            if (!selected) {
+              selected = { id: TA.uid('research'), question: '专家团研究 ' + label, intent: '公司研究', status: 'running',
+                createdAt: new Date().toLocaleString('zh-CN', { hour12: false }), createdAtISO: new Date().toISOString(), messages: [] };
+              history.replaceState(null, '', '#/agent?run=' + encodeURIComponent(selected.id));
+            } else selected.messages = recordMessages(selected);
+            selected.executor = executor; selected.modelId = modelId; selected.status = 'running';
+            selected.updatedAtISO = new Date().toISOString();
+            selected.messages.push(userMessage, { role: 'assistant', kind: 'research', run: data.run });
+            saveRecord(selected); renderHistory();
+            TA.agentContext.saveDraft(composerParams, '');
+            composerParams = { run: selected.id };
+            input.value = '';
+            renderFeed(); pollResearch();
+          }).catch(function (error) {
+            var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+            var info = errorInfo(error);
+            showNotice(typeof detail.message === 'string' && detail.message ? { title: info.title, text: detail.message } : info);
+          }).finally(function () { if (isActive()) { busy = false; resizeInput(); } });
+        });
+      }
+      function ensureRecord(question) {
+        if (selected) { selected.messages = recordMessages(selected); return false; }
+        selected = { id: TA.uid('research'), question: question, intent: intentOf(question), harnessId: 'pi', status: 'submitted',
+          createdAt: new Date().toLocaleString('zh-CN', { hour12: false }), createdAtISO: new Date().toISOString(), report: null, messages: [] };
+        history.replaceState(null, '', '#/agent?run=' + encodeURIComponent(selected.id));
+        return true;
+      }
+      function addLocalTurn(question, reply) {
+        ensureRecord(question);
+        selected.messages.push({ role: 'user', text: question, capabilities: [], executorName: executor.name }, reply);
+        selected.updatedAtISO = new Date().toISOString();
+        if (!selected.status || selected.status === 'submitted') selected.status = 'complete';
+        saveRecord(selected); renderHistory();
+        composerParams = { run: selected.id };
+        renderFeed();
+      }
+      var CONFIG_VERB = /(启用|开启|打开|停用|关闭|禁用|关掉)/;
+      function configIntent(question) {
+        if (/(导入|上传|安装).{0,12}(skill|技能)/i.test(question)) return 'import';
+        if (question.length > 60 || !CONFIG_VERB.test(question)) return '';
+        return /^\s*(请|帮我|麻烦|给我)?\s*(把)?\s*(启用|开启|打开|停用|关闭|禁用|关掉)/.test(question) ||
+          /(启用|开启|打开|停用|关闭|禁用|关掉).{0,24}(skill|技能|工具|专家团|分析师|agent|方法)/i.test(question) ? 'toggle' : '';
+      }
+      function configReply(question, text, link, linkText) {
+        addLocalTurn(question, { role: 'assistant', kind: 'config', text: text, link: link, linkText: linkText });
+      }
+      function handleConfig(question, intent) {
+        input.value = ''; TA.agentContext.saveDraft(composerParams, ''); resizeInput();
+        if (intent === 'import') {
+          configReply(question, '导入 Skill 需要上传 .zip 包：在能力市场的 Skills 页点“导入 Skill”，系统会先检查文件、脚本和权限，你确认后才会启用。包内脚本不会被保存或执行。',
+            '#/agent/market?tab=skills', '去能力市场导入 Skill 包');
+          return;
+        }
+        var wanted = !/(停用|关闭|禁用|关掉)/.test(question);
+        busy = true; resizeInput();
+        TA.services.call('agent.capability.match', { text: question }).then(function (matches) {
+          if (!isActive()) return;
+          matches = (Array.isArray(matches) ? matches : []).filter(function (m) {
+            return m && typeof m.id === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(m.id) && typeof m.name === 'string' &&
+              ['skills', 'tools', 'teams', 'agents'].indexOf(m.kind) >= 0;
+          });
+          var target = matches.filter(function (m) { return m.toggleable; })[0] || matches[0];
+          if (!target) {
+            configReply(question, '没有找到你说的能力。可以在能力市场查看全部 Skill、工具和专家团，或换成目录里的名称再试，例如“启用财报业绩解读”。',
+              '#/agent/market?tab=skills', '查看全部能力');
+            return;
+          }
+          var link = '#/agent/market/' + target.kind + '/' + target.id;
+          if (!target.toggleable) {
+            configReply(question, target.status === 'pending_review' ? '「' + target.name + '」已导入但尚未审核，请先在详情页查看检查结果并确认启用。'
+              : '「' + target.name + '」不能单独启用或停用：' + (target.statusReason || '它是流程必需部分或尚未接入。'), link, '查看「' + target.name + '」');
+            return;
+          }
+          if (target.enabled === wanted) {
+            configReply(question, '「' + target.name + '」已经是' + (wanted ? '启用' : '停用') + '状态，无需修改。', link, '查看详情');
+            return;
+          }
+          busy = false;
+          return TA.ui.confirm({
+            title: (wanted ? '启用' : '停用') + '「' + target.name + '」？',
+            message: TA.esc(target.summary || '') + '<br><br>权限：' + TA.esc((Array.isArray(target.permissions) ? target.permissions : []).join('；')) +
+              '<br>只修改本机能力开关，不调用模型。', okText: wanted ? '确认启用' : '确认停用', danger: !wanted
+          }).then(function (ok) {
+            if (!isActive()) return;
+            if (!ok) { configReply(question, '已取消，「' + target.name + '」的设置没有改变。'); return; }
+            return TA.services.call('market.entry.setEnabled', { kind: target.kind, id: target.id, enabled: wanted }).then(function () {
+              configReply(question, '已' + (wanted ? '启用' : '停用') + '「' + target.name + '」。' + (target.kind === 'skills'
+                ? (wanted ? '它会出现在输入框上方，可按单条问题选用。' : '新问题不会再使用它。') : '新任务会按新设置执行。'), link, '查看详情');
+              loadSkills();
+            });
+          });
+        }).catch(function (error) {
+          var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+          configReply(question, '设置没有完成：' + (typeof detail.message === 'string' && detail.message ? detail.message : '请确认本机服务正在运行后重试。'),
+            '#/agent/market?tab=skills', '打开能力市场');
+        }).finally(function () { if (isActive()) { busy = false; resizeInput(); } });
+      }
+      function newClientId() {
+        var bytes = new Uint8Array(12), i;
+        if (global.crypto && global.crypto.getRandomValues) global.crypto.getRandomValues(bytes);
+        else for (i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+        return 'msg-' + Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
       }
       function submit() {
         var question = input.value.trim();
         if (busy || !question) { input.focus(); return; }
+        var team = TA.agentResearch.isTeam(executor);
+        var intent = !team ? configIntent(question) : '';
+        if (intent) { showNotice(null); handleConfig(question, intent); return; }
+        if (!team && (executor.type !== 'agent' || executor.id !== 'default-assistant')) {
+          showNotice(errorInfo({ code: 'MODE_NOT_CONNECTED' })); return;
+        }
         if (!modelId) {
           showNotice(modelLoadError || errorInfo({ code: 'NO_PROVIDER' }));
           modelMenu.innerHTML = modelMenuHtml(modelId, effort, modelOptions); modelMenu.hidden = false;
           modelButton.setAttribute('aria-expanded', 'true'); return;
         }
+        if (team) { showNotice(null); resolveAndResearch(question); return; }
         showNotice(null);
-        var capabilities = selectedCapabilities.slice();
-        var requestedHarness = harnessId;
         var chosenModel = modelById(modelId, modelOptions);
-        var userMessage = { role: 'user', text: question, capabilities: capabilities, harnessId: requestedHarness,
-          modelName: chosenModel ? chosenModel.label : '' };
-        var isNew = !selected;
-        if (!selected) {
-          selected = { id: TA.uid('research'), question: question, intent: intentOf(question), harnessId: requestedHarness, status: 'submitted',
-            createdAt: new Date().toLocaleString('zh-CN', { hour12: false }), createdAtISO: new Date().toISOString(), report: null,
-            messages: [userMessage] };
-          history.replaceState(null, '', '#/agent?run=' + encodeURIComponent(selected.id));
-        }
-        selected.modelId = modelId;
-        selected.reasoningEffort = effort;
-        if (!isNew) {
-          selected.messages = recordMessages(selected);
-          selected.messages.push(userMessage);
-        }
-        selected.harnessId = requestedHarness;
-        selected.status = 'submitted';
-        selected.updatedAtISO = new Date().toISOString();
-        saveRecord(selected);
-        renderHistory();
-        busy = true; input.value = ''; selectedCapabilities = [];
-        renderSelected(); resizeInput(); renderFeed(); closeMenus();
+        var skills = chosenSkills();
+        var userMessage = { role: 'user', text: question, capabilities: [], harnessId: 'pi',
+          executorName: executor.name, modelName: chosenModel ? chosenModel.label : '', clientMessageId: newClientId(),
+          skillIds: skills.map(function (skill) { return skill.id; }), contextRunId: followRun ? followRun.id : undefined,
+          skillNames: skills.map(function (skill) { return skill.name; }).concat(followRun ? ['追问报告 · ' + followRun.label] : []) };
+        ensureRecord(question);
+        selected.messages.push(userMessage);
+        TA.agentContext.saveDraft(composerParams, '');
+        composerParams = { run: selected.id };
+        TA.agentContext.saveDraft(composerParams, '');
+        input.value = '';
+        skillModes = {};
+        sendQuestion(userMessage);
+      }
+      function sendQuestion(userMessage) {
         var record = selected;
-        // 后端接入点：服务端校验模型与能力 ID；API 密钥只保存在服务端。
-        TA.services.call('agent.message.send', {
-          message: question, localRunId: record.id, sessionId: record.sessionId || null,
-          modelId: modelId, reasoningEffort: EFFORT_LEVEL[effort], capabilities: capabilities,
-          harnessId: requestedHarness, mode: requestedHarness === 'tradingagents' ? 'deep_research' : 'general'
-        }).then(function (result) {
+        record.modelId = modelId;
+        record.executor = executor;
+        record.reasoningEffort = effort;
+        record.harnessId = 'pi';
+        record.status = 'submitted';
+        record.updatedAtISO = new Date().toISOString();
+        saveRecord(record);
+        renderHistory();
+        busy = true;
+        renderSelected(); resizeInput(); renderFeed(); closeMenus();
+        // 后端接入点：服务端校验模型与能力 ID；API 密钥只保存在服务端。同一 clientMessageId 不会重复执行。
+        var payload = {
+          message: userMessage.text, localRunId: record.id, sessionId: record.sessionId || null, clientMessageId: userMessage.clientMessageId,
+          modelId: modelId, reasoningEffort: EFFORT_LEVEL[effort], capabilities: [],
+          executorType: 'agent', executorId: 'default-assistant', skillIds: userMessage.skillIds || [],
+          harnessId: 'pi', mode: 'general'
+        };
+        if (userMessage.contextRunId) payload.contextRunId = userMessage.contextRunId;
+        TA.services.call('agent.message.send', payload).then(function (result) {
           if (result && result.sessionId) record.sessionId = result.sessionId;
           if (result && typeof result.clarification === 'string' && result.clarification.trim()) {
             record.status = 'clarification'; record.clarification = result.clarification;
             record.messages.push({ role: 'assistant', kind: 'clarification', text: result.clarification });
           } else if (result && result.status !== 'failed' && hasAnswer(result.report)) {
             record.status = 'complete'; record.report = result.report;
-            record.messages.push({ role: 'assistant', kind: 'report', report: result.report });
+            record.messages.push({ role: 'assistant', kind: 'report', report: result.report,
+              skillsUsed: result.skillsUsed, toolsUsed: result.toolsUsed, contextRestored: result.contextRestored === true,
+              replayed: result.replayed === true, contextRunId: result.contextRunId });
           } else {
             var invalid = new Error('Invalid answer');
             invalid.code = 'AGENT_BAD_RESPONSE';
@@ -417,67 +693,130 @@
         }).catch(function (error) {
           var info = errorInfo(error);
           record.status = 'failed'; record.errorCode = info.code;
-          record.messages.push({ role: 'assistant', kind: 'error', errorCode: info.code, question: question });
+          record.messages.push({ role: 'assistant', kind: 'error', errorCode: info.code, question: userMessage.text,
+            clientMessageId: userMessage.clientMessageId });
+          // 发出的问题留在对话记录中；失败时由「重新编辑问题」手动带回，不再自动回填输入框。
           saveRecord(record);
-          if (isActive() && selected && selected.id === record.id && !input.value.trim()) input.value = question;
         }).finally(function () {
           if (!isActive()) return;
           busy = false; resizeInput();
           if (selected && selected.id === record.id) { renderFeed(); renderHistory(); }
         });
       }
+      function loadSkills() {
+        if (executor.type !== 'agent' || executor.id !== 'default-assistant') { activeSkills = []; renderSelected(); return; }
+        TA.services.call('market.catalog.list', { kind: 'skills', status: 'available' }).then(function (result) {
+          if (!isActive() || !result || !Array.isArray(result.items)) return;
+          activeSkills = result.items.filter(function (item) {
+            return item && item.executor && item.enabled === true && item.status === 'available' &&
+              typeof item.id === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(item.id) && typeof item.name === 'string';
+          }).map(function (item) {
+            return { id: item.id, name: item.name.slice(0, 40), kind: item.executor === 'method' ? 'method' : 'data',
+              triggers: Array.isArray(item.triggers) ? item.triggers.filter(function (t) { return typeof t === 'string'; }).slice(0, 40) : [] };
+          });
+          renderSelected();
+        }).catch(function () {});
+      }
+      function loadServerRecord(sessionId) {
+        TA.services.call('agent.session.get', { id: sessionId }).then(function (session) {
+          if (!isActive() || !session || !Array.isArray(session.messages)) return;
+          var record = { id: 'srv-' + sessionId, sessionId: sessionId, question: session.title || '服务端对话', intent: '服务端记录',
+            status: 'complete', createdAt: new Date(session.createdAt || Date.now()).toLocaleString('zh-CN', { hour12: false }),
+            createdAtISO: session.createdAt, updatedAtISO: session.updatedAt,
+            executor: { type: 'agent', id: 'default-assistant', name: '投研智能助手' }, messages: [] };
+          session.messages.forEach(function (m) {
+            if (!m || typeof m.text !== 'string') return;
+            if (m.role === 'user') record.messages.push({ role: 'user', text: m.text, capabilities: [], executorName: '投研智能助手' });
+            else if (m.role === 'assistant') record.messages.push({ role: 'assistant', kind: 'report',
+              report: { detail: m.text, sources: Array.isArray(m.sources) ? m.sources : [] }, skillsUsed: m.skillsUsed, toolsUsed: m.toolsUsed });
+          });
+          if (!record.messages.length) return;
+          saveRecord(record);
+          selected = record; composerParams = { run: record.id };
+          renderFeed(); renderHistory();
+        }).catch(function () { showNotice({ title: '无法读取服务端对话', text: '该记录可能已被删除，请从历史列表重新选择。' }); });
+      }
       add.addEventListener('click', function (event) {
         event.stopPropagation(); var opening = toolsMenu.hidden; closeMenus();
         if (opening) { toolsMenu.hidden = false; add.setAttribute('aria-expanded', 'true'); }
-      });
-      harnessButton.addEventListener('click', function () {
-        harnessId = harnessId === 'pi' ? 'tradingagents' : 'pi';
-        renderHarness();
       });
       modelButton.addEventListener('click', function (event) {
         event.stopPropagation(); var opening = modelMenu.hidden; closeMenus();
         if (opening) { modelMenu.innerHTML = modelMenuHtml(modelId, effort, modelOptions); modelMenu.hidden = false; modelButton.setAttribute('aria-expanded', 'true'); }
       });
-      root.addEventListener('click', function (event) {
+      stage.addEventListener('click', function (event) {
         if (!event.target.closest('.ag-menu-anchor')) closeMenus();
       });
-      root.addEventListener('keydown', function (event) {
+      stage.addEventListener('keydown', function (event) {
         if (event.key === 'Escape') {
           closeMenus();
           if (isNarrow() && stage.classList.contains('ag-history-open')) setHistoryOpen(false);
         }
       });
-      TA.on(root, 'click', '[data-cap-kind]', function (event, button) {
-        var kind = button.getAttribute('data-cap-kind'); var id = button.getAttribute('data-cap-id');
-        var index = selectedCapabilities.findIndex(function (entry) { return entry.kind === kind && entry.id === id; });
-        if (index >= 0) selectedCapabilities.splice(index, 1); else selectedCapabilities.push({ kind: kind, id: id });
+      TA.on(stage, 'click', '[data-cancel-run]', function (event, button) {
+        button.disabled = true;
+        TA.services.call('research.run.cancel', { id: button.getAttribute('data-cancel-run') }).then(function () {
+          pollResearch();
+        }).catch(function () { button.disabled = false; });
+      });
+      TA.on(stage, 'click', '[data-skill-chip]', function (event, button) {
+        var id = button.getAttribute('data-skill-chip');
+        var skill = activeSkills.filter(function (item) { return item.id === id; })[0];
+        if (!skill) return;
+        skillModes[id] = skillOn(skill) ? 'off' : 'on';
         renderSelected();
       });
-      TA.on(root, 'click', '[data-remove-cap]', function (event, button) {
-        var value = button.getAttribute('data-remove-cap');
-        selectedCapabilities = selectedCapabilities.filter(function (entry) { return entry.kind + ':' + entry.id !== value; });
-        renderSelected();
+      TA.on(stage, 'click', '[data-clear-followup]', function () { followRun = null; renderSelected(); });
+      TA.on(stage, 'click', '[data-followup-run]', function (event, button) {
+        var id = button.getAttribute('data-followup-run');
+        if (busy || !/^run-[0-9a-f]{16}$/.test(id || '')) return;
+        followRun = { id: id, label: (button.getAttribute('data-followup-label') || '研究报告').slice(0, 30) };
+        executor = { type: 'agent', id: 'default-assistant', name: '投研智能助手' };
+        loadSkills(); renderSelected(); input.focus();
+        showNotice({ title: '已切换为基于报告追问', text: '下一条问题会引用该专家团报告回答，不会重新运行研究；点输入框上方的标签可取消。' });
       });
-      TA.on(root, 'click', '[data-model]', function (event, button) {
-        modelId = button.getAttribute('data-model'); TA.store.set('agentDemoModel', modelId);
-        root.querySelector('#agModelName').textContent = modelById(modelId, modelOptions).name;
+      TA.on(stage, 'click', '[data-pick-ticker]', function (event, button) {
+        var code = button.getAttribute('data-pick-ticker');
+        if (busy || !/^\d{6}$/.test(code || '')) return;
+        var name = (button.querySelector('b') || {}).textContent || '';
+        if (!TA.agentResearch.isTeam(executor)) executor = { type: 'team', id: 'full-research', name: '完整投研专家团' };
+        renderSelected();
+        submitResearch(code, name);
+      });
+      TA.on(stage, 'click', '[data-retry-same]', function (event, button) {
+        if (busy || !selected) return;
+        var index = Number(button.getAttribute('data-retry-same'));
+        var messages = recordMessages(selected), failure = messages[index];
+        if (!failure || failure.kind !== 'error' || typeof failure.clientMessageId !== 'string') return;
+        var original = messages.filter(function (m) { return m.role === 'user' && m.clientMessageId === failure.clientMessageId; })[0];
+        if (!original) return;
+        if (!modelId) { showNotice(errorInfo({ code: 'NO_PROVIDER' })); return; }
+        selected.messages = messages.filter(function (m, i) { return i !== index; });
+        sendQuestion(original);
+      });
+      TA.on(stage, 'click', '[data-model]', function (event, button) {
+        var chosen = modelById(button.getAttribute('data-model'), modelOptions);
+        if (!chosen) { showNotice(errorInfo({ code: 'INVALID_MODEL' })); return; }
+        modelId = chosen.id; TA.store.set('agentDemoModel', modelId);
+        modelLoadError = null;
+        root.querySelector('#agModelName').textContent = chosen.name;
         showNotice(null);
         closeMenus();
       });
-      TA.on(root, 'click', '[data-edit-failed]', function (event, button) {
+      TA.on(stage, 'click', '[data-edit-failed]', function (event, button) {
         if (busy || !selected) return;
         var index = Number(button.getAttribute('data-edit-failed'));
         var message = isFinite(index) && Math.floor(index) === index && index >= 0 && recordMessages(selected)[index];
         if (!message || message.kind !== 'error' || typeof message.question !== 'string') return;
-        input.value = message.question; resizeInput(); input.focus();
+        input.value = message.question; TA.agentContext.saveDraft(composerParams, input.value); resizeInput(); input.focus();
       });
-      TA.on(root, 'click', '[data-effort]', function (event, button) {
+      TA.on(stage, 'click', '[data-effort]', function (event, button) {
         effort = button.getAttribute('data-effort'); TA.store.set('agentDemoEffort', effort);
         root.querySelector('#agEffortName').textContent = { quick: '快速', standard: '标准', deep: '深入' }[effort];
         modelMenu.innerHTML = modelMenuHtml(modelId, effort, modelOptions);
       });
-      TA.on(root, 'click', '[data-example]', function (event, button) {
-        input.value = button.getAttribute('data-example'); resizeInput(); input.focus();
+      TA.on(stage, 'click', '[data-example]', function (event, button) {
+        input.value = button.getAttribute('data-example'); TA.agentContext.saveDraft(composerParams, input.value); resizeInput(); input.focus();
       });
       historySearch.addEventListener('input', renderHistory);
       historyToggle.addEventListener('click', function () {
@@ -485,14 +824,21 @@
       });
       railCollapse.addEventListener('click', function () { setHistoryOpen(false); });
       historyScrim.addEventListener('click', function () { setHistoryOpen(false); });
-      function newConversation() { TA.router.go('/agent'); }
+      function newConversation() {
+        TA.agentContext.saveDraft({}, '');
+        TA.store.set('agentMarketSelection', null);
+        TA.router.go('/agent');
+      }
       root.querySelector('#agNew').addEventListener('click', newConversation);
       root.querySelector('#agHeaderNew').addEventListener('click', newConversation);
       root.querySelector('#agMic').addEventListener('click', function () {
         TA.ui.toast({ title: '语音输入待接入，请先使用文字提问', type: 'info' });
       });
       send.addEventListener('click', submit);
-      input.addEventListener('input', resizeInput);
+      input.addEventListener('input', function () {
+        TA.agentContext.saveDraft(composerParams, input.value); resizeInput();
+        if (activeSkills.some(function (skill) { return skill.kind === 'method'; })) renderSelected();
+      });
       input.addEventListener('keydown', function (event) {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
       });
@@ -507,12 +853,17 @@
         list = list.filter(function (item) { return item && typeof item.id === 'string' && typeof item.name === 'string'; });
         modelOptions = list.filter(function (item) { return item.available !== false && item.configured !== false; }).map(function (item) {
           return { id: item.id, name: item.name,
-            detail: item.detail || (item.providerName ? item.providerName + (item.hasKey === false ? ' · 未填密钥' : ' · 连接待测试') : '服务端已配置'),
+            detail: item.detail || (item.providerName ? item.providerName + (item.hasKey === false ? ' · 未填密钥' : ({
+              ok: ' · 连接正常', failed: ' · 上次测试失败', missing: ' · 模型不在服务列表中' }[item.status] || ' · 连接待测试')) : '服务端已配置'),
             label: item.providerName ? item.providerName + ' · ' + item.name : item.name };
         });
         var activeModel = modelById(initialModel, modelOptions);
         modelId = activeModel ? activeModel.id : '';
         if (activeModel) showNotice(null);
+        else if (initialModel && modelOptions.length) {
+          modelLoadError = errorInfo({ code: 'INVALID_MODEL' });
+          showNotice(modelLoadError);
+        }
         root.querySelector('#agModelName').textContent = activeModel ? activeModel.name : '未配置模型';
         if (!modelMenu.hidden) modelMenu.innerHTML = modelMenuHtml(modelId, effort, modelOptions);
         resizeInput();
@@ -526,21 +877,30 @@
       if (clearHistoryMedia) clearHistoryMedia();
       historyMedia.addEventListener('change', syncHistoryControl);
       clearHistoryMedia = function () { historyMedia.removeEventListener('change', syncHistoryControl); };
-      renderSelected(); renderHarness(); resizeInput();
+      // 已启用且凭证有效的数据 Skill 默认用于新问题；目录读取失败时不显示，也不阻断基础问答。
+      loadSkills();
+      TA.services.call('agent.session.list').then(function (list) {
+        if (!isActive()) return;
+        serverSessions = Array.isArray(list) ? list : [];
+        renderHistory();
+      }).catch(function () {});
+      if (!selected && typeof params.run === 'string' && /^srv-[\w-]{1,64}$/.test(params.run)) loadServerRecord(params.run.slice(4));
+      var dateInput = root.querySelector('#agTradeDate');
+      dateInput.value = dateInput.max = TA.agentResearch.today();
+      renderSelected(); resizeInput(); pollResearch();
     } };
   };
 
-  function pluginCardsHtml() {
-    return PLUGINS.map(function (item) {
-      return '<article class="ag-plugin-card"><div class="ag-plugin-card-top"><span class="ag-plugin-icon">' + TA.icon(item.icon, 'lg') + '</span>' +
-        '<span class="tag gray">待接入 · ' + item.phase + '</span></div><h3>' + item.name + '</h3><small>' + item.type + '</small><p>' + item.desc + '</p>' +
-        '<button type="button" data-expand aria-expanded="false">查看输入与返回 ' + TA.icon('chevronDown', 'sm') + '</button>' +
-        '<div class="ag-plugin-detail" hidden><div><b>输入</b>' + item.input + '</div><div><b>返回</b>' + item.output + '</div></div></article>';
-    }).join('');
-  }
-
   function presetOf(type) {
     return PROVIDER_PRESETS.filter(function (item) { return item.id === type; })[0] || PROVIDER_PRESETS[PROVIDER_PRESETS.length - 1];
+  }
+  function testTagHtml(test) {
+    if (!test || typeof test !== 'object') return '<span class="tag gray">连接待测试</span>';
+    var when = test.at ? new Date(test.at).toLocaleString('zh-CN', { hour12: false }) : '';
+    return '<span class="tag ' + (test.ok ? 'green' : 'red') + '" title="' + TA.esc((typeof test.message === 'string' ? test.message : '') + (when ? ' · ' + when : '')) + '">' +
+      (test.ok ? (test.mode === 'chat' ? '对话测试通过' : '连接正常') : '测试失败') + '</span>' +
+      (typeof test.message === 'string' ? '<small class="ag-test-result ' + (test.ok ? 'ok' : 'bad') + '">' + TA.esc(test.message) +
+        (typeof test.latencyMs === 'number' ? ' · ' + Math.round(test.latencyMs) + ' ms' : '') + (when ? ' · ' + TA.esc(when) : '') + '</small>' : '');
   }
   function providerListHtml(list) {
     if (!list.length) return '<div class="ag-provider-empty">' + TA.icon('cpu') + '<div><b>还没有配置模型</b>' +
@@ -549,10 +909,12 @@
       return '<div class="ag-provider-item"><span class="ag-provider-mark">' + TA.icon(item.type === 'custom' ? 'server' : 'cpu', 'sm') + '</span>' +
         '<div class="ag-provider-item-main"><div class="ag-provider-item-title"><b>' + TA.esc(item.name) + '</b>' +
         (item.hasKey ? '<span class="tag green">密钥已保存 ' + TA.esc(item.keyHint) + '</span>' : '<span class="tag warn">未填密钥</span>') +
-        '<span class="tag gray">连接待测试</span></div>' +
+        testTagHtml(item.lastTest) + '</div>' +
         '<small>' + TA.esc(item.baseUrl) + '</small><div class="ag-model-chips">' + item.models.map(function (model) {
           return '<span>' + TA.esc(model) + '</span>';
         }).join('') + '</div></div><div class="ag-provider-item-actions">' +
+        '<button type="button" data-test-provider="' + TA.esc(item.id) + '" title="读取模型列表，通常不产生费用">' + TA.icon('activity', 'sm') + '测试连接</button>' +
+        '<button type="button" data-chat-test-provider="' + TA.esc(item.id) + '" title="发送一次 1 Token 的请求，会产生极少用量">' + TA.icon('message', 'sm') + '对话测试</button>' +
         '<button type="button" data-edit-provider="' + TA.esc(item.id) + '">' + TA.icon('edit', 'sm') + '编辑</button>' +
         '<button type="button" class="danger" data-delete-provider="' + TA.esc(item.id) + '">' + TA.icon('trash', 'sm') + '删除</button></div></div>';
     }).join('');
@@ -577,32 +939,25 @@
       (editing && editing.hasKey ? '<label class="ag-config-check"><input type="checkbox" id="agCfgClearKey">清除已保存的密钥</label>' : '') +
       '<p class="ag-config-error" id="agCfgError" role="alert" hidden></p>' +
       '<div class="ag-config-actions"><button type="button" class="ag-config-save" id="agCfgSave">' + (editing ? '保存修改' : '保存') + '</button>' +
-      '<button type="button" class="ag-config-secondary" disabled title="模型连接测试尚未接入">测试连接 · 待接入</button>' +
       (editing ? '<button type="button" class="ag-config-cancel" id="agCfgCancel">取消编辑</button>' : '') + '</div>' +
-      '<p>配置由本机 server.py 保存；当前还不会发起模型请求，研究流程接入后再使用这些配置。</p>';
+      '<p>保存配置不会调用模型。保存后可在上方列表“测试连接”（读取模型列表，通常免费）或“对话测试”（一次 1 Token 请求）。</p>';
   }
 
   P.agentConfig = function (params) {
+    if (params && params.section === 'plugins') {
+      return { html: '', mount: function () { TA.router.go('/agent/market?tab=tools', true); } };
+    }
     var html = crumbs('AI 配置') +
       '<div class="ag-config-page"><div class="ag-config-title"><div><h1>AI 配置</h1><p>在这里添加大模型 API，例如 DeepSeek、通义千问、智谱 GLM。这里配置了哪些模型，对话页的「选择模型」就只列出哪些。</p></div>' +
-      '<div class="ag-config-title-actions"><button type="button" id="agJumpPlugins" class="ag-config-jump">' + TA.icon('tool', 'sm') + 'Agent 插件</button>' +
-      '<a href="#/agent" class="ag-config-back">' + TA.icon('arrowLeft', 'sm') + '返回对话</a></div></div>' +
+      '<div class="ag-config-title-actions"><a href="#' + TA.esc(TA.agentContext.returnPath()) + '" class="ag-config-back">' + TA.icon('arrowLeft', 'sm') + '返回对话</a></div></div>' +
       '<div class="ag-config-layout"><section class="ag-config-main" aria-label="模型 API 设置">' +
       '<div class="ag-config-section"><div class="ag-config-section-title"><b>已配置的模型</b><span id="agProviderCount"></span></div>' +
       '<div class="ag-provider-saved" id="agProviderList"></div></div>' +
       '<div class="ag-config-section ag-config-fields" id="agProviderForm"></div></section>' +
-      '<aside class="ag-config-aside"><div class="ag-config-aside-icon">' + TA.icon('cpu') + '</div><h2>模型和研究流程是两回事</h2>' +
-      '<p><b>模型</b>是回答问题的大模型，在这里配置，对话页「选择模型」里挑。</p>' +
-       '<p><b>研究流程</b>决定投研智能助手如何研究，在对话页左下角「深度投研」选择：关闭时为基础问答，开启时选择 TradingAgents 多角色深度投研（待接入）。两种流程共用所选模型；数据工具和深度研究未接入时，不代表已执行相应研究。</p>' +
-      '<div class="ag-config-flow"><span>模型</span><span>+</span><span>研究流程</span>' + TA.icon('arrowRight', 'sm') + '<span>投研对话</span></div>' +
-      '<small>当前状态：模型连接与两套研究流程均待后端接入。</small></aside></div>' +
-      '<section class="ag-config-plugins" id="agConfigPlugins" aria-labelledby="agPluginsTitle">' +
-      '<div class="ag-config-plugins-head"><div><span>PI / TOOLS</span><h2 id="agPluginsTitle">Agent 插件</h2>' +
-       '<p>这些是计划接入投研智能助手的受限研究能力。接入前先明确数据来源、输入和返回内容。</p></div>' +
-      '<small>' + PLUGINS.length + ' 项规划 · 当前均未接入</small></div>' +
-      '<div class="ag-plugin-grid">' + pluginCardsHtml() + '</div>' +
-      '<div class="ag-principle">' + TA.icon('shield') + '<div><b>接入原则</b><p>外部 API 和 MCP 需要核对授权、来源与时间，再作为受限工具开放。</p></div></div>' +
-      '</section></div>';
+      '<aside class="ag-config-aside"><div class="ag-config-aside-icon">' + TA.icon('cpu') + '</div><h2>模型 API 共用一套</h2>' +
+      '<p>这里仅维护模型提供方、接口地址、密钥与模型名称。保存后，在对话页选择对应模型。</p>' +
+      '<p>密钥只保存在本机，不随对话或能力目录回传。修改模型配置后，后续请求使用新的配置。</p>' +
+      '<small>保存成功不等于连接可用：请用“测试连接”确认地址与密钥，再用“对话测试”确认模型名称可用。</small></aside></div></div>';
     return { html: html, mount: function (root) {
       var providers = [];
       var editing = null;
@@ -671,6 +1026,31 @@
         renderForm();
         form.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
+      function runTest(id, mode) {
+        var item = providers.filter(function (p) { return p.id === id; })[0];
+        if (!item) return;
+        var go = mode === 'chat' ? TA.ui.confirm({
+          title: '对「' + item.name + '」发送一次测试请求？',
+          message: '将用模型「' + TA.esc(item.models[0] || '') + '」发送一条只要求回复 1 个 Token 的消息，用来确认模型名称和权限可用；会产生极少的服务商用量。',
+          okText: '发送测试'
+        }) : Promise.resolve(true);
+        go.then(function (ok) {
+          if (!ok || !root.isConnected) return;
+          page.querySelectorAll('[data-test-provider],[data-chat-test-provider]').forEach(function (b) { b.disabled = true; });
+          TA.ui.toast({ title: '正在测试「' + item.name + '」…', type: 'info' });
+          TA.services.call('agent.provider.test', { id: id, mode: mode, model: item.models[0], confirmed: mode === 'chat' }).then(function (test) {
+            if (!root.isConnected) return;
+            TA.ui.toast({ title: test && test.ok ? '测试通过' : '测试未通过', desc: test && test.message, type: test && test.ok ? 'success' : 'error' });
+            renderList();
+          }).catch(function (error) {
+            var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+            TA.ui.toast({ title: '测试未完成', desc: typeof detail.message === 'string' ? detail.message : '请确认本机服务正在运行', type: 'error' });
+            renderList();
+          });
+        });
+      }
+      TA.on(page, 'click', '[data-test-provider]', function (event, button) { runTest(button.getAttribute('data-test-provider'), 'models'); });
+      TA.on(page, 'click', '[data-chat-test-provider]', function (event, button) { runTest(button.getAttribute('data-chat-test-provider'), 'chat'); });
       TA.on(page, 'click', '[data-delete-provider]', function (event, button) {
         var id = button.getAttribute('data-delete-provider');
         var item = providers.filter(function (p) { return p.id === id; })[0];
@@ -689,17 +1069,6 @@
       });
       renderForm();
       renderList();
-      TA.on(page, 'click', '[data-expand]', function (event, button) {
-        var detail = button.nextElementSibling;
-        detail.hidden = !detail.hidden;
-        button.setAttribute('aria-expanded', detail.hidden ? 'false' : 'true');
-      });
-      root.querySelector('#agJumpPlugins').addEventListener('click', function () {
-        root.querySelector('#agConfigPlugins').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-      if (params && params.section === 'plugins') {
-        requestAnimationFrame(function () { root.querySelector('#agConfigPlugins').scrollIntoView({ block: 'start' }); });
-      }
     } };
   };
 
