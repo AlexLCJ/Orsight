@@ -1,0 +1,109 @@
+/* TradingAgents four-team run card: shows only state reported by the server. */
+(function (global) {
+  'use strict';
+  var TA = global.TA;
+  var TEAMS = [
+    { name: '分析师团队', roles: [['ta-fundamentals', '基本面分析师'], ['ta-sentiment', '情绪分析师'], ['ta-news', '新闻分析师'], ['ta-technical', '技术分析师']] },
+    { name: '研究员团队', roles: [['ta-bull', '多头研究员'], ['ta-bear', '空头研究员'], ['ta-research-manager', '研究主管']] },
+    { name: '交易代理团队', roles: [['ta-trader', '交易代理']] },
+    { name: '风险管理与投资组合团队', roles: [['ta-risk-aggressive', '激进风险分析师'], ['ta-risk-conservative', '保守风险分析师'], ['ta-risk-neutral', '中立风险分析师'], ['ta-portfolio-manager', '投资组合经理']] }
+  ];
+  var RATINGS = { Buy: '买入', Overweight: '增持', Hold: '持有', Underweight: '减持', Sell: '卖出', REVIEW: '需人工复核' };
+  var STATUS = { queued: '排队中', running: '运行中', complete: '已完成', partial: '部分完成', failed: '失败', cancelled: '已取消' };
+  var ROLE = { pending: '等待', done: '已完成', missing: '未产出', skipped: '未运行', disabled: '已停用' };
+  var NODE_NAMES = { 'Market Analyst': '技术分析师', 'Social Analyst': '情绪分析师', 'News Analyst': '新闻分析师',
+    'Fundamentals Analyst': '基本面分析师', 'Bull Researcher': '多头研究员', 'Bear Researcher': '空头研究员',
+    'Research Manager': '研究主管', 'Trader': '交易代理', 'Aggressive Analyst': '激进风险分析师',
+    'Conservative Analyst': '保守风险分析师', 'Neutral Analyst': '中立风险分析师', 'Portfolio Manager': '投资组合经理' };
+  var TERMINAL = { complete: true, partial: true, failed: true, cancelled: true };
+  var TICKER = /^(?:[0-9]{6}(?:\.(?:SS|SZ|SH))?|[0-9]{4,5}\.HK|[A-Za-z][A-Za-z0-9.\-]{0,11})$/i;
+
+  function text(value) { return typeof value === 'string' ? value : ''; }
+  function count(value) { return typeof value === 'number' && isFinite(value) && value >= 0 ? Math.floor(value) : 0; }
+  function today() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
+  function cardHtml(run, index) {
+    if (!run || typeof run !== 'object' || typeof run.id !== 'string') {
+      return '<div class="ag-answer-title">专家团研究</div><p>运行记录不可用。</p>';
+    }
+    var roles = run.roles && typeof run.roles === 'object' ? run.roles : {};
+    var done = 0, total = 0;
+    TEAMS.forEach(function (team) {
+      team.roles.forEach(function (r) {
+        var state = roles[r[0]] && roles[r[0]].status;
+        if (state !== 'disabled') total++;
+        if (state === 'done') done++;
+      });
+    });
+    total = total || 12;
+    var status = STATUS[run.status] ? run.status : 'running';
+    var usage = run.usage || {};
+    var limits = run.limits || {};
+    var html = '<div class="ar-card" data-run-card="' + TA.esc(run.id) + '"><div class="ar-head"><div><div class="ag-answer-title">完整投研专家团 · ' +
+      TA.esc(text(run.ticker)) + '</div><small>截至 ' + TA.esc(text(run.tradeDate)) + ' · ' + TA.esc(text(run.modelName)) +
+      ' · TradingAgents ' + TA.esc(text(run.tradingAgentsVersion) || '') + '</small></div><span class="ar-status ar-status-' + status + '">' +
+      STATUS[status] + '</span></div><div class="ar-progress" role="progressbar" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done +
+      '"><i style="width:' + Math.round(done / total * 100) + '%"></i></div><p class="ar-meta">已完成 ' + done + ' / ' + total + ' 个角色' +
+      (total < 12 ? '（' + (12 - total) + ' 位分析师已停用）' : '') + ' · 模型调用 ' +
+      count(usage.modelCalls) + ' / ' + (count(usage.limit) || 60) + ' 次' + (count(usage.inputTokens) ? ' · 约 ' +
+      (count(usage.inputTokens) + count(usage.outputTokens)) + ' tokens' : '') + '</p>';
+    if (count(limits.outputTokensPerCall) && count(limits.timeoutSeconds)) {
+      html += '<p class="ar-meta">请求输出上限 ' + count(limits.outputTokensPerCall) + ' Token/次 · 时限 ' +
+        Math.ceil(limits.timeoutSeconds / 60) + ' 分钟' + (count(limits.totalTokens) ? ' · 总 Token 上限 ' + count(limits.totalTokens) : '') + ' · 费用未知' +
+        (count(run.elapsedSeconds) ? ' · 已用时 ' + count(run.elapsedSeconds) + ' 秒' : '') + '</p>';
+    }
+    html += TEAMS.map(function (team) {
+      return '<div class="ar-team"><b>' + team.name + '</b>' + team.roles.map(function (r) {
+        var item = roles[r[0]] || {}, state = ROLE[item.status] ? item.status : 'pending';
+        var label = '<span class="ar-role-name">' + r[1] + '</span><span class="ar-role-state ar-role-' + state + '">' + ROLE[state] + '</span>';
+        return state === 'done' && text(item.report)
+          ? '<details class="ar-role" data-role="' + r[0] + '"><summary>' + label + '</summary><div class="ag-answer-body">' + TA.esc(item.report) + '</div></details>'
+          : '<div class="ar-role ar-role-row">' + label + '</div>';
+      }).join('') + '</div>';
+    }).join('');
+    if (run.rating) {
+      html += '<div class="ar-decision"><b>投资组合经理的研究判断：' + TA.esc(RATINGS[run.rating] || run.rating) + '</b><small>研究产物，不是交易指令；评级由模型生成，请结合来源自行判断。</small></div>';
+    }
+    if (run.error && run.error.message) {
+      html += '<div class="ag-answer-error" role="alert"><div class="ag-answer-title">' + (status === 'partial' ? '研究未全部完成' : '研究未完成') +
+        '</div><p>' + TA.esc(text(run.error.message)) + '</p></div>';
+    }
+    var sources = Array.isArray(run.dataSources) ? run.dataSources.filter(function (s) { return typeof s === 'string'; }) : [];
+    if (sources.length) {
+      html += '<div class="ag-chat-sources"><b>数据来源</b>' + sources.map(function (s) { return '<span>' + TA.esc(s) + '</span>'; }).join('') + '</div>';
+    }
+    var gaps = Array.isArray(run.dataGaps) ? run.dataGaps.filter(function (g) { return g && typeof g.reason === 'string'; }) : [];
+    if (gaps.length) {
+      html += '<details class="ar-gaps"' + (TERMINAL[status] ? ' open' : '') + '><summary>资料缺口 ' + gaps.length +
+        ' 处 · 相关结论需谨慎</summary><ul>' + gaps.slice(0, 20).map(function (g) {
+          return '<li><b>' + TA.esc(text(g.tool) || '数据工具') + '</b>' + (text(g.input) ? '<small>' + TA.esc(g.input) + '</small>' : '') +
+            '<span>' + TA.esc(g.reason) + '</span></li>';
+        }).join('') + '</ul><small>由工具返回内容自动识别，可能有误报；角色报告齐全不代表资料齐全。</small></details>';
+    }
+    var trace = Array.isArray(run.trace) ? run.trace.filter(function (t) { return t && typeof t.name === 'string'; }) : [];
+    if (trace.length) {
+      html += '<details class="ar-trace"><summary>执行轨迹 · ' + trace.length + ' 步</summary><ol>' + trace.slice(-120).map(function (t) {
+        var name = t.kind === 'tool' ? '工具 · ' + t.name : (NODE_NAMES[t.name] || t.name);
+        return '<li class="ar-trace-' + (t.status === 'error' ? 'error' : 'ok') + '"><span>' + TA.esc(name) + '</span>' +
+          (t.input ? '<small>' + TA.esc(t.input) + '</small>' : '') + '<em>' + (count(t.ms) ? (count(t.ms) / 1000).toFixed(1) + ' 秒' : '') +
+          (t.kind === 'tool' && typeof t.outputChars === 'number' ? ' · ' + count(t.outputChars) + ' 字' : '') + (t.status === 'error' ? ' · 失败' : '') + '</em></li>';
+      }).join('') + '</ol></details>';
+    }
+    if (!TERMINAL[status]) html += '<button type="button" class="ar-cancel" data-cancel-run="' + TA.esc(run.id) + '">停止研究</button>';
+    else if (done) html += '<button type="button" class="ar-followup" data-followup-run="' + TA.esc(run.id) + '" data-followup-label="' +
+      TA.esc(text(run.ticker)) + '">' + TA.icon('message', 'sm') + '基于此报告追问</button>';
+    return html + '<p class="ar-disclaimer">由 TradingAgents 原生四团队流程生成，以上内容仅供参考，不构成投资建议。</p></div>';
+  }
+
+  TA.agentResearch = {
+    TEAM_ID: 'full-research',
+    isTeam: function (executor) { return !!executor && executor.type === 'team' && executor.id === 'full-research'; },
+    isTerminal: function (run) { return !!run && !!TERMINAL[run.status]; },
+    validTicker: function (value) { return TICKER.test(String(value || '').trim()); },
+    today: today,
+    cardHtml: cardHtml
+  };
+})(window);

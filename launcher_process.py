@@ -59,7 +59,7 @@ class _WindowsJob:
 
 
 class ManagedProcess:
-    def __init__(self, name, command, cwd, env=None):
+    def __init__(self, name, command, cwd, env=None, stdin=subprocess.DEVNULL, stdout=None, stderr=None):
         self.name = name
         self.process = None
         self.job = None
@@ -71,7 +71,7 @@ class ManagedProcess:
             if os.name == "nt":
                 self.job = _WindowsJob()
             self.process = subprocess.Popen(
-                command, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, **options)
+                command, cwd=str(cwd), env=env, stdin=stdin, stdout=stdout, stderr=stderr, **options)
             if self.job:
                 self.job.attach(self.process)
         except BaseException:

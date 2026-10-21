@@ -115,13 +115,33 @@ class LauncherUnitTests(unittest.TestCase):
                 self.assertTrue(all(call.args[0] == ["node", "--version"] for call in run.call_args_list))
 
     def test_notebook_is_optional_and_never_installed_automatically(self):
-        with patch.object(launcher.subprocess, "run") as run:
-            launcher.check_lab(launcher.parse_args([]))
+        missing = Path(self.id()) / "missing-python"
+        with patch.object(launcher, "LAB_PYTHON", missing), patch.object(launcher.subprocess, "run") as run:
+            args = launcher.parse_args([])
+            launcher.check_lab(args)
             run.assert_not_called()
+            self.assertFalse(args.lab_demo)
             run.return_value = SimpleNamespace(returncode=1)
             with self.assertRaisesRegex(launcher.StartupError, "omit --lab-demo"):
                 launcher.check_lab(launcher.parse_args(["--lab-demo"]))
             self.assertIn("import jupyterlab, ipykernel", run.call_args.args[0])
+
+    def test_project_lab_environment_is_used_automatically_unless_disabled(self):
+        with TemporaryDirectory() as tmp:
+            python = Path(tmp) / "python.exe"
+            python.write_text("", encoding="utf-8")
+            with patch.object(launcher, "LAB_PYTHON", python),                     patch.object(launcher.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+                args = launcher.parse_args([])
+                launcher.check_lab(args)
+                self.assertEqual((args.lab_demo, args.lab_python), (True, str(python)))
+                self.assertEqual(run.call_args.args[0][0], str(python))
+                run.reset_mock()
+                args = launcher.parse_args(["--no-lab"])
+                launcher.check_lab(args)
+                run.assert_not_called()
+                self.assertFalse(args.lab_demo)
+        with self.assertRaises(SystemExit):
+            launcher.parse_args(["--no-lab", "--lab-demo"])
 
     def test_readiness_requires_matching_process_and_service(self):
         child = SimpleNamespace(name="Pi", pid=42, poll=lambda: None)

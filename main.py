@@ -20,6 +20,7 @@ from launcher_process import ManagedProcess
 
 ROOT = Path(__file__).resolve().parent
 MIN_NODE = (22, 19, 0)
+LAB_PYTHON = ROOT / ".cache" / "venvs" / "lab" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 MAX_JSON_BYTES = 64 * 1024
 
 
@@ -52,7 +53,10 @@ def parse_args(argv=None):
     parser.add_argument("--port", type=port_number, default=8765, help="web port (default: 8765)")
     parser.add_argument("--agent-port", type=port_number, default=8766, help="assistant port (default: 8766)")
     parser.add_argument("--web-only", action="store_true", help="do not start the assistant service")
-    parser.add_argument("--lab-demo", action="store_true", help="also start the synthetic-data JupyterLab demo")
+    parser.add_argument("--lab-demo", action="store_true",
+                        help="require the synthetic-data JupyterLab demo (started automatically once "
+                             "`python setup_env.py lab` has been run)")
+    parser.add_argument("--no-lab", action="store_true", help="do not start the JupyterLab demo")
     parser.add_argument("--lab-python", help="Python executable with jupyterlab and ipykernel installed")
     parser.add_argument("--open-browser", action="store_true", help="open the local page once ready")
     parser.add_argument("--startup-timeout", type=startup_seconds, default=45,
@@ -62,6 +66,8 @@ def parse_args(argv=None):
         parser.error("web and assistant ports must be different")
     if args.lab_python and not args.lab_demo:
         parser.error("--lab-python requires --lab-demo")
+    if args.no_lab and args.lab_demo:
+        parser.error("--no-lab and --lab-demo cannot be combined")
     return args
 
 
@@ -102,20 +108,32 @@ def find_node():
     return node, None
 
 
-def check_lab(args):
-    if not args.lab_demo:
-        return
+def _has_lab(python):
     try:
-        result = subprocess.run(
-            [args.lab_python or sys.executable, "-c", "import jupyterlab, ipykernel"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-        if result.returncode == 0:
-            return
+        return subprocess.run([str(python), "-c", "import jupyterlab, ipykernel"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
-        pass
+        return False
+
+
+def check_lab(args):
+    """Use the project Lab environment automatically; --lab-demo makes a missing Lab an error."""
+    if args.no_lab:
+        return
+    if not args.lab_demo:
+        if LAB_PYTHON.is_file() and _has_lab(LAB_PYTHON):
+            args.lab_demo, args.lab_python = True, str(LAB_PYTHON)
+        else:
+            print("[Notebook] JupyterLab is not installed for this project; run `python setup_env.py lab` once, "
+                  "then restart to enable code view.", flush=True)
+        return
+    python = args.lab_python or (str(LAB_PYTHON) if LAB_PYTHON.is_file() else sys.executable)
+    if _has_lab(python):
+        args.lab_python = python
+        return
     raise StartupError(
-        "JupyterLab demo dependencies are unavailable. Install jupyterlab and ipykernel "
-        "in the selected Python environment, or omit --lab-demo. Nothing was installed.")
+        "JupyterLab demo dependencies are unavailable. Run `python setup_env.py lab`, "
+        "or omit --lab-demo. Nothing was installed.")
 
 
 def local_json(port, path, timeout=0.5):
@@ -211,6 +229,9 @@ def run(args):
             print("[AI] The research assistant was not started by this launcher.", flush=True)
         if args.lab_demo:
             print("[Notebook] JupyterLab DEMO only; synthetic data, not a real backtest.", flush=True)
+        research = ROOT / ".cache" / "venvs" / "research" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        print("[Research] TradingAgents four-team environment found." if research.is_file() else
+              "[Research] Four-team research needs `python setup_env.py research` once, then restart.", flush=True)
         print("Keep this terminal open. Press Ctrl+C to stop the services started here.", flush=True)
         if args.open_browser:
             try:
