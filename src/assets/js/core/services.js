@@ -75,9 +75,40 @@
       'ai.factor.generate': notConnected('AI_FACTOR_NOT_CONNECTED', 'AI 因子生成接口尚未接入'),
       'ai.agent.create': notConnected('AI_AGENT_LEGACY', '旧版 Agent 创建接口已停用'),
       'ai.research.ask': notConnected('AI_QA_NOT_CONNECTED', '研报问答接口尚未接入'),
-      'agent.session.create': notConnected('AGENT_NOT_CONNECTED', 'Pi 投研服务尚未接入'),
-      'agent.session.list': notConnected('AGENT_NOT_CONNECTED', '历史对话列表尚未接入'),
-      'agent.session.get': notConnected('AGENT_NOT_CONNECTED', '历史对话详情尚未接入'),
+      'agent.session.create': notConnected('AGENT_NOT_CONNECTED', '会话由首次发送问题时自动创建'),
+      // 服务端对话记录：只含问答文本与来源，不含密钥。
+      'agent.session.list': function () {
+        return http('agent/sessions').then(function (data) { return (data && data.sessions) || []; });
+      },
+      'agent.session.get': function (p) {
+        if (!p || !/^[\w-]{1,64}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '会话编号不正确');
+        return http('agent/sessions/' + p.id).then(function (data) { return data && data.session; });
+      },
+      'agent.session.delete': function (p) {
+        if (!p || !/^[\w-]{1,64}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '会话编号不正确');
+        return http('agent/sessions/' + p.id, { method: 'DELETE' });
+      },
+      'agent.capability.match': function (p) {
+        return http('agent/capabilities/match?text=' + encodeURIComponent((p && p.text) || ''))
+          .then(function (data) { return (data && data.matches) || []; });
+      },
+      'agent.stock.resolve': function (p) {
+        return http('agent/resolve?query=' + encodeURIComponent((p && p.query) || ''));
+      },
+      // Skill 导入：只上传到本机服务做检查；检查通过后仍需用户确认启用。
+      'skill.import': function (p) {
+        if (!p || typeof p.filename !== 'string' || typeof p.data !== 'string') throw serviceError('INVALID_INPUT', '缺少 Skill 包');
+        return http('agent/skills/import', { method: 'POST', body: { filename: p.filename, data: p.data }, timeout: 60000 })
+          .then(function (data) { return data && data.skill; });
+      },
+      'skill.import.approve': function (p) {
+        if (!p || !/^imp-[a-z0-9-]{1,60}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', 'Skill 编号不正确');
+        return http('agent/skills/imported/' + p.id + '/approve', { method: 'POST', body: { confirmed: true } });
+      },
+      'skill.import.remove': function (p) {
+        if (!p || !/^imp-[a-z0-9-]{1,60}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', 'Skill 编号不正确');
+        return http('agent/skills/imported/' + p.id, { method: 'DELETE' });
+      },
       // 模型配置由本机 server.py 保存在 .cache/；密钥只提交、不回传，浏览器不持久保存。
       'agent.provider.list': function () {
         return http('agent/providers').then(function (data) { return (data && data.providers) || []; });
@@ -90,12 +121,57 @@
         if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少提供方 ID');
         return http('agent/providers/' + encodeURIComponent(p.id), { method: 'DELETE' });
       },
-      'agent.provider.test': notConnected('AGENT_NOT_CONNECTED', '模型连接测试尚未接入'),
+      // 连接测试：models 只读取模型列表；chat 发送一次 1 Token 的请求，需页面先确认。
+      'agent.provider.test': function (p) {
+        if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少提供方 ID');
+        var body = { mode: p.mode === 'chat' ? 'chat' : 'models' };
+        if (p.model) body.model = p.model;
+        if (p.mode === 'chat') body.confirmed = p.confirmed === true;
+        return http('agent/providers/' + encodeURIComponent(p.id) + '/test', { method: 'POST', body: body, timeout: 30000 })
+          .then(function (data) { return data && data.test; });
+      },
       'agent.models.list': function () { return http('agent/models'); },
-      'agent.config.get': notConnected('AGENT_NOT_CONNECTED', 'Pi 模型 API 配置尚未接入'),
-      'agent.config.save': notConnected('AGENT_NOT_CONNECTED', 'Pi 模型 API 配置尚未接入'),
+      'market.catalog.list': function (p) {
+        p = p || {};
+        return http('agent/market?kind=' + encodeURIComponent(p.kind || 'teams') +
+          '&query=' + encodeURIComponent(p.query || '') + '&status=' + encodeURIComponent(p.status || ''));
+      },
+      'market.catalog.get': function (p) {
+        if (!p || !p.kind || !p.id) throw serviceError('INVALID_INPUT', '缺少能力分类或编号');
+        return http('agent/market/' + encodeURIComponent(p.kind) + '/' + encodeURIComponent(p.id));
+      },
+      'market.entry.setEnabled': function (p) {
+        if (!p || !p.kind || !p.id || typeof p.enabled !== 'boolean') throw serviceError('INVALID_INPUT', '缺少能力或启用状态');
+        return http('agent/market/' + encodeURIComponent(p.kind) + '/' + encodeURIComponent(p.id) + '/enabled',
+          { method: 'POST', body: { enabled: p.enabled } });
+      },
+      // NeoData 凭证只提交到本机 server.py；接口只回传是否已保存与末四位提示。
+      'skill.neodata.credential.get': function () { return http('agent/skills/neodata-financial-search/credential'); },
+      'skill.neodata.credential.save': function (p) {
+        if (!p || typeof p.token !== 'string') throw serviceError('INVALID_INPUT', '缺少凭证');
+        return http('agent/skills/neodata-financial-search/credential', { method: 'POST', body: { token: p.token } });
+      },
+      // 专家团研究：服务端校验确认、模型与标的后才启动；运行状态只读取服务端记录。
+      'research.run.create': function (p) {
+        p = p || {};
+        return http('agent/research/runs', { method: 'POST',
+          body: { ticker: p.ticker, tradeDate: p.tradeDate, modelId: p.modelId, confirmed: p.confirmed === true } });
+      },
+      'research.run.get': function (p) {
+        if (!p || !/^run-[0-9a-f]{16}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '研究任务编号不正确');
+        return http('agent/research/runs/' + p.id);
+      },
+      'research.run.cancel': function (p) {
+        if (!p || !/^run-[0-9a-f]{16}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '研究任务编号不正确');
+        return http('agent/research/runs/' + p.id + '/cancel', { method: 'POST', body: {} });
+      },
+      'skill.neodata.credential.clear': function () {
+        return http('agent/skills/neodata-financial-search/credential', { method: 'DELETE' });
+      },
+      'agent.config.get': notConnected('AGENT_NOT_CONNECTED', '投研智能助手模型配置旧接口尚未接入'),
+      'agent.config.save': notConnected('AGENT_NOT_CONNECTED', '投研智能助手模型配置旧接口尚未接入'),
       'agent.config.test': notConnected('AGENT_NOT_CONNECTED', '模型 API 连接测试尚未接入'),
-      // Pi 投研问答：原样透传页面请求体，字段校验在服务端完成。
+      // 投研智能助手问答：原样透传页面请求体，字段校验在服务端完成。
       // 超时放宽到 190 秒，避免前端先于服务端的模型超时中断请求。
       'agent.message.send': function (p) {
         return http('agent/message', { method: 'POST', body: p, timeout: 190000 });
@@ -177,7 +253,19 @@
       agentSessionCreate: 'agent.session.create',
       agentSessionList: 'agent.session.list',
       agentSessionGet: 'agent.session.get',
+      agentSessionDelete: 'agent.session.delete',
+      agentCapabilityMatch: 'agent.capability.match',
+      agentStockResolve: 'agent.stock.resolve',
+      skillImport: 'skill.import',
+      skillImportApprove: 'skill.import.approve',
+      skillImportRemove: 'skill.import.remove',
       agentModelsList: 'agent.models.list',
+      marketCatalogList: 'market.catalog.list',
+      marketCatalogGet: 'market.catalog.get',
+      marketEntrySetEnabled: 'market.entry.setEnabled',
+      neodataCredentialGet: 'skill.neodata.credential.get',
+      neodataCredentialSave: 'skill.neodata.credential.save',
+      neodataCredentialClear: 'skill.neodata.credential.clear',
       agentProviderList: 'agent.provider.list',
       agentProviderSave: 'agent.provider.save',
       agentProviderDelete: 'agent.provider.delete',

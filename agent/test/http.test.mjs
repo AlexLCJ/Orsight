@@ -15,6 +15,7 @@ test("GET /health 返回服务信息", async () => {
     const json = await res.json();
     assert.equal(json.status, "ok");
     assert.equal(json.service, "tradingassistant-agent");
+    assert.equal(json.pid, process.pid);
     assert.equal(typeof json.sessions, "number");
     assert.ok(json.uptimeMs >= 0);
   } finally {

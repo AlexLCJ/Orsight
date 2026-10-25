@@ -1,0 +1,915 @@
+{
+  "version": "20261021.1",
+  "sources": {
+    "local": {
+      "name": "TradingAssistant",
+      "url": "",
+      "version": "20261021.1",
+      "license": "本项目内置能力"
+    },
+    "tradingagents": {
+      "name": "TauricResearch / TradingAgents",
+      "url": "https://github.com/TauricResearch/TradingAgents",
+      "version": "e8f5503e9b86d5c2710b0c76b1f686703968c9df",
+      "license": "Apache-2.0",
+      "note": "源码已按固定提交内置于 vendor/TradingAgents（Apache-2.0），在项目隔离环境 .cache/venvs/research 中运行。"
+    },
+    "financial-services": {
+      "name": "Anthropic / financial-services",
+      "url": "https://github.com/anthropics/financial-services",
+      "version": "574ed3624aebd0418c7e96cd101262f30210ab26",
+      "license": "Apache-2.0",
+      "note": "原文与 Apache-2.0 许可证保存在 agent/skills/<id>/upstream/；本项目按 A 股改编为对话方法 Skill（agent/skills/<id>/SKILL.md），只作为研究方法说明加入提示词，不执行脚本、不访问机构数据源。"
+    },
+    "neodata": {
+      "name": "NeoData 金融搜索服务（用户提供的 WorkBuddy Skill 1.1.0）",
+      "url": "",
+      "version": "1.1.0 · 原包 sha256 f5e162522a9b6b74b364a1599edd202b177243792d3fc0907f0985f16058424c",
+      "license": "原包未附许可证；按用户提供的副本仅在本机使用",
+      "note": "原始文件保存在 agent/skills/neodata-financial-search/upstream/；由本项目受控适配器调用接口，不执行原脚本。"
+    }
+  },
+  "agents": [
+    {
+      "id": "default-assistant",
+      "name": "投研智能助手",
+      "icon": "message",
+      "sourceId": "local",
+      "runMode": "standalone",
+      "adapter": "pi",
+      "summary": "解释投资概念，梳理研究问题与下一步。",
+      "description": "默认执行者。使用对话中选择的模型进行基础问答；不会自动启动专家团，也未接入实时行情、公告或财务工具。",
+      "useCases": [
+        "了解投资概念",
+        "整理公司的研究问题",
+        "讨论策略假设与待验证事项"
+      ],
+      "inputs": [
+        "你的问题",
+        "可选的公司、日期和已授权材料"
+      ],
+      "outputs": [
+        "模型回答",
+        "风险与资料缺口"
+      ],
+      "dependencies": [
+        "AI 配置中已保存的模型",
+        "本机 Pi 问答服务"
+      ],
+      "limitations": [
+        "模型回答未经过独立来源核查",
+        "不把模型记忆当作最新事实",
+        "不执行交易或真实回测"
+      ]
+    },
+    {
+      "id": "ta-fundamentals",
+      "name": "基本面分析师",
+      "icon": "barChart",
+      "sourceId": "tradingagents",
+      "runMode": "standalone",
+      "sourcePath": "tradingagents/agents/analysts/fundamentals_analyst.py",
+      "summary": "检查财务、经营质量与估值依据。",
+      "description": "结合可追溯财务资料分析收入、利润、现金流及资产负债，区分已知事实和研究判断。",
+      "useCases": [
+        "公司经营研究",
+        "财务质量复核"
+      ],
+      "inputs": [
+        "公司代码",
+        "报告期",
+        "财报及财务指标"
+      ],
+      "outputs": [
+        "基本面报告",
+        "指标来源",
+        "经营风险"
+      ],
+      "dependencies": [
+        "公司财务数据工具",
+        "原始财报",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "缺少财报时不能编造数值",
+        "A 股数据覆盖需单独验证"
+      ],
+      "toggle": true,
+      "aliases": [
+        "基本面分析"
+      ]
+    },
+    {
+      "id": "ta-sentiment",
+      "name": "情绪分析师",
+      "icon": "message",
+      "sourceId": "tradingagents",
+      "runMode": "standalone",
+      "sourcePath": "tradingagents/agents/analysts/sentiment_analyst.py",
+      "summary": "评估有来源的市场情绪及其偏差。",
+      "description": "依据带时间的讨论材料梳理情绪变化，说明样本范围、噪声和代表性限制，不把情绪视为收益预测。",
+      "useCases": [
+        "情绪变化分析",
+        "市场讨论偏差复核"
+      ],
+      "inputs": [
+        "标的",
+        "时间范围",
+        "获授权的讨论材料"
+      ],
+      "outputs": [
+        "情绪报告",
+        "样本来源",
+        "偏差说明"
+      ],
+      "dependencies": [
+        "情绪资料工具",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "不虚构社交数据",
+        "样本不足时必须标明缺口"
+      ],
+      "toggle": true,
+      "aliases": [
+        "情绪分析"
+      ]
+    },
+    {
+      "id": "ta-news",
+      "name": "新闻分析师",
+      "icon": "newspaper",
+      "sourceId": "tradingagents",
+      "runMode": "standalone",
+      "sourcePath": "tradingagents/agents/analysts/news_analyst.py",
+      "summary": "梳理公告、新闻事件与可能影响。",
+      "description": "核对事件发布时间与原文，将事实和影响推断分开，保留相互矛盾的信息。",
+      "useCases": [
+        "事件研究",
+        "公告与新闻交叉核查"
+      ],
+      "inputs": [
+        "标的或主题",
+        "截止日期",
+        "新闻及公告原文"
+      ],
+      "outputs": [
+        "事件报告",
+        "原文来源",
+        "影响与反例"
+      ],
+      "dependencies": [
+        "公告与资讯工具",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "不把标题当作完整证据",
+        "历史研究不能使用截止日后的材料"
+      ],
+      "toggle": true,
+      "aliases": [
+        "新闻分析"
+      ]
+    },
+    {
+      "id": "ta-technical",
+      "name": "技术分析师",
+      "icon": "activity",
+      "sourceId": "tradingagents",
+      "runMode": "standalone",
+      "sourcePath": "tradingagents/agents/analysts/market_analyst.py",
+      "summary": "解释价格、成交量与技术指标。",
+      "description": "从真实行情和受控指标计算结果解释价格结构与量价关系，不让模型自行生成行情数值。",
+      "useCases": [
+        "价格趋势研究",
+        "量价与指标解释"
+      ],
+      "inputs": [
+        "证券代码",
+        "行情区间",
+        "复权口径"
+      ],
+      "outputs": [
+        "技术报告",
+        "指标与来源",
+        "失效条件"
+      ],
+      "dependencies": [
+        "行情工具",
+        "指标计算工具",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "技术信号不保证未来收益",
+        "不执行交易"
+      ],
+      "toggle": true,
+      "aliases": [
+        "技术分析"
+      ]
+    },
+    {
+      "id": "ta-bull",
+      "name": "多头研究员",
+      "icon": "trendingUp",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "sourcePath": "tradingagents/agents/researchers/bull_researcher.py",
+      "summary": "提出支持观点，并回应反对证据。",
+      "description": "基于分析师报告形成支持论点，在多空讨论中检验论据，不预设最终必须看多。",
+      "useCases": [
+        "支持观点检验"
+      ],
+      "inputs": [
+        "分析师报告",
+        "多空讨论记录"
+      ],
+      "outputs": [
+        "支持论点",
+        "证据对应",
+        "对反对意见的回应"
+      ],
+      "dependencies": [
+        "分析师团队产物",
+        "研究团队上下文",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "需要团队上下文，不独立替代完整研究"
+      ]
+    },
+    {
+      "id": "ta-bear",
+      "name": "空头研究员",
+      "icon": "trendingDown",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "sourcePath": "tradingagents/agents/researchers/bear_researcher.py",
+      "summary": "寻找反对证据、脆弱假设和下行风险。",
+      "description": "对分析师报告与多头论点提出有依据的质疑，记录哪些假设尚未验证。",
+      "useCases": [
+        "反对观点检验"
+      ],
+      "inputs": [
+        "分析师报告",
+        "多空讨论记录"
+      ],
+      "outputs": [
+        "反对论点",
+        "风险证据",
+        "待核验假设"
+      ],
+      "dependencies": [
+        "分析师团队产物",
+        "研究团队上下文",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "需要团队上下文，不等于做空指令"
+      ]
+    },
+    {
+      "id": "ta-research-manager",
+      "name": "研究主管",
+      "icon": "users",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "sourcePath": "tradingagents/agents/managers/research_manager.py",
+      "summary": "组织多空讨论，保留分歧并形成研究计划。",
+      "description": "综合分析报告及多空讨论，标明证据强弱、未解决分歧和后续需要验证的条件。",
+      "useCases": [
+        "研究结论汇总"
+      ],
+      "inputs": [
+        "分析师报告",
+        "多空讨论完整记录"
+      ],
+      "outputs": [
+        "研究计划",
+        "分歧与取舍",
+        "证据缺口"
+      ],
+      "dependencies": [
+        "多头与空头研究员产物",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "缺少前置报告时不能冒充团队汇总"
+      ]
+    },
+    {
+      "id": "ta-trader",
+      "name": "交易代理",
+      "icon": "briefcase",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "sourcePath": "tradingagents/agents/trader/trader.py",
+      "summary": "把已有研究转为可检查的交易观点与条件。",
+      "description": "根据研究计划整理交易假设、约束和失效条件，交由风险团队复核；本组仅此一个业务角色。",
+      "useCases": [
+        "交易假设整理"
+      ],
+      "inputs": [
+        "分析师报告",
+        "研究计划"
+      ],
+      "outputs": [
+        "交易观点草案",
+        "触发与失效条件"
+      ],
+      "dependencies": [
+        "研究团队产物",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "不执行券商下单",
+        "不替用户确认策略或启动回测"
+      ]
+    },
+    {
+      "id": "ta-risk-aggressive",
+      "name": "激进风险分析师",
+      "icon": "zap",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "sourcePath": "tradingagents/agents/risk_mgmt/aggressive_debator.py",
+      "summary": "从较高风险承受度复核机会和代价。",
+      "description": "在风险讨论中检查机会成本与上行情景，同时明确损失边界，不把激进偏好视为用户授权。",
+      "useCases": [
+        "机会与风险对照"
+      ],
+      "inputs": [
+        "交易观点",
+        "研究报告",
+        "风险讨论"
+      ],
+      "outputs": [
+        "激进风险视角",
+        "情景与约束"
+      ],
+      "dependencies": [
+        "交易代理产物",
+        "风险团队上下文",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "不替用户决定风险偏好",
+        "不执行交易"
+      ]
+    },
+    {
+      "id": "ta-risk-conservative",
+      "name": "保守风险分析师",
+      "icon": "shield",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "sourcePath": "tradingagents/agents/risk_mgmt/conservative_debator.py",
+      "summary": "侧重下行损失、资金安全与脆弱环节。",
+      "description": "检查最不利情景、证据不足和风险暴露，提出需要额外保护或验证的条件。",
+      "useCases": [
+        "下行风险复核"
+      ],
+      "inputs": [
+        "交易观点",
+        "研究报告",
+        "风险讨论"
+      ],
+      "outputs": [
+        "保守风险视角",
+        "损失情景",
+        "保护条件"
+      ],
+      "dependencies": [
+        "交易代理产物",
+        "风险团队上下文",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "不承诺保本",
+        "不执行交易"
+      ]
+    },
+    {
+      "id": "ta-risk-neutral",
+      "name": "中立风险分析师",
+      "icon": "sliders",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "sourcePath": "tradingagents/agents/risk_mgmt/neutral_debator.py",
+      "summary": "对照不同风险视角，检查收益风险是否匹配。",
+      "description": "复核激进与保守观点的假设，整理各情景成立的条件，避免只保留单侧证据。",
+      "useCases": [
+        "多情景风险对照"
+      ],
+      "inputs": [
+        "交易观点",
+        "激进与保守讨论"
+      ],
+      "outputs": [
+        "中立风险视角",
+        "情景权衡",
+        "未解决分歧"
+      ],
+      "dependencies": [
+        "交易代理产物",
+        "风险团队上下文",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "不以折中替代证据核验",
+        "不执行交易"
+      ]
+    },
+    {
+      "id": "ta-portfolio-manager",
+      "name": "投资组合经理",
+      "icon": "pieChart",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "sourcePath": "tradingagents/agents/managers/portfolio_manager.py",
+      "summary": "结合风险讨论形成最终研究判断。",
+      "description": "汇总研究、交易草案及三类风险视角，解释取舍和缺口。结果是研究产物，不是真实投资组合操作。",
+      "useCases": [
+        "最终研究判断"
+      ],
+      "inputs": [
+        "完整研究报告",
+        "交易观点",
+        "风险讨论"
+      ],
+      "outputs": [
+        "最终研究判断",
+        "风险说明",
+        "待验证事项"
+      ],
+      "dependencies": [
+        "三个风险分析师产物",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "需要完整前置上下文",
+        "不管理真实账户或下单"
+      ]
+    }
+  ],
+  "teams": [
+    {
+      "id": "full-research",
+      "name": "完整投研专家团",
+      "icon": "layers",
+      "sourceId": "tradingagents",
+      "runMode": "workflow",
+      "summary": "四团队接力，查看 12 个研究角色的不同证据与判断。",
+      "description": "复用下列四团队与同一批成员；分析师报告汇合后依次进入研究、交易观点和风险复核。不额外复制角色。",
+      "teamIds": [
+        "analysts",
+        "researchers",
+        "trading",
+        "risk"
+      ],
+      "inputs": [
+        "标的",
+        "截止日期",
+        "研究范围",
+        "确认后的预算"
+      ],
+      "outputs": [
+        "四团队实际步骤",
+        "成员产物与来源",
+        "用量和最终研究判断"
+      ],
+      "dependencies": [
+        "项目内置 TradingAgents（vendor/TradingAgents）",
+        "研究环境：python setup_env.py research",
+        "共享模型 API",
+        "可访问上游行情/新闻数据源的网络"
+      ],
+      "limitations": [
+        "当前一次运行一个标的；A 股行情来自腾讯财经日 K，财务与新闻在 NeoData 启用时使用",
+        "研究产物不是交易指令，不连接券商",
+        "运行会产生多次模型调用费用（上限 60 次）"
+      ],
+      "toggle": true,
+      "aliases": [
+        "专家团",
+        "深度投研",
+        "四团队"
+      ]
+    },
+    {
+      "id": "analysts",
+      "name": "分析师团队",
+      "icon": "barChart",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "summary": "从财务、情绪、事件和量价四个方向建立研究材料。",
+      "description": "四名分析师分别输出可追溯报告，供后续团队使用。",
+      "memberIds": [
+        "ta-fundamentals",
+        "ta-sentiment",
+        "ta-news",
+        "ta-technical"
+      ],
+      "inputs": [
+        "标的",
+        "截止日期",
+        "已授权数据"
+      ],
+      "outputs": [
+        "四类分析报告与来源"
+      ],
+      "dependencies": [
+        "财务、情绪、资讯和行情工具",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "独立团队执行尚未适配，不会暗中启动完整工作流"
+      ]
+    },
+    {
+      "id": "researchers",
+      "name": "研究员团队",
+      "icon": "users",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "summary": "多空交叉检验，由研究主管汇总分歧。",
+      "description": "消费分析师报告，开展支持与反对讨论，形成供交易代理使用的研究计划。",
+      "memberIds": [
+        "ta-bull",
+        "ta-bear",
+        "ta-research-manager"
+      ],
+      "inputs": [
+        "分析师团队报告"
+      ],
+      "outputs": [
+        "多空讨论",
+        "研究计划",
+        "保留的分歧"
+      ],
+      "dependencies": [
+        "分析师团队产物",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "缺少前置报告时不能直接运行"
+      ]
+    },
+    {
+      "id": "trading",
+      "name": "交易代理团队",
+      "icon": "briefcase",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "summary": "一位交易代理，将研究整理为交易假设，不下单。",
+      "description": "上游此组仅一个业务角色；根据研究计划形成观点与条件，交给风险团队复核。",
+      "memberIds": [
+        "ta-trader"
+      ],
+      "inputs": [
+        "研究计划",
+        "分析师报告"
+      ],
+      "outputs": [
+        "交易观点与条件草案"
+      ],
+      "dependencies": [
+        "研究员团队产物",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "不执行真实交易",
+        "不替用户确认策略"
+      ]
+    },
+    {
+      "id": "risk",
+      "name": "风险管理与投资组合团队",
+      "icon": "shield",
+      "sourceId": "tradingagents",
+      "runMode": "team_context",
+      "summary": "三类风险视角讨论，由投资组合经理形成研究判断。",
+      "description": "复核交易观点、比较风险情景，保留不确定性与证据缺口。",
+      "memberIds": [
+        "ta-risk-aggressive",
+        "ta-risk-conservative",
+        "ta-risk-neutral",
+        "ta-portfolio-manager"
+      ],
+      "inputs": [
+        "交易观点",
+        "研究报告"
+      ],
+      "outputs": [
+        "风险讨论",
+        "最终研究判断"
+      ],
+      "dependencies": [
+        "交易代理产物",
+        "共享模型 API"
+      ],
+      "limitations": [
+        "需要团队上下文",
+        "不连接真实持仓或券商账户"
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "id": "neodata-financial-search",
+      "name": "NeoData 金融数据",
+      "icon": "database",
+      "sourceId": "neodata",
+      "runMode": "data",
+      "executor": "neodata",
+      "toggle": true,
+      "sourcePath": "agent/skills/neodata-financial-search/upstream/SKILL.md",
+      "summary": "提问前先检索行情、财务、资金流向、公告研报等金融数据，再交给模型整理。",
+      "description": "接入你提供的 NeoData 金融搜索 Skill：发送问题时，服务端先用自然语言查询 NeoData，再把带时间和来源的结果作为引用资料交给默认助手。资料由第三方服务返回，仍需核对。",
+      "useCases": [
+        "个股行情与涨跌",
+        "公司财务与经营指标",
+        "板块资金流向",
+        "公告、研报与财经资讯"
+      ],
+      "inputs": [
+        "你的问题（作为 NeoData 自然语言查询）",
+        "NeoData 服务凭证（12 小时有效）"
+      ],
+      "outputs": [
+        "结构化数据摘要",
+        "相关文章标题、来源与时间",
+        "模型基于资料的整理回答"
+      ],
+      "dependencies": [
+        "NeoData 服务凭证",
+        "可访问 copilot.tencent.com 的网络",
+        "AI 配置中的模型"
+      ],
+      "limitations": [
+        "数据来自第三方服务，可能延迟或不完整",
+        "凭证只保存在本机 .cache，不读取其他软件的凭证",
+        "不执行原包脚本，也不自动安装依赖",
+        "查询失败时不会改用模型记忆作答"
+      ],
+      "aliases": [
+        "NeoData",
+        "金融数据"
+      ]
+    },
+    {
+      "id": "earnings-analysis",
+      "name": "财报业绩解读",
+      "icon": "fileText",
+      "sourceId": "financial-services",
+      "runMode": "method",
+      "sourcePath": "plugins/vertical-plugins/equity-research/skills/earnings-analysis/SKILL.md",
+      "summary": "按报告期对照收入、利润、现金流与预期，拆解驱动因素和业绩质量。",
+      "description": "改编自 Anthropic 官方 earnings-analysis 方法的 A 股版本：先确认公司与报告期，再按同比/环比、超预期判断、驱动因素、业绩质量和对研究判断的影响组织回答；资料不足时说明缺口，不补造数值。启用 NeoData 时会先检索财报数据。",
+      "useCases": [
+        "年报、半年报、季报解读",
+        "业绩预告与快报",
+        "利润质量与现金流检查"
+      ],
+      "inputs": [
+        "公司与报告期",
+        "本次检索资料（NeoData 启用时）或你提供的材料"
+      ],
+      "outputs": [
+        "关键指标对照表",
+        "驱动因素与业绩质量",
+        "对研究判断的影响与资料来源"
+      ],
+      "dependencies": [
+        "AI 配置中的模型",
+        "财报数据：NeoData（推荐）或你提供的材料"
+      ],
+      "limitations": [
+        "只作为方法说明加入提示词，不执行脚本、不生成 Word/图表文件",
+        "没有资料时只给框架与缺口，不用模型记忆补造数值",
+        "不给出目标价，除非资料中有可核对的机构观点"
+      ],
+      "executor": "method",
+      "toggle": true,
+      "skillPath": "agent/skills/earnings-analysis/SKILL.md",
+      "aliases": [
+        "财报分析",
+        "财报解读",
+        "业绩解读",
+        "业绩分析"
+      ]
+    },
+    {
+      "id": "comps-analysis",
+      "name": "可比公司分析",
+      "icon": "barChart2",
+      "sourceId": "financial-services",
+      "runMode": "method",
+      "sourcePath": "plugins/vertical-plugins/financial-analysis/skills/comps-analysis/SKILL.md",
+      "summary": "选取真正可比的同行，统一口径对比经营与估值指标，看相对位置。",
+      "description": "改编自 Anthropic 官方 comps-analysis 方法的 A 股版本：写明比较目的和同行入选理由，统一报告期、单位与指标定义，用中位数与分位数判断相对位置；有效数据少于 3 家时不下结论。启用 NeoData 时会先检索同行数据。",
+      "useCases": [
+        "同行估值对比",
+        "盈利能力与成长性对标",
+        "估值口径复核"
+      ],
+      "inputs": [
+        "目标公司（可附同行名单）",
+        "本次检索资料（NeoData 启用时）或你提供的材料"
+      ],
+      "outputs": [
+        "同行名单与入选理由",
+        "经营/估值对比表与分位数",
+        "相对位置结论与限制"
+      ],
+      "dependencies": [
+        "AI 配置中的模型",
+        "财务与市值数据：NeoData（推荐）或你提供的材料"
+      ],
+      "limitations": [
+        "只作为方法说明加入提示词，不执行脚本、不生成 Excel",
+        "不访问 S&P、FactSet 等机构数据源",
+        "数据缺失时写明“资料未提供”，不估算"
+      ],
+      "executor": "method",
+      "toggle": true,
+      "skillPath": "agent/skills/comps-analysis/SKILL.md",
+      "aliases": [
+        "可比公司",
+        "同行对比",
+        "可比分析",
+        "对标分析"
+      ]
+    }
+  ],
+  "mcp": [
+    {
+      "id": "qq-mail",
+      "name": "QQ 邮箱",
+      "icon": "mail",
+      "sourceId": "local",
+      "runMode": "connector",
+      "summary": "待接入：经授权查询邮件中的研究材料。",
+      "description": "仅为连接器用途说明，尚未选定并核验服务实现，没有建立邮箱连接。",
+      "inputs": [
+        "后续需独立确认的邮箱授权与查询范围"
+      ],
+      "outputs": [
+        "计划返回经授权的邮件材料与来源"
+      ],
+      "dependencies": [
+        "经过审核的 MCP 服务",
+        "独立邮箱授权"
+      ],
+      "limitations": [
+        "未连接，不读取或发送真实邮件",
+        "不读取其他宿主的凭证缓存"
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "id": "market-snapshot",
+      "name": "行情与板块",
+      "icon": "activity",
+      "sourceId": "local",
+      "runMode": "tool",
+      "summary": "提问涉及 A 股个股时，自动附上实时行情快照作为引用资料。",
+      "description": "默认助手收到问题后，在本机行情缓存（腾讯财经公开行情）中识别问题里提到的 A 股名称或代码，把最新价、涨跌幅、成交额、市盈率等快照连同数据时间一起交给模型。只读，不下单。",
+      "inputs": [
+        "问题中出现的 A 股名称或 6 位代码"
+      ],
+      "outputs": [
+        "最新价、涨跌幅、成交额、换手率、市盈率、市值",
+        "数据来源与时间"
+      ],
+      "dependencies": [
+        "可访问腾讯财经公开行情的网络"
+      ],
+      "limitations": [
+        "只识别全名或代码，简称可能识别不到",
+        "行情可能有延迟，以数据时间为准",
+        "不包含财报和公告"
+      ],
+      "toggle": true,
+      "implemented": true,
+      "aliases": [
+        "行情工具",
+        "行情快照"
+      ]
+    },
+    {
+      "id": "company-facts",
+      "name": "公司与财务",
+      "icon": "barChart",
+      "sourceId": "local",
+      "runMode": "tool",
+      "summary": "待接入：获取公司事实和财务指标。",
+      "description": "按统一口径返回公司事实，不允许模型补造数值。",
+      "inputs": [
+        "股票代码、报告期"
+      ],
+      "outputs": [
+        "指标、单位、报告期、原始出处"
+      ],
+      "dependencies": [
+        "已授权财务来源",
+        "业务工具适配"
+      ],
+      "limitations": [
+        "A 股覆盖和数据许可待验证"
+      ]
+    },
+    {
+      "id": "search-documents",
+      "name": "公告与资讯",
+      "icon": "newspaper",
+      "sourceId": "local",
+      "runMode": "tool",
+      "summary": "待接入：检索公告、新闻与授权资料。",
+      "description": "查询范围由受控适配器限定，不接受任意 URL 抓取指令。",
+      "inputs": [
+        "标的、主题、时间范围"
+      ],
+      "outputs": [
+        "原文链接、发布时间、检索片段"
+      ],
+      "dependencies": [
+        "已授权文档来源",
+        "业务工具适配"
+      ],
+      "limitations": [
+        "不绕过资料访问权限"
+      ]
+    },
+    {
+      "id": "strategy-draft",
+      "name": "策略草案",
+      "icon": "sliders",
+      "sourceId": "local",
+      "runMode": "tool",
+      "summary": "待接入：把想法整理成可编辑规则。",
+      "description": "只形成草案，规则需要用户审阅确认。",
+      "inputs": [
+        "投资想法、对象、约束"
+      ],
+      "outputs": [
+        "规则草案、缺失参数、确认状态"
+      ],
+      "dependencies": [
+        "策略草案接口",
+        "用户确认机制"
+      ],
+      "limitations": [
+        "不自动运行草案"
+      ]
+    },
+    {
+      "id": "backtest-submit",
+      "name": "回测连接",
+      "icon": "barChart2",
+      "sourceId": "local",
+      "runMode": "tool",
+      "summary": "待接入：提交经用户确认的规则。",
+      "description": "Notebook 演示不是已具备真实策略执行能力。",
+      "inputs": [
+        "已确认规则、数据范围、费用参数"
+      ],
+      "outputs": [
+        "Python 任务、代码、日志、交易记录"
+      ],
+      "dependencies": [
+        "真实回测服务",
+        "规则版本确认"
+      ],
+      "limitations": [
+        "未接入时不提交任务",
+        "不开放通用命令执行"
+      ]
+    },
+    {
+      "id": "external-data",
+      "name": "外部数据适配",
+      "icon": "server",
+      "sourceId": "local",
+      "runMode": "tool",
+      "summary": "待接入：将核验过的 API 或 MCP 转为受限工具。",
+      "description": "NeoData 已作为 Skill 接入；中金等其他来源仍需独立授权和受控适配，不执行第三方安装脚本。",
+      "inputs": [
+        "经审核的服务配置引用"
+      ],
+      "outputs": [
+        "统一权限、来源、时间和错误状态"
+      ],
+      "dependencies": [
+        "来源与许可审查",
+        "独立授权",
+        "受控适配器"
+      ],
+      "limitations": [
+        "不读取 WorkBuddy 或其他宿主凭证",
+        "不自动安装依赖"
+      ]
+    }
+  ]
+}
