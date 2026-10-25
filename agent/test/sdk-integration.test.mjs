@@ -141,3 +141,25 @@ test("上游流异常中断时返回 502 且错误结构完整", async () => {
     await mock.close();
   }
 });
+
+test("新建会话时用服务端历史恢复上下文，已有会话不重复注入", async () => {
+  const mock = await startMockOpenAI({ defaultText: MOCK_REPLY });
+  const agent = await startTestAgent();
+  const history = [{ role: "user", text: "HISTORY_Q_宁德时代" }, { role: "assistant", text: "HISTORY_A_先看财报" }];
+  try {
+    const r1 = await postMessage(agent, bodyFor(mock, { sessionId: "sdk-restore", message: "继续说风险", history }));
+    assert.equal(r1.status, 200, r1.text);
+    assert.equal(r1.json.contextRestored, true);
+    const first = JSON.stringify(mock.requests[0].body.messages);
+    assert.ok(first.includes("HISTORY_Q_宁德时代") && first.includes("HISTORY_A_先看财报"));
+    assert.ok(first.includes("继续说风险"));
+    const r2 = await postMessage(agent, bodyFor(mock, { sessionId: "sdk-restore", message: "第二问", history }));
+    assert.equal(r2.status, 200, r2.text);
+    assert.equal(r2.json.contextRestored, false, "live sessions already hold the context");
+    const userTexts = mock.requests[1].body.messages.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content));
+    assert.equal(userTexts.filter((t) => t.includes("HISTORY_Q_宁德时代")).length, 1, "history is injected only once");
+  } finally {
+    await agent.close();
+    await mock.close();
+  }
+});

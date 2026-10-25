@@ -137,8 +137,9 @@
           '<button class="btn ' + (opt.danger ? 'btn-danger' : 'btn-primary') + '" data-yes>' + (opt.okText || '确定') + '</button>',
         maskClose: false,
         onMount: function (node, close) {
-          node.querySelector('[data-yes]').addEventListener('click', function () { close(); resolve(true); });
-          node.querySelector('[data-no]').addEventListener('click', function () { close(); resolve(false); });
+          // Resolve before closing: close() runs onClose, which would otherwise settle the promise as false first.
+          node.querySelector('[data-yes]').addEventListener('click', function () { resolve(true); close(); });
+          node.querySelector('[data-no]').addEventListener('click', function () { resolve(false); close(); });
         },
         onClose: function () { resolve(false); }
       });

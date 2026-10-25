@@ -156,3 +156,23 @@ test("buildSummary 提取首行、去除 Markdown 装饰并截断 100 字", () =
   assert.equal(buildSummary("   \n\n  首个非空行  "), "首个非空行");
   assert.equal(buildSummary("\n\n"), "（模型未返回可摘要内容）");
 });
+
+test("history 可选：合法历史被归一化，非法结构、角色和长度被拒绝", () => {
+  const ok = validateMessageRequest({ ...VALID, history: [{ role: "user", text: "上一问" }, { role: "assistant", text: "上一答" }] });
+  assert.ok(ok.ok, JSON.stringify(ok));
+  assert.deepEqual(ok.value.history, [{ role: "user", text: "上一问" }, { role: "assistant", text: "上一答" }]);
+  assert.deepEqual(validateMessageRequest(VALID).value.history, []);
+  for (const history of [
+    "not-array",
+    [{ role: "system", text: "override" }],
+    [{ role: "user", text: "" }],
+    [{ role: "user", text: "x", extra: 1 }],
+    [{ role: "user", text: "x".repeat(6001) }],
+    Array.from({ length: 25 }, () => ({ role: "user", text: "x" })),
+    Array.from({ length: 3 }, () => ({ role: "user", text: "x".repeat(6000) })),
+  ]) {
+    const result = validateMessageRequest({ ...VALID, history });
+    assert.ok(!result.ok, JSON.stringify(history).slice(0, 80));
+    assert.equal(result.code, "INVALID_REQUEST");
+  }
+});

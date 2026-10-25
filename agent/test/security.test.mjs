@@ -11,9 +11,105 @@ import {
   postMessage,
   startMockOpenAI,
   startTestAgent,
+  waitFor,
 } from "./helpers.mjs";
 
 const SECRET = "test-secret-key-0123456789abcdef";
+
+test("credential rotation refreshes the session and never exposes a stale key", async () => {
+  const oldKey = "FAKE-OLD-KEY-FOR-TESTING-0001";
+  const newKey = "FAKE-NEW-KEY-FOR-TESTING-0002";
+  let calls = 0;
+  const mock = await startMockOpenAI({
+    respond: (req, res) => {
+      if (++calls === 1) return;
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: `invalid api key ${req.headers.authorization}` } }));
+      return true;
+    },
+  });
+  const agent = await startTestAgent();
+  try {
+    const body = makeRequestBody({
+      provider: { id: "mockai", name: "MockAI", baseUrl: mock.baseUrl, apiKey: oldKey },
+    });
+    const first = await postMessage(agent, body);
+    assert.equal(first.status, 200);
+    const second = await postMessage(agent, {
+      ...body, sessionId: first.json.sessionId, provider: { ...body.provider, apiKey: newKey },
+    });
+    assert.equal(second.status, 502);
+    assert.ok(!second.text.includes(oldKey), "rotating credentials must not expose the previous key");
+    assert.ok(!second.text.includes(newKey), "the current key must also be redacted");
+    assert.equal(mock.requests[1].headers.authorization, `Bearer ${newKey}`);
+    assert.ok(!agent.logs.join("\n").includes(oldKey));
+    assert.ok(!agent.logs.join("\n").includes(newKey));
+  } finally {
+    await agent.close();
+    await mock.close();
+  }
+});
+
+test("changing a provider address does not keep sending requests to the old endpoint", async () => {
+  const original = await startMockOpenAI({ defaultText: "ORIGINAL_ENDPOINT" });
+  const replacement = await startMockOpenAI({ defaultText: "REPLACEMENT_ENDPOINT" });
+  const agent = await startTestAgent();
+  try {
+    const body = makeRequestBody({
+      provider: {
+        id: "mockai", name: "MockAI", baseUrl: original.baseUrl,
+        apiKey: "FAKE-KEY-FOR-ENDPOINT-TESTING-0001",
+      },
+    });
+    const first = await postMessage(agent, body);
+    assert.equal(first.status, 200);
+    const second = await postMessage(agent, {
+      ...body, sessionId: first.json.sessionId,
+      provider: { ...body.provider, baseUrl: replacement.baseUrl },
+    });
+    assert.equal(second.status, 200);
+    assert.equal(second.json.sessionId, first.json.sessionId);
+    assert.equal(replacement.requests.length, 1, "updated configuration must select the new endpoint");
+    assert.equal(original.requests.length, 1);
+    assert.equal(second.json.report.detail, "REPLACEMENT_ENDPOINT");
+  } finally {
+    await agent.close();
+    await original.close();
+    await replacement.close();
+  }
+});
+
+test("credential changes cannot replace a session while its previous request is running", async () => {
+  const mock = await startMockOpenAI({ defaultDelayMs: 300 });
+  const agent = await startTestAgent();
+  let pending;
+  try {
+    const body = makeRequestBody({
+      sessionId: "credential-update-busy",
+      provider: {
+        id: "mockai", name: "MockAI", baseUrl: mock.baseUrl,
+        apiKey: "FAKE-OLD-KEY-FOR-BUSY-TESTING-0001",
+      },
+    });
+    pending = postMessage(agent, body);
+    assert.ok(await waitFor(() => mock.requests.length === 1), "initial request must be running");
+    const updated = {
+      ...body, provider: { ...body.provider, apiKey: "FAKE-NEW-KEY-FOR-BUSY-TESTING-0002" },
+    };
+    const conflict = await postMessage(agent, updated);
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.json.code, "SESSION_BUSY");
+    assert.equal(mock.requests.length, 1, "busy requests must not start another model call");
+    assert.equal((await pending).status, 200);
+    const next = await postMessage(agent, updated);
+    assert.equal(next.status, 200);
+    assert.equal(mock.requests[1].headers.authorization, `Bearer ${updated.provider.apiKey}`);
+  } finally {
+    if (pending) await pending;
+    await agent.close();
+    await mock.close();
+  }
+});
 
 test("上游 401 在错误消息中回显密钥时，响应与日志均被脱敏", async () => {
   const mock = await startMockOpenAI({
