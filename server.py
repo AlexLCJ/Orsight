@@ -25,11 +25,12 @@ import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 
 import agent_catalog
 import agent_sessions
 import agent_skills
+import agent_stream
 import neodata_skill
 import research_runs
 
@@ -49,6 +50,10 @@ HISTORY_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 TRENDS_URL = "https://push2his.eastmoney.com/api/qt/stock/trends2/get"
 PAGE_SIZE = 100  # Provider currently caps each response at 100 even if pz is larger.
 TENCENT_PAGE_SIZE = 200
+# The rank endpoint sorts by price, so entries drift across page boundaries while
+# a multi-page fetch is in flight. A few duplicates (and the same number of
+# displaced entries) are expected; a larger gap means pages were really lost.
+MAX_TENCENT_DRIFT = 20
 QUOTE_TTL = 180
 HISTORY_TTL = 300
 STOCK_CODE = re.compile(r"^(?:00|30|43|60|68|83|87|92)\d{4}$")
@@ -257,12 +262,23 @@ def fetch_tencent_universe():
             chunks[page] = chunk
     for page in range(1, pages):
         rows.extend(chunks[page])
-    keys = [str(row.get("code")) for row in rows]
-    if len(rows) != reported or len(set(keys)) != reported:
-        raise DataUnavailable("腾讯股票列表分页不完整：得到 %d / %d 条" % (len(set(keys)), reported))
-    stocks = [stock for row in rows if (stock := normalize_tencent_stock(row)) is not None]
-    if len(stocks) != reported:
-        raise DataUnavailable("腾讯列表包含 %d 条无法识别的 A 股代码" % (reported - len(stocks)))
+    # The rank endpoint is ordered by price, and prices move while the pages are
+    # being fetched. A stock that crosses a page boundary is therefore returned
+    # twice, and the stock it displaced is missed. Deduplicate by code and accept
+    # a small shortfall instead of discarding the whole snapshot: a stale
+    # snapshot is worse than one that is a handful of stocks short.
+    seen = {}
+    for row in rows:
+        key = str(row.get("code") or "")
+        if key and key not in seen:
+            seen[key] = row
+    unique = list(seen.values())
+    missing = reported - len(unique)
+    if missing > MAX_TENCENT_DRIFT:
+        raise DataUnavailable("腾讯股票列表分页不完整：得到 %d / %d 条" % (len(unique), reported))
+    stocks = [stock for row in unique if (stock := normalize_tencent_stock(row)) is not None]
+    if len(stocks) != len(unique):
+        raise DataUnavailable("腾讯列表包含 %d 条无法识别的 A 股代码" % (len(unique) - len(stocks)))
     priced = [stock for stock in stocks if stock["price"] is not None]
     up = sum(1 for stock in priced if (stock["pct"] or 0) > 0)
     down = sum(1 for stock in priced if (stock["pct"] or 0) < 0)
@@ -272,7 +288,9 @@ def fetch_tencent_universe():
         "marketTime": None, "delayKnown": False,
         "reportedEntries": reported, "recognizedStocks": len(stocks),
         "quotedStocks": len(priced), "unquotedStocks": len(stocks) - len(priced),
-        "completePages": True, "stocks": stocks, "indices": fetch_tencent_indices(),
+        # False when price-ordering drift left entries out; the count says how many.
+        "completePages": missing == 0, "missingEntries": missing,
+        "stocks": stocks, "indices": fetch_tencent_indices(),
         "summary": {"up": up, "down": down, "flat": len(priced) - up - down,
                     "amount": sum(stock["amount"] or 0 for stock in priced)},
     }
@@ -627,6 +645,29 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _direct_opener(url=None):
+    """Opener for a provider request.
+
+    A provider on the loopback interface (a local model server) must be reached
+    directly: sending it through an HTTP proxy yields a confusing gateway error
+    instead of the real connection result. Remote providers keep the ambient
+    proxy settings, which many networks require.
+    """
+    host = ""
+    if url:
+        try:
+            host = urlparse(url).hostname or ""
+        except ValueError:
+            host = ""
+    if _is_loopback(host):
+        return build_opener(_NoRedirect(), ProxyHandler({}))
+    return build_opener(_NoRedirect())
+
+
+def _is_loopback(host):
+    return (host or "").lower() in {"127.0.0.1", "localhost", "::1", "[::1]"}
+
+
 def _provider_request(provider, path, body=None):
     url = provider["baseUrl"].rstrip("/") + path
     headers = {"Accept": "application/json"}
@@ -639,7 +680,7 @@ def _provider_request(provider, path, body=None):
     request = Request(url, data=data, headers=headers, method="POST" if body is not None else "GET")
     started = time.monotonic()
     try:
-        with build_opener(_NoRedirect()).open(request, timeout=PROVIDER_TEST_TIMEOUT) as response:
+        with _direct_opener(url).open(request, timeout=PROVIDER_TEST_TIMEOUT) as response:
             raw = response.read(2 * 1024 * 1024 + 1)
             status = response.status
     except HTTPError as exc:
@@ -806,13 +847,45 @@ def _yuan(value, unit=1e8, suffix="亿元"):
     return "—" if value is None else "%.2f %s" % (value / unit, suffix)
 
 
+MARKET_OVERVIEW_TERMS = ("大盘", "市场整体", "整体表现", "A股市场", "今日A股", "今天A股", "A股今天",
+                         "市场表现", "市场行情", "涨跌家数", "大盘表现", "沪指", "上证", "深成指", "创业板",
+                         "市场概况", "盘面", "今日行情", "今天行情", "市场今天", "市场如何")
+
+
+def _is_market_overview(question):
+    """True when the question asks about the market as a whole rather than one stock."""
+    text = str(question or "")
+    return any(term in text for term in MARKET_OVERVIEW_TERMS)
+
+
+def market_overview_lines(snapshot):
+    """Index quotes and breadth for market-wide questions."""
+    lines = []
+    for index in snapshot.get("indices") or []:
+        if not isinstance(index, dict):
+            continue
+        lines.append("%s：%s 点，涨跌幅 %s，涨跌额 %s" % (
+            index.get("name"),
+            "—" if index.get("value") is None else "%.2f" % index["value"],
+            "—" if index.get("pct") is None else "%+.2f%%" % index["pct"],
+            "—" if index.get("change") is None else "%+.2f" % index["change"]))
+    summary = snapshot.get("summary") or {}
+    quoted = snapshot.get("quotedStocks")
+    if isinstance(quoted, int) and quoted > 0:
+        lines.append("全市场涨跌家数：上涨 %s 家，平盘 %s 家，下跌 %s 家（有报价 %s 只）" % (
+            summary.get("up", "—"), summary.get("flat", "—"), summary.get("down", "—"), quoted))
+    lines.append("全市场成交额：%s" % _yuan(summary.get("amount")))
+    return lines
+
+
 def market_quote_block(question):
     """Data block with live quotes for A-shares named in the question, or (None, tool record)."""
     try:
         snapshot, stocks = resolve_stocks(question, limit=5)
     except DataUnavailable:
         return None, {"id": agent_catalog.MARKET_TOOL, "name": "行情与板块", "status": "unavailable"}
-    if not stocks:
+    overview = _is_market_overview(question) and not stocks
+    if not stocks and not overview:
         return None, None
     try:
         at = dt.datetime.fromisoformat(snapshot.get("retrievedAt")).astimezone(BEIJING).strftime("%Y-%m-%d %H:%M")
@@ -828,10 +901,14 @@ def market_quote_block(question):
             _yuan(stock.get("amount")), "—" if stock.get("turnover") is None else "%.2f%%" % stock["turnover"],
             "—" if stock.get("amplitude") is None else "%.2f%%" % stock["amplitude"],
             "—" if stock.get("pe") is None else "%.2f" % stock["pe"], _yuan(stock.get("mktcap")), _yuan(stock.get("floatMktcap"))))
+    if overview:
+        lines = market_overview_lines(snapshot) + lines
     note = "（数据可能未及时刷新，请以数据时间为准）" if snapshot.get("stale") else ""
     block = {"label": "行情快照 · " + SOURCE + note, "retrievedAt": at + "，北京时间", "text": "\n".join(lines)}
     record = {"id": agent_catalog.MARKET_TOOL, "name": "行情与板块", "status": "ok", "retrievedAt": at,
               "stocks": [{"code": s.get("code"), "name": s.get("name")} for s in stocks]}
+    if overview:
+        record["scope"] = "market"
     return block, record
 
 
@@ -951,7 +1028,7 @@ def resolve_agent_model(requested):
     return DEEPSEEK_PRESET, DEEPSEEK_PRESET["models"][0]
 
 
-def post_to_pi(envelope):
+def post_to_pi(envelope, on_delta=None):
     """经 127.0.0.1 把内部 envelope 转发给 Pi 服务，返回 (状态码, JSON 或 None)。
 
     连接失败 → PiNotConnected；超时 → PiTimeout；HTTP 层异常 → PiBadResponse。
@@ -962,9 +1039,14 @@ def post_to_pi(envelope):
         try:
             connection.request("POST", PI_AGENT_PATH, body=body, headers={
                 "Content-Type": "application/json",
-                "Accept": "application/json",
+                "Accept": "application/x-ndjson" if on_delta else "application/json",
             })
             response = connection.getresponse()
+            if on_delta and 200 <= response.status < 300 and 'application/x-ndjson' in response.getheader('Content-Type', ''):
+                try:
+                    return agent_stream.read_reply(response, on_delta, envelope['provider']['apiKey'], PI_MAX_RESPONSE)
+                except (ValueError, UnicodeDecodeError) as exc:
+                    raise PiBadResponse('Pi 流式响应格式不正确') from exc
             raw = response.read(PI_MAX_RESPONSE + 1)
         except (socket.timeout, TimeoutError) as exc:
             raise PiTimeout("Pi 投研服务响应超时") from exc
@@ -1037,7 +1119,7 @@ def validated_agent_report(payload, provider, model_name, fallback_session, secr
     }
 
 
-def forward_agent_message(provider, model_name, message, session_id, reasoning_effort="", history=None):
+def forward_agent_message(provider, model_name, message, session_id, reasoning_effort="", history=None, on_delta=None):
     """把用户请求封装为私密内部 envelope，转发到本机 Pi 服务并校验、净化其响应。
 
     仅本函数接触 apiKey；envelope 只在内存中构造，绝不写日志或落盘。history 是服务端保存的
@@ -1061,7 +1143,7 @@ def forward_agent_message(provider, model_name, message, session_id, reasoning_e
         envelope["reasoningEffort"] = reasoning_effort
     if history:
         envelope["history"] = history
-    status, payload = post_to_pi(envelope)
+    status, payload = post_to_pi(envelope, on_delta) if on_delta else post_to_pi(envelope)
     if not 200 <= status < 300:
         if status not in PI_FORWARD_STATUSES:
             raise PiBadResponse("Pi 服务返回非白名单状态码 %d" % status)
@@ -1225,7 +1307,28 @@ class Handler(SimpleHTTPRequestHandler):
 
     def agent_error(self, status, code, message):
         # /api/agent/message 的错误体按约定带 error 字段；同时补 message，前端 http() 才能直接展示文案。
+        if getattr(self, '_agent_stream_started', False):
+            return self.agent_stream_event('error', status=status, data={"error": message, "message": message, "code": code})
         return self.send_json(status, {"error": message, "message": message, "code": code})
+
+    def agent_stream_event(self, kind, **fields):
+        if getattr(self, '_agent_stream_disconnected', False):
+            return
+        try:
+            if not getattr(self, '_agent_stream_started', False):
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/x-ndjson; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Accel-Buffering', 'no')
+                self.send_header('Connection', 'close')
+                self.end_headers()
+                self.close_connection = True
+                self._agent_stream_started = True
+            self.wfile.write((json.dumps({'type': kind, **fields}, ensure_ascii=False) + '\n').encode('utf-8'))
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # Finish the existing call and save it for retrieval; never repeat a paid request.
+            self._agent_stream_disconnected = True
 
     def agent_market(self, path):
         try:
@@ -1430,7 +1533,12 @@ class Handler(SimpleHTTPRequestHandler):
         prompt = agent_skills.build_prompt(message, methods, data_blocks, context_block)
         history = SESSIONS.history(session_id)
         try:
-            reply = forward_agent_message(provider, model_name, prompt, session_id, reasoning_effort, history)
+            if 'application/x-ndjson' in self.headers.get('Accept', ''):
+                self.agent_stream_event('start', sessionId=session_id)
+                reply = forward_agent_message(provider, model_name, prompt, session_id, reasoning_effort, history,
+                                              on_delta=lambda text: self.agent_stream_event('delta', text=text))
+            else:
+                reply = forward_agent_message(provider, model_name, prompt, session_id, reasoning_effort, history)
         except PiNotConnected:
             return self.agent_error(503, "AGENT_NOT_CONNECTED",
                                     "投研智能助手服务未启动或无法连接，请确认已通过 main.py 启动服务后重试")
@@ -1457,6 +1565,8 @@ class Handler(SimpleHTTPRequestHandler):
             reply["persisted"] = True
         except (OSError, agent_sessions.SessionError):
             reply["persisted"] = False
+        if getattr(self, '_agent_stream_started', False):
+            return self.agent_stream_event('result', data=reply)
         return self.send_json(200, reply)
 
     def do_POST(self):

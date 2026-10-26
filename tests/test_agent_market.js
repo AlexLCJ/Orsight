@@ -49,6 +49,8 @@ function harness(initial = {}, confirmation = true) {
   const stored = clone(initial), requests = [], navigation = [], confirmations = [];
   const context = vm.createContext({ window: {}, setTimeout, clearTimeout, history: { replaceState() {} } });
   vm.runInContext(read('src/assets/js/core/utils.js'), context);
+  vm.runInContext(read('src/assets/js/vendor/marked.umd.js'), context);
+  vm.runInContext(read('src/assets/js/core/markdown.js'), context);
   const TA = context.window.TA;
   TA.store = { get: (key, fallback) => clone(stored[key] === undefined ? fallback : stored[key]),
     set: (key, value) => { stored[key] = clone(value); } };

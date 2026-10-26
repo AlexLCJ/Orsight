@@ -8,6 +8,7 @@ an in-memory quote snapshot. No paid model or external network is used.
 import base64
 import io
 import json
+import os
 import threading
 import unittest
 import zipfile
@@ -16,7 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, urlopen
 
 import agent_catalog
 import agent_sessions
@@ -262,6 +263,26 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(self.request("/api/agent/providers/p1/test", "POST", {"mode": "models", "url": "x"})[0], 400)
         self.assertEqual(self.request("/api/agent/providers/p1/test", "POST", {"mode": "models"},
                                       origin="http://evil.example")[0], 403)
+
+    def test_loopback_provider_bypasses_http_proxy(self):
+        # A local model server on 127.0.0.1 must be reached directly. Going
+        # through an ambient HTTP proxy returns a gateway error instead of the
+        # real connection result, which would misreport a local model as broken.
+        provider = {"id": "p1", "type": "custom", "name": "Local",
+                    "baseUrl": "http://127.0.0.1:1/v1", "apiKey": FAKE_KEY, "models": ["m"]}
+        with patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"}):
+            result = server._provider_request(provider, "/models")
+        self.assertEqual(result["status"], 0)
+        self.assertEqual(result["error"], "UNREACHABLE")
+
+    def test_remote_provider_keeps_ambient_proxy(self):
+        # Remote providers still need the proxy, so the opener must not strip it.
+        provider = {"id": "p1", "type": "custom", "name": "Remote",
+                    "baseUrl": "https://api.example.com/v1", "apiKey": FAKE_KEY, "models": ["m"]}
+        with patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"}):
+            opener = server._direct_opener(provider["baseUrl"])
+        self.assertTrue(any(isinstance(handler, ProxyHandler) and handler.proxies
+                            for handler in opener.handlers))
 
     # -- Skill import and switches over HTTP ----------------------------------------------------
     def test_skill_import_review_enable_and_delete_over_http(self):

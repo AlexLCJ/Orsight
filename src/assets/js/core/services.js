@@ -173,8 +173,8 @@
       'agent.config.test': notConnected('AGENT_NOT_CONNECTED', '模型 API 连接测试尚未接入'),
       // 投研智能助手问答：原样透传页面请求体，字段校验在服务端完成。
       // 超时放宽到 190 秒，避免前端先于服务端的模型超时中断请求。
-      'agent.message.send': function (p) {
-        return http('agent/message', { method: 'POST', body: p, timeout: 190000 });
+      'agent.message.send': function (p, context) {
+        return http('agent/message', { method: 'POST', body: p, timeout: 190000, onDelta: context.onDelta });
       },
       'agent.run.get': notConnected('AGENT_NOT_CONNECTED', '研究任务接口尚未接入'),
       'agent.run.cancel': notConnected('AGENT_NOT_CONNECTED', '研究任务接口尚未接入'),
@@ -206,6 +206,7 @@
     var base = options.ai ? config.aiBase : config.apiBase;
     if (!base) return Promise.reject(serviceError('ENDPOINT_NOT_CONFIGURED', '接口地址尚未配置', { path: path }));
     var headers = { 'Content-Type': 'application/json' };
+    if (options.onDelta) headers.Accept = 'application/x-ndjson';
     var token = typeof config.getToken === 'function' ? config.getToken() : '';
     if (token) headers.Authorization = 'Bearer ' + token;
     Object.keys(options.headers || {}).forEach(function (k) { headers[k] = options.headers[k]; });
@@ -218,7 +219,9 @@
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller ? controller.signal : undefined
     }).then(function (res) {
-      if (timer) clearTimeout(timer);
+      if (res.ok && options.onDelta && res.headers && /application\/x-ndjson/i.test(res.headers.get('Content-Type') || '')) {
+        return readAgentStream(res, options.onDelta);
+      }
       return res.text().then(function (text) {
         var data = null;
         if (text) {
@@ -229,10 +232,51 @@
         return data;
       });
     }).catch(function (err) {
-      if (timer) clearTimeout(timer);
       if (err && err.name === 'AbortError') throw serviceError('TIMEOUT', '请求超时', { path: path });
       throw err;
+    }).finally(function () {
+      if (timer) clearTimeout(timer);
     });
+  }
+
+  async function readAgentStream(response, onDelta) {
+    if (!response.body || typeof response.body.getReader !== 'function') throw serviceError('AGENT_BAD_RESPONSE', '流式响应不可读');
+    var reader = response.body.getReader(), decoder = new TextDecoder(), buffer = '', size = 0, textSize = 0;
+    function parse(line) {
+      var event;
+      try { event = JSON.parse(line); } catch (_) { throw serviceError('AGENT_BAD_RESPONSE', '流式响应格式不正确'); }
+      if (!event || typeof event !== 'object') throw serviceError('AGENT_BAD_RESPONSE', '流式响应格式不正确');
+      if (event.type === 'delta') {
+        if (typeof event.text !== 'string' || (textSize += event.text.length) > 200000) throw serviceError('AGENT_BAD_RESPONSE', '流式正文过长或格式不正确');
+        onDelta(event.text);
+      } else if (event.type === 'error') {
+        throw serviceError('HTTP_' + (event.status || 502), '回答生成中断', event.data);
+      } else if (event.type === 'result') {
+        if (!event.data || typeof event.data !== 'object') throw serviceError('AGENT_BAD_RESPONSE', '缺少最终回答');
+        return event.data;
+      } else if (event.type !== 'start') throw serviceError('AGENT_BAD_RESPONSE', '未知流式事件');
+      return null;
+    }
+    try {
+      for (;;) {
+        var part = await reader.read();
+        if (part.value) {
+          size += part.value.byteLength;
+          if (size > 8 * 1024 * 1024) throw serviceError('AGENT_BAD_RESPONSE', '流式响应过长');
+          buffer += decoder.decode(part.value, { stream: true });
+        }
+        if (part.done) buffer += decoder.decode();
+        var newline;
+        while ((newline = buffer.indexOf('\n')) !== -1) {
+          var line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
+          if (line.trim()) { var result = parse(line); if (result) return result; }
+        }
+        if (buffer.length > 2 * 1024 * 1024 || part.done) throw serviceError('AGENT_BAD_RESPONSE', '连接已中断，回答尚未完成');
+      }
+    } finally {
+      try { await reader.cancel(); } catch (_) { /* preserve the original failure */ }
+      reader.releaseLock();
+    }
   }
 
   var defaults = localAdapters();
@@ -300,13 +344,13 @@
       return function () { delete adapters[name]; };
     },
 
-    call: function (name, payload) {
+    call: function (name, payload, options) {
       var fn = adapters[name] || defaults[name];
       var startedAt = Date.now();
       emit({ type: 'start', name: name, payload: payload || {} });
       if (!fn) return Promise.reject(serviceError('SERVICE_NOT_FOUND', '未注册的服务：' + name));
       return Promise.resolve().then(function () {
-        return fn(payload || {}, { config: config, http: http });
+        return fn(payload || {}, { config: config, http: http, onDelta: options && options.onDelta });
       }).then(function (data) {
         emit({ type: 'success', name: name, duration: Date.now() - startedAt });
         return data;

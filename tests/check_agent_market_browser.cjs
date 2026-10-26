@@ -445,6 +445,41 @@ async function checkWidth(base, width) {
   }
 }
 
+async function checkMarkdownStream(base, width) {
+  const context = await browser.newContext({ viewport: { width, height: 900 } });
+  await context.route('**/*', route => {
+    if (new URL(route.request().url()).origin === base) return route.continue();
+    external.push(route.request().url()); return route.abort();
+  });
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
+    await page.locator('#agQuestion').fill('STREAM_MARKDOWN_CHECK');
+    await page.locator('#agSend').click();
+    await page.locator('.ag-stream-body h1').waitFor();
+    assert.equal(await page.locator('#agSend').isDisabled(), true);
+    assert.equal(await page.locator('.ag-stream-body strong').textContent(), '关键结论');
+    assert.equal(await page.getByText('最后一段。', { exact: true }).count(), 0);
+    await page.screenshot({ path: path.join(ARTIFACTS, 'markdown-streaming-' + width + '.png') });
+    await page.locator('.ag-chat-report h1').waitFor();
+    assert.equal(await page.locator('.ag-chat-report table td').first().textContent(), 'PE');
+    assert.equal(await page.locator('.ag-chat-report ul li').count(), 2);
+    assert.equal(await page.locator('.ag-chat-report pre code').textContent(), 'print("你好")\n');
+    assert.equal(await page.locator('.ag-chat-report img, .ag-chat-report script, .ag-chat-report a[href^="javascript:"]').count(), 0);
+    await noOverflow(page);
+    await page.screenshot({ path: path.join(ARTIFACTS, 'markdown-complete-' + width + '.png') });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('.ag-chat-report h1').waitFor();
+    checks.push({ width, check: 'Markdown renders during streaming, completes safely and survives reload', pass: true });
+    await page.locator('#agQuestion').fill('STREAM_FAIL_CHECK');
+    await page.locator('#agSend').click();
+    await page.getByText('未完成的回答', { exact: true }).waitFor();
+    assert.equal(await page.locator('.ag-markdown h1').count(), 2);
+    checks.push({ width, check: 'interrupted stream preserves partial text and offers explicit recovery', pass: true });
+  } finally { await context.close(); }
+}
+
 (async () => {
   try {
     const base = await ready();
@@ -454,6 +489,8 @@ async function checkWidth(base, width) {
       await checkLayout(base, width, height);
     }
     if (!layoutOnly) {
+      await checkMarkdownStream(base, 1440);
+      await checkMarkdownStream(base, 390);
       for (const width of [1440, 1280, 390]) await checkWidth(base, width);
       await checkNeoData(base);
       await checkTeam(base, 1440);
