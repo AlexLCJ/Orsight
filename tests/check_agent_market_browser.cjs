@@ -40,6 +40,13 @@ async function waitCards(page, count) {
     return node && node.getAttribute('aria-busy') === 'false' && node.querySelectorAll('.am-card').length === expected;
   }, count);
 }
+async function openPicker(page, kind) {
+  if (!(await page.locator('#agToolsMenu').isVisible())) await page.locator('#agAdd').click();
+  const category = page.locator('[data-picker-kind="' + kind + '"]');
+  if (await category.getAttribute('aria-expanded') !== 'true') await category.click();
+  await page.locator('#agPicker-' + kind).waitFor();
+  await page.waitForFunction(k => !document.querySelector('#agPicker-' + k)?.textContent.includes('正在加载'), kind);
+}
 async function noOverflow(page) {
   const result = await page.evaluate(() => {
     const page = document.querySelector('.am-page') || document.querySelector('.ag-stage') || document.querySelector('.ag-config-page');
@@ -128,12 +135,15 @@ async function checkNeoData(base) {
     await page.locator('.am-switch').click();
     await page.locator('.am-readiness .am-status-disabled').waitFor();
     await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
-    assert.equal(await page.locator('[data-skill-chip="neodata-financial-search"]').count(), 0, 'disabled Skill is not attached');
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="neodata-financial-search"]').isDisabled(), true, 'disabled Skill cannot be selected');
     await page.goto(base + '/#/agent/market/skills/neodata-financial-search', { waitUntil: 'networkidle' });
     await page.locator('.am-switch').click();
     await page.locator('.am-readiness .am-status-available').waitFor();
     await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
-    await page.locator('[data-skill-chip="neodata-financial-search"].active').waitFor();
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="neodata-financial-search"]').getAttribute('aria-pressed'), 'true');
+    await page.keyboard.press('Escape');
     await page.screenshot({ path: path.join(ARTIFACTS, 'neodata-composer.png') });
     await page.locator('#agQuestion').fill('NeoData question');
     await page.locator('#agSend').click();
@@ -144,7 +154,9 @@ async function checkNeoData(base) {
     assert.equal(now.neodataCalls, before.neodataCalls + 1);
     assert.equal(now.calls, before.calls + 1);
     assert.ok(now.lastPrompt.includes('DATA_BEGIN NeoData'), 'model receives quoted NeoData material');
-    await page.locator('[data-skill-chip="neodata-financial-search"]').click();
+    await openPicker(page, 'skills');
+    await page.locator('[data-picker-entry="neodata-financial-search"]').click();
+    await page.keyboard.press('Escape');
     await page.locator('#agQuestion').fill('FAIL_PLEASE model only');
     await page.locator('#agSend').click();
     await page.locator('.ag-answer-error').last().waitFor();
@@ -236,11 +248,12 @@ async function checkSkillsAndConfiguration(base) {
   const counts = async () => (await context.request.get(base + '/api/test/calls')).json();
   try {
     await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
-    await page.locator('.ag-method-chip').first().waitFor();
-    assert.equal(await page.locator('.ag-method-chip.active').count(), 0, 'methods are off until a keyword or a click');
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="earnings-analysis"]').getAttribute('aria-pressed'), 'false', 'methods are off until a keyword or a click');
     await page.locator('#agQuestion').fill('宁德时代三季报的利润质量怎么样');
-    await page.locator('.ag-method-chip.active').waitFor();
-    assert.ok((await page.locator('.ag-method-chip.active').innerText()).includes('财报业绩解读'));
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="earnings-analysis"]').getAttribute('aria-pressed'), 'true');
+    await page.keyboard.press('Escape');
     const before = await counts();
     await page.locator('#agSend').click();
     await page.locator('.ag-used').waitFor();
@@ -256,11 +269,15 @@ async function checkSkillsAndConfiguration(base) {
     await page.locator('.ag-config-note').last().waitFor();
     assert.ok((await page.locator('#agFeed').innerText()).includes('已停用「可比公司分析」'));
     assert.equal((await counts()).calls, after.calls, 'switching by chat never calls the model');
-    await page.waitForFunction(() => ![...document.querySelectorAll('.ag-method-chip')].some(n => n.textContent.includes('可比公司分析')));
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="comps-analysis"]').isDisabled(), true);
+    await page.keyboard.press('Escape');
     await page.locator('#agQuestion').fill('启用可比公司分析');
     await page.locator('#agSend').click();
     await page.locator('.modal [data-yes]').click();
-    await page.waitForFunction(() => [...document.querySelectorAll('.ag-method-chip')].some(n => n.textContent.includes('可比公司分析')));
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="comps-analysis"]').isDisabled(), false);
+    await page.keyboard.press('Escape');
     await noOverflow(page);
     await page.screenshot({ path: path.join(ARTIFACTS, 'method-skills.png') });
 
@@ -390,8 +407,14 @@ async function checkWidth(base, width) {
     await page.locator('.ag-config-back').click();
     await page.locator('#agQuestion').waitFor();
     assert.equal(await page.locator('#agQuestion').inputValue(), draft);
-    await page.locator('#agAdd').click();
-    await page.locator('#agToolsMenu a[href*="tab=skills"]').click();
+    const inlineUrl = page.url();
+    await openPicker(page, 'skills');
+    assert.equal(page.url(), inlineUrl, 'composer capability categories stay inline');
+    assert.equal(await page.locator('#agQuestion').inputValue(), draft);
+    await page.keyboard.press('Escape');
+    if (width > 960 && await page.locator('.ag-market-entry').isVisible()) await page.locator('.ag-market-entry').click();
+    else await page.locator('.ag-market-shortcut').click();
+    await page.locator('.am-tabs a[href*="tab=skills"]').click();
     await waitCards(page, 3);
     await page.locator('[data-entry-id="earnings-analysis"]').click();
     await page.locator('.am-readiness .am-status-available').waitFor();
@@ -425,10 +448,10 @@ async function checkWidth(base, width) {
     const conversationUrl = page.url(), conversationPath = new URL(conversationUrl).hash.slice(1);
     const followup = 'EXISTING_CONVERSATION_DRAFT_' + width;
     await page.locator('#agQuestion').fill(followup);
-    await page.locator('#agAdd').click();
-    await page.locator('#agToolsMenu a[href*="tab=teams"]').click();
-    await waitCards(page, 5);
-    await page.locator('.am-return').click();
+    await openPicker(page, 'teams');
+    assert.equal(await page.locator('#agPicker-teams [data-picker-entry]').count(), 5);
+    assert.equal(page.url(), conversationUrl, 'expanding teams never navigates away');
+    await page.keyboard.press('Escape');
     await page.locator('#agQuestion').waitFor();
     assert.equal(page.url(), conversationUrl);
     assert.equal(await page.locator('#agQuestion').inputValue(), followup);
@@ -443,6 +466,59 @@ async function checkWidth(base, width) {
   } finally {
     await context.close();
   }
+}
+
+async function checkInlineComposer(base, width) {
+  const context = await browser.newContext({ viewport: { width, height: 900 } });
+  await context.route('**/*', route => {
+    if (new URL(route.request().url()).origin === base) return route.continue();
+    external.push(route.request().url()); return route.abort();
+  });
+  const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
+  const calls = async () => (await (await context.request.get(base + '/api/test/calls')).json()).calls;
+  try {
+    await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
+    const before = await calls(), originalUrl = page.url();
+    assert.equal(await page.locator('#agSelected,.ag-compose-hint,.ag-investment-disclaimer,.ag-permission,#agMic').count(), 0);
+    const box = await page.locator('.ag-compose').boundingBox();
+    assert.ok(box.height <= 120 && 900 - box.y - box.height <= 16, 'the uncluttered composer sits close to the bottom');
+    await page.locator('#agQuestion').fill('INLINE_DRAFT');
+    await openPicker(page, 'teams');
+    await page.locator('[data-picker-entry="full-research"]').click();
+    await page.waitForFunction(() => document.querySelector('#agModeName').textContent === '专家团');
+    assert.equal(await page.locator('#agQuestion').inputValue(), 'INLINE_DRAFT');
+    assert.equal(page.url(), originalUrl);
+    await page.locator('#agHarness').click();
+    await page.locator('[data-picker-entry="default-assistant"]').click();
+    await page.waitForFunction(() => document.querySelector('#agModeName').textContent === '普通问答');
+    await openPicker(page, 'skills');
+    const method = page.locator('[data-picker-entry="earnings-analysis"]');
+    await method.click();
+    await page.waitForFunction(() => document.querySelector('[data-picker-entry="earnings-analysis"]').getAttribute('aria-pressed') === 'true');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'inline-picker-' + width + '.png') });
+    await page.locator('[data-picker-kind="mcp"]').click();
+    await page.locator('[data-picker-entry="qq-mail"]').waitFor();
+    assert.equal(await page.locator('[data-picker-entry="qq-mail"]').isDisabled(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'agAdd');
+    await openPicker(page, 'skills');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await page.locator('[data-picker-kind="skills"]').getAttribute('aria-expanded'), 'false');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('[data-picker-kind="skills"]').getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'minimal-composer-' + width + '.png') });
+    if (width === 1440) {
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+      await openPicker(page, 'skills');
+      await page.screenshot({ path: path.join(ARTIFACTS, 'inline-picker-dark.png') });
+      await page.keyboard.press('Escape');
+    }
+    assert.equal(await calls(), before, 'inline selection never starts a model');
+    assert.equal(page.url(), originalUrl);
+    await noOverflow(page);
+    checks.push({ width, check: 'minimal bottom composer, inline executor/Skill choices, disabled MCP and keyboard controls', pass: true });
+  } finally { await context.close(); }
 }
 
 async function checkMarkdownStream(base, width) {
@@ -489,6 +565,8 @@ async function checkMarkdownStream(base, width) {
       await checkLayout(base, width, height);
     }
     if (!layoutOnly) {
+      await checkInlineComposer(base, 1440);
+      await checkInlineComposer(base, 390);
       await checkMarkdownStream(base, 1440);
       await checkMarkdownStream(base, 390);
       for (const width of [1440, 1280, 390]) await checkWidth(base, width);

@@ -8,7 +8,6 @@ const ROOT = path.resolve(__dirname, '..');
 const read = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const clone = value => value === undefined ? value : JSON.parse(JSON.stringify(value));
-const DISCLAIMER = '\u4ee5\u4e0a\u5185\u5bb9\u4ec5\u4f9b\u53c2\u8003\uff0c\u4e0d\u6784\u6210\u6295\u8d44\u5efa\u8bae';
 
 function element() {
   const classes = new Set();
@@ -79,7 +78,7 @@ function harness(options = {}) {
     }
     if (name === 'market.catalog.list') {
       catalogRequests.push(payload);
-      return Promise.resolve({ kind: 'skills', items: options.skills || [] });
+      return Promise.resolve({ kind: payload.kind, items: (options.catalogs && options.catalogs[payload.kind]) || options.skills || [] });
     }
     if (name.startsWith('research.run.')) {
       return new Promise((resolve, reject) => research.push({ name, payload, resolve, reject }));
@@ -95,6 +94,7 @@ function harness(options = {}) {
     assert.equal(name, 'agent.message.send');
     return new Promise((resolve, reject) => requests.push({ payload, options: streamOptions, resolve, reject }));
   }};
+  vm.runInContext(read('src/assets/js/core/agent-picker.js'), context);
   vm.runInContext(read('src/assets/js/pages/agent-research.js'), context);
   vm.runInContext(read('src/assets/js/pages/agent.js'), context);
 
@@ -115,6 +115,15 @@ function harness(options = {}) {
         nodes['#agSend'].fire('click');
       },
       feed() { return nodes['#agFeed'].innerHTML; },
+      async pick(kind, id) {
+        const menu = nodes['#agToolsMenu'];
+        if (!menu.innerHTML.includes('id="agPicker-' + kind + '"')) {
+          menu.delegated['[data-picker-kind]']({}, { getAttribute: () => kind });
+          await flush();
+        }
+        menu.delegated['[data-picker-entry]']({}, { getAttribute: name => name === 'data-picker-entry' ? id : kind });
+        await flush();
+      },
       editFailed(index) {
         assert.ok(root.delegated['[data-edit-failed]'], 'failed questions must be editable');
         root.delegated['[data-edit-failed]']({}, { getAttribute: () => String(index) });
@@ -129,13 +138,13 @@ function answer(detail, sources = [{ title: 'Mock model', type: 'model' }]) {
     report: { summary: 'SUMMARY_ONLY', detail, sources } };
 }
 
-test('full answer, final paragraph and persistent disclaimer are visible', async () => {
+test('full answers stay readable while the composer omits permanent footer copy', async () => {
   const app = harness();
   const view = app.mount();
   await flush();
   assert.ok(view.page.html.includes('\u6295\u7814\u667a\u80fd\u52a9\u624b'));
   assert.doesNotMatch(view.page.html, /\bPi\b/, 'the product must not be named after its harness');
-  assert.ok(view.page.html.includes(DISCLAIMER));
+  assert.doesNotMatch(view.page.html, /ag-investment-disclaimer|ag-compose-hint|id="agSelected"|ag-mic-button|ag-permission/);
   view.send('Explain a research idea');
   const detail = 'FIRST_LINE\n' + 'long answer '.repeat(200) + '\nFINAL_PARAGRAPH';
   app.requests[0].resolve(answer(detail));
@@ -410,13 +419,13 @@ test('market navigation preserves a per-conversation unsent draft without sendin
   assert.equal(app.requests.length, 0);
 });
 
-test('default selection returns as a visible executor and never auto-sends', async () => {
+test('default selection returns as a compact mode and never auto-sends', async () => {
   const app = harness({ stored: { agentMarketSelection: {
     path: '/agent', type: 'agent', id: 'default-assistant', name: 'Selected assistant', version: 'v1'
   } } });
   const view = app.mount();
   await flush();
-  assert.ok(view.nodes['#agSelected'].innerHTML.includes('Selected assistant'));
+  assert.equal(view.nodes['#agModeName'].textContent, '普通问答');
   assert.equal(app.stored.agentMarketSelection, null);
   assert.equal(app.requests.length, 0);
   view.send('Now send explicitly');
@@ -500,9 +509,7 @@ test('an enabled data Skill is used by default and can be skipped for one messag
   const view = app.mount();
   await flush();
   assert.deepEqual({ ...app.catalogRequests[0] }, { kind: 'skills', status: 'available' });
-  const chips = view.nodes['#agSelected'].innerHTML;
-  assert.ok(chips.includes('data-skill-chip="neodata-financial-search"'));
-  assert.ok(!chips.includes('earnings-analysis'), 'unadapted methods are never auto-selected');
+  assert.equal(view.nodes['#agAdd'].classList.contains('has-selection'), true);
   view.send('茅台今天涨了多少');
   assert.deepEqual(Array.from(app.requests[0].payload.skillIds), ['neodata-financial-search']);
   assert.equal(view.nodes['#agQuestion'].value, '');
@@ -510,7 +517,7 @@ test('an enabled data Skill is used by default and can be skipped for one messag
   await flush();
   assert.ok(view.feed().includes('NeoData'));
   assert.ok(view.feed().includes('Skill · NeoData 金融数据'));
-  view.root.delegated['[data-skill-chip]']({}, { getAttribute: () => 'neodata-financial-search' });
+  await view.pick('skills', 'neodata-financial-search');
   view.send('只问模型');
   assert.deepEqual(Array.from(app.requests[1].payload.skillIds), []);
 });
@@ -520,13 +527,43 @@ test('disabled or unconfigured data Skills are not attached to questions', async
     const app = harness({ skills: [skill] });
     const view = app.mount();
     await flush();
-    assert.ok(!view.nodes['#agSelected'].innerHTML.includes('data-skill-chip'));
+    assert.equal(view.nodes['#agAdd'].classList.contains('has-selection'), false);
     view.send('question');
     assert.deepEqual(Array.from(app.requests[0].payload.skillIds), []);
   }
 });
 
 const TEAM = { path: '/agent', type: 'team', id: 'full-research', name: '完整投研专家团', version: 'v1' };
+const INLINE_TEAM = { ...TEAM, status: 'available', available: true, selectable: true };
+test('inline executor selection stays on the page, preserves the draft and waits for an explicit send', async () => {
+  const app = harness({ catalogs: { teams: [INLINE_TEAM] } });
+  const view = app.mount(); await flush();
+  let navigations = 0; app.TA.router.go = () => navigations++;
+  view.nodes['#agQuestion'].value = 'UNSENT_TICKER';
+  await view.pick('teams', 'full-research');
+  assert.equal(view.nodes['#agModeName'].textContent, '专家团');
+  assert.equal(view.nodes['#agQuestion'].value, 'UNSENT_TICKER');
+  assert.equal(view.nodes['#agTradeDateWrap'].hidden, false);
+  assert.equal(navigations, 0);
+  assert.equal(app.requests.length + app.research.length, 0);
+});
+
+test('switching an existing conversation inline confirms and preserves the old conversation and draft', async () => {
+  for (const accepted of [true, false]) {
+    const old = { id: 'old-chat', question: 'Earlier question', executor: { type: 'agent', id: 'default-assistant', name: '助手' },
+      status: 'complete', messages: [{ role: 'user', text: 'Earlier question' }] };
+    const app = harness({ confirm: accepted, catalogs: { teams: [INLINE_TEAM] }, stored: { agentResearchRuns: [old] } });
+    const view = app.mount({ run: 'old-chat' }); await flush();
+    view.nodes['#agQuestion'].value = 'KEEP_MY_DRAFT';
+    await view.pick('teams', 'full-research');
+    assert.equal(app.confirms.length, 1);
+    assert.equal(view.nodes['#agModeName'].textContent, accepted ? '专家团' : '普通问答');
+    assert.equal(view.nodes['#agQuestion'].value, 'KEEP_MY_DRAFT');
+    assert.equal(app.stored.agentResearchRuns[0].id, 'old-chat');
+    assert.equal(app.requests.length + app.research.length, 0);
+  }
+});
+
 const ROLE_IDS = ['ta-fundamentals', 'ta-sentiment', 'ta-news', 'ta-technical', 'ta-bull', 'ta-bear', 'ta-research-manager',
   'ta-trader', 'ta-risk-aggressive', 'ta-risk-conservative', 'ta-risk-neutral', 'ta-portfolio-manager'];
 function teamRun(status, done, extra = {}) {
@@ -649,14 +686,14 @@ test('method Skills are auto-selected by keywords, can be toggled per message, a
   assert.notEqual(app.requests[1].payload.clientMessageId, app.requests[0].payload.clientMessageId);
   app.requests[1].resolve(answer('ANSWER_TWO'));
   await flush();
-  view.root.delegated['[data-skill-chip]']({}, chip('earnings-analysis'));
+  await view.pick('skills', 'earnings-analysis');
   view.send('今天大盘怎么样');
   assert.deepEqual(app.requests[2].payload.skillIds, ['earnings-analysis'], 'manual choice applies to one message');
   app.requests[2].resolve(answer('ANSWER_THREE'));
   await flush();
   view.nodes['#agQuestion'].value = '再看看财报';
   view.nodes['#agQuestion'].fire('input');
-  view.root.delegated['[data-skill-chip]']({}, chip('earnings-analysis'));
+  await view.pick('skills', 'earnings-analysis');
   view.nodes['#agSend'].fire('click');
   assert.deepEqual(app.requests[3].payload.skillIds, [], 'a manual off overrides the keyword');
 });
@@ -730,7 +767,7 @@ test('a finished expert-team report can be followed up by the default assistant 
   await flush();
   assert.ok(view.page.html.includes('data-followup-run="run-0123456789abcdef"'));
   view.root.delegated['[data-followup-run]']({}, { getAttribute: name => name === 'data-followup-run' ? 'run-0123456789abcdef' : '600519.SS' });
-  assert.ok(view.nodes['#agSelected'].innerHTML.includes('追问报告 · 600519.SS'));
+  assert.ok(view.nodes['#agToolsMenu'].innerHTML.includes('引用报告 · 600519.SS'));
   view.send('为什么给持有？');
   assert.equal(app.research.length, 0, 'a follow-up never starts a new run');
   assert.equal(app.requests[0].payload.contextRunId, 'run-0123456789abcdef');
