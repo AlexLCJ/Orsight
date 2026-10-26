@@ -7,6 +7,7 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 import sys
+import time
 
 import agent_catalog
 import neodata_skill
@@ -26,14 +27,27 @@ class BrowserRunManager(research_runs.RunManager):
         return super().create(provider, model_name, ticker, trade_date, **kwargs)
 
 
-def mock_answer(provider, model, message, session_id, reasoning_effort="", history=None):
+def mock_answer(provider, model, message, session_id, reasoning_effort="", history=None, on_delta=None):
     CALLS.append({"executor": "default-assistant", "model": model, "prompt": message[:300]})
     if "FAIL_PLEASE" in message:
         raise server.PiResponseError(502, "PROVIDER_UNAVAILABLE", "fixture failure")
+    detail = "MOCK_BROWSER_ANSWER: automated test fixture, not real investment research."
+    if 'STREAM_MARKDOWN_CHECK' in message or 'STREAM_FAIL_CHECK' in message:
+        chunks = ['# 流式标题\n\n**关键结论**正在逐步显示。\n\n',
+                  '- 第一条\n- 第二条\n\n> 引用说明\n\n',
+                  '```python\nprint("你好")\n```\n\n| 指标 | 值 |\n| --- | --- |\n| PE | 12 |\n\n',
+                  '[安全链接](https://example.com) [危险链接](javascript:alert%281%29)\n\n<img src=x onerror=alert(1)>\n\n最后一段。']
+        detail = ''.join(chunks)
+        if on_delta:
+            for index, chunk in enumerate(chunks):
+                on_delta(chunk)
+                time.sleep(1.2 if index == 0 else .2)
+                if 'STREAM_FAIL_CHECK' in message:
+                    raise server.PiResponseError(502, 'PROVIDER_UNAVAILABLE', 'fixture interrupted')
     return {"sessionId": session_id, "status": "complete", "type": "report",
             "model": provider["id"] + ":" + model,
             "report": {"summary": "Browser test fixture only",
-                       "detail": "MOCK_BROWSER_ANSWER: automated test fixture, not real investment research.",
+                       "detail": detail,
                        "sources": [{"title": "Local browser test fixture", "type": "model"}]}}
 
 

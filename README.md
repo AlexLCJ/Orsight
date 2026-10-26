@@ -59,7 +59,7 @@ python setup_env.py research   # 完整投研专家团（TradingAgents）
 
 官方 PyPI 较慢时可临时使用镜像，文件仍按锁定哈希校验，例如 PowerShell 中先执行 `$env:PIP_INDEX_URL="https://mirrors.aliyun.com/pypi/simple/"`。
 
-**平台限制：** 当前两个锁由 Windows/Python 3.14 解析，含平台 wheel 的哈希，尚不是 macOS/Linux 通用锁。macOS 本地开发不强制 Docker，但迁移前要生成并审核对应架构/解释器的锁，再验证 Lab、研究 worker 与进程清理；不能只替换成 `python3` 就认定隔离环境安装已经通过。
+**平台限制：** wheel 的 sha256 哈希随平台和解释器版本变化，因此每个平台各有一份锁：`requirements/<name>.lock.txt`（Windows/Python 3.14）与 `requirements/<name>.macos.lock.txt`（macOS arm64/CPython 3.12）。`setup_env.py` 会按当前平台自动选择；缺少对应锁时用 `python setup_env.py <name> --relock` 生成，生成的是当前平台的锁，不会覆盖其他平台。macOS 本地开发不强制 Docker，但换平台或换解释器后要重新生成并审核锁，再验证 Lab、研究 worker 与进程清理；不能只替换成 `python3` 就认定隔离环境安装已经通过。
 
 **以后只需启动一次：**
 
@@ -87,9 +87,11 @@ python main.py --web-only
 
 **2026-10-21 新增（已实现并通过离线回归，尚未用真实模型验收）：** 能力市场 Skills 里的「财报业绩解读」「可比公司分析」已接入默认助手（A 股适配版方法，输入框上方可选，问题含关键词时自动选中）；支持导入 Skill 包（检查后确认启用，脚本不执行）；专家团、分析师、行情工具都有开关；在对话里说“启用/停用 XX”即可修改；AI 配置可测试连接；问答记录保存在本机服务并防止同一消息重复调用模型；专家团可直接输入公司名称，完成后可基于报告追问。
 
+**2026-10-26 回答展示：** 助手支持 Markdown 标题、列表、代码块、表格和安全链接；普通问答随模型生成逐步显示，连接中断时保留未完成文本。历史回答和专家团分项报告同样支持 Markdown。已完成真实 DeepSeek Flash 页面验证及桌面/手机回归，详见[验收记录](docs/acceptance/chat-markdown-streaming-2026-10-26.md)。
+
 研究任务默认最多 60 次逻辑模型调用，请求输出上限 4096 Token/次，30 分钟触发停止，模型 SDK 自动重试关闭；worker 没有输出也受计时保护。限制随本次任务保存，费用金额未知；已发出的请求即使停止仍可能计费。这不是总 Token 或实际账单上限，真实服务支持仍待验收。见[运行控制验收](docs/acceptance/M4-runtime-guards.md)。
 
-**2026-10-20 完成度核对：** 模型配置/校验、五类市场、草稿导航、NeoData 受控检索、原生四团队及研究时限/请求限制均有实现及本机回归，已勾对应工程项。**智能问答首版仍未完成**：真实模型/NeoData、持久上下文、消息幂等、完整 Token/费用预算、逐事实证据、两类金融分析方法和固定题集尚未验收；当前只有 NeoData 有持久开关，不能说所有 Agent/团队已能启停。详见 [PRD](docs/PRD.md)、[AI Solution](docs/AI%20Solution.md) 和[本次完成度核对](docs/acceptance/AI-status-audit.md)。
+**2026-10-26 完成度更新（已用真实付费模型与真实数据源验收）：** 默认助手问答、方法 Skill、能力开关、消息幂等、服务端会话与上下文恢复、完整投研专家团（12 角色真实跑完）、报告追问、取消与任务落盘均已用真实 DeepSeek 与真实腾讯行情跑通，回归 Python 158 / Node 107 / 浏览器 23 组流程 + 12 组布局全部通过。**仍未完成**：NeoData 真实连接（未配置凭证）、策略→Notebook 回测闭环、逐事实引用核验、完整 Token/费用预算与真实账单、所有 Agent/团队启停与版本冻结、MCP/QQ 邮箱。依赖锁按平台分文件，`requirements/research.macos.lock.txt` 供 macOS arm64/CPython 3.12 使用，Windows 继续用 `requirements/research.lock.txt`。详见 [PRD](docs/PRD.md)、[AI Solution](docs/AI%20Solution.md) 和[完成度核对](docs/acceptance/AI-status-audit.md)。
 
 ## 使用 JupyterLab
 
@@ -106,6 +108,8 @@ python main.py --lab-demo --lab-python /path/to/python
 Notebook 文件保存在 `.cache/lab-demo/`，重启后保留修改。示例使用合成价格数据，其输出与回测列表中的示例收益分别展示。
 
 ## 开发调试
+
+日常开发、提交和推送使用 `dev/chandli` 分支；相关测试完成后再合并到 `main`。本机 `.cache/` 配置、密钥和 `.workbuddy/` 记忆文件不纳入新提交。
 
 日常使用统一运行 `python main.py` 即可。需要单独定位问题时，仍可分两个终端运行：
 

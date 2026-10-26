@@ -20,7 +20,7 @@
     if (state.promise) return state.promise;
     if (!force && state.snapshot && Date.now() - state.loadedAt < 180000) return Promise.resolve(state.snapshot);
     state.promise = TA.services.call('market.snapshot').then(function (snapshot) {
-      if (!snapshot || !snapshot.completePages || !Array.isArray(snapshot.stocks)) throw new Error('股票列表不完整');
+      if (!snapshot || !Array.isArray(snapshot.stocks) || !snapshot.stocks.length) throw new Error('股票列表不完整');
       state.snapshot = snapshot;
       state.loadedAt = Date.now();
       state.error = '';
@@ -63,7 +63,7 @@
     if (state.pollPromise || state.promise) return state.pollPromise || state.promise;
     var previous = state.snapshot && snapshotVersion(state.snapshot);
     state.pollPromise = TA.services.call('market.snapshot').then(function (snapshot) {
-      if (!snapshot || !snapshot.completePages || !Array.isArray(snapshot.stocks)) throw new Error('股票列表不完整');
+      if (!snapshot || !Array.isArray(snapshot.stocks) || !snapshot.stocks.length) throw new Error('股票列表不完整');
       state.snapshot = snapshot;
       state.loadedAt = Date.now();
       state.error = '';
@@ -213,6 +213,8 @@
       '<div class="notice mb16"><span class="n-icon">' + TA.icon('info') + '</span><div>' +
       '本次来源返回 ' + snapshot.reportedEntries + ' 条记录，识别出 ' + snapshot.recognizedStocks + ' 个沪深京 A 股代码；' +
       snapshot.quotedStocks + ' 只有效报价，' + snapshot.unquotedStocks + ' 只暂无报价。' +
+      (snapshot.missingEntries ? '<b> 行情源按价格排序，抓取过程中有 ' + snapshot.missingEntries +
+        ' 条记录因排序变动未取到，本页不包含这些股票。</b>' : '') +
       '这是行情源记录数，尚未与交易所上市名录逐项核验。' +
       (snapshot.stale ? '<b> 当前显示旧快照。</b>' : '') + '</div></div>' +
       '<div class="stat-grid live-index-grid">' + cards + '</div>' +

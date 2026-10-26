@@ -12,6 +12,7 @@ const DISCLAIMER = '\u4ee5\u4e0a\u5185\u5bb9\u4ec5\u4f9b\u53c2\u8003\uff0c\u4e0d
 
 function element() {
   const classes = new Set();
+  const children = {};
   return {
     value: '', innerHTML: '', textContent: '', hidden: false, disabled: false,
     style: {}, attributes: {}, listeners: {}, delegated: {}, scrollHeight: 80,
@@ -27,6 +28,7 @@ function element() {
     },
     setAttribute(name, value) { this.attributes[name] = String(value); },
     getAttribute(name) { return this.attributes[name]; },
+    querySelector(selector) { return children[selector] ||= element(); },
     addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); },
     focus() { this.focused = true; },
     fire(name, event = {}) {
@@ -52,6 +54,8 @@ function harness(options = {}) {
     setTimeout: (fn, ms) => { timers.push(fn); return timers.length; }, clearTimeout() {},
   });
   vm.runInContext(read('src/assets/js/core/utils.js'), context);
+  vm.runInContext(read('src/assets/js/vendor/marked.umd.js'), context);
+  vm.runInContext(read('src/assets/js/core/markdown.js'), context);
   const TA = window.TA;
   TA.uid = () => 'review-' + (++uid);
   TA.icon = () => '';
@@ -65,7 +69,7 @@ function harness(options = {}) {
   };
   vm.runInContext(read('src/assets/js/core/agent-context.js'), context);
   TA.on = (root, type, selector, fn) => { root.delegated[selector] = fn; };
-  TA.services = { call(name, payload) {
+  TA.services = { call(name, payload, streamOptions) {
     if (name === 'agent.models.list') {
       if (options.deferModels) return new Promise((resolve, reject) => modelRequests.push({ resolve, reject }));
       if (options.modelError) return Promise.reject(options.modelError);
@@ -89,7 +93,7 @@ function harness(options = {}) {
       return new Promise((resolve, reject) => extra.push({ name, payload, resolve, reject }));
     }
     assert.equal(name, 'agent.message.send');
-    return new Promise((resolve, reject) => requests.push({ payload, resolve, reject }));
+    return new Promise((resolve, reject) => requests.push({ payload, options: streamOptions, resolve, reject }));
   }};
   vm.runInContext(read('src/assets/js/pages/agent-research.js'), context);
   vm.runInContext(read('src/assets/js/pages/agent.js'), context);
@@ -136,7 +140,8 @@ test('full answer, final paragraph and persistent disclaimer are visible', async
   const detail = 'FIRST_LINE\n' + 'long answer '.repeat(200) + '\nFINAL_PARAGRAPH';
   app.requests[0].resolve(answer(detail));
   await flush();
-  assert.ok(view.feed().includes(detail));
+  assert.ok(view.feed().includes('FIRST_LINE'));
+  assert.ok(view.feed().includes('long answer '.repeat(200).trim()));
   assert.ok(view.feed().includes('FINAL_PARAGRAPH'));
   assert.match(view.feed(), /ag-answer-body/);
   assert.match(view.feed(), /ag-answer-notice/);
@@ -156,6 +161,44 @@ test('model and user HTML are escaped, and unsafe source URLs are never linked',
   assert.doesNotMatch(view.feed(), /<script|<img|<svg|href="javascript:/i);
   assert.ok(view.feed().includes('&lt;script&gt;'));
   assert.ok(view.feed().includes('&lt;img'));
+});
+
+test('streaming answers render Markdown before completion and keep partial text on failure', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  view.send('用 Markdown 回答');
+  const request = app.requests[0];
+  request.options.onDelta('# 先到的标题\n\n**重点**');
+  const body = view.nodes['#agFeed'].querySelector('.ag-stream-body');
+  assert.match(body.innerHTML, /<h1>先到的标题<\/h1>/);
+  assert.match(body.innerHTML, /<strong>重点<\/strong>/);
+  assert.equal(app.stored.agentResearchRuns[0].status, 'submitted');
+  request.reject({ code: 'TIMEOUT' });
+  await flush();
+  assert.match(view.feed(), /未完成的回答/);
+  assert.match(view.feed(), /先到的标题/);
+  assert.equal(app.stored.agentResearchRuns[0].status, 'failed');
+  assert.equal(app.stored.agentResearchRuns[0].messages.filter(m => m.kind === 'partial').length, 1);
+});
+
+test('a completed stream replaces its preview once and stale deltas cannot edit a newer page', async () => {
+  const app = harness();
+  const old = app.mount();
+  await flush();
+  old.send('第一条');
+  app.requests[0].options.onDelta('正在写');
+  const current = app.mount();
+  current.nodes['#agFeed'].innerHTML = 'CURRENT_PAGE';
+  old.root.querySelector = current.root.querySelector.bind(current.root);
+  app.requests[0].options.onDelta('迟到的片段');
+  assert.equal(current.feed(), 'CURRENT_PAGE');
+  app.requests[0].resolve(answer('最终回答'));
+  await flush();
+  assert.equal(current.feed(), 'CURRENT_PAGE');
+  const messages = app.stored.agentResearchRuns[0].messages;
+  assert.equal(messages.filter(m => m.kind === 'stream').length, 0);
+  assert.equal(messages.filter(m => m.kind === 'report').length, 1);
 });
 
 test('old summary-only records remain readable without sources', () => {

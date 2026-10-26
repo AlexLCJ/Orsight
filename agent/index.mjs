@@ -675,7 +675,7 @@ async function createAgentService(options = {}) {
    * 处理一次 POST /agent/message。返回 { status, body }，不抛出请求级异常。
    * 所有对外错误消息均经过 apiKey 脱敏。
    */
-  async function handleAgentMessage(body) {
+  async function handleAgentMessage(body, onDelta) {
     const validated = validateMessageRequest(body);
     if (!validated.ok) {
       return { status: 400, body: makeErrorBody(validated.code, validated.message) };
@@ -740,11 +740,35 @@ async function createAgentService(options = {}) {
     // A new or rebuilt session has no memory of earlier turns; replay them as quoted context once.
     const restore = created && norm.history.length > 0;
     const prompt = restore ? buildHistoryPrompt(norm.history, norm.message) : norm.message;
+    // Hold a suffix so a key split across provider chunks cannot leak in the stream.
+    let pending = "";
+    const flushDelta = (final = false) => {
+      pending = sanitizeText(pending, secrets);
+      let holdback = 0;
+      if (!final) {
+        for (const secret of secrets) {
+          for (let n = Math.min(pending.length, secret.length - 1); n > holdback; n -= 1) {
+            if (pending.endsWith(secret.slice(0, n))) { holdback = n; break; }
+          }
+        }
+        if (/[\uD800-\uDBFF]$/.test(pending)) holdback = Math.max(holdback, 1);
+      }
+      const count = pending.length - holdback;
+      if (count) { onDelta?.(pending.slice(0, count)); pending = pending.slice(count); }
+    };
+    let unsubscribe;
     try {
+      if (onDelta) unsubscribe = entry.session.subscribe((event) => {
+        if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") {
+          pending += event.assistantMessageEvent.delta;
+          flushDelta();
+        }
+      });
       await entry.session.prompt(prompt);
     } catch (err) {
       return fail(502, "PROVIDER_UNAVAILABLE", `model request failed: ${errorToText(err)}`);
     } finally {
+      unsubscribe?.();
       entry.busy = false;
       entry.lastUsedAt = now();
     }
@@ -758,7 +782,7 @@ async function createAgentService(options = {}) {
         lastAssistant.errorMessage || "model provider returned an error",
       );
     }
-    const reply = entry.session.getLastAssistantText();
+    const reply = sanitizeText(entry.session.getLastAssistantText() ?? "", secrets);
     if (typeof reply !== "string" || reply.trim().length === 0) {
       return fail(
         502,
@@ -766,6 +790,8 @@ async function createAgentService(options = {}) {
         lastAssistant?.errorMessage || "model returned an empty response",
       );
     }
+
+    flushDelta(true);
 
     const elapsedMs = now() - startedAtMs;
     logger.info(
@@ -921,11 +947,24 @@ function createHttpHandler(service) {
           );
         }
         const startedAtMs = Date.now();
-        const result = await service.handleAgentMessage(parsed);
+        const streaming = String(req.headers.accept || "").includes("application/x-ndjson");
+        const event = (value) => {
+          if (res.destroyed) return;
+          if (!res.headersSent) res.writeHead(200, {
+            "content-type": "application/x-ndjson; charset=utf-8",
+            "cache-control": "no-store", "x-accel-buffering": "no",
+          });
+          res.write(JSON.stringify(value) + "\n");
+        };
+        const result = await service.handleAgentMessage(parsed, streaming ? (text) => event({ type: "delta", text }) : undefined);
         logger.info(
           `${requestId} ${req.method} ${pathname} -> ${result.status} ${result.body.code ?? "ok"} ` +
             `in ${Date.now() - startedAtMs}ms`,
         );
+        if (streaming) {
+          event({ type: result.status === 200 ? "result" : "error", status: result.status, data: result.body });
+          return res.end();
+        }
         return sendJson(res, result.status, result.body);
       }
       return sendJson(res, 404, makeErrorBody("NOT_FOUND", `no such path: ${req.method} ${pathname}`));

@@ -177,7 +177,7 @@
       ? '模型基于本次检索资料整理 · 数据来自第三方服务，请以来源与检索时间为准'
       : (hasReport ? '模型基于专家团报告解释 · 报告由模型生成，未经独立核查'
         : '模型回答 · 未经外部资料核查，不代表已查询实时行情或公告')) + '</div>' +
-      '<div class="ag-answer-body">' + TA.esc(text) + '</div>' +
+      '<div class="ag-answer-body ag-markdown">' + TA.markdown.render(text) + '</div>' +
       (sources.length ? '<div class="ag-chat-sources"><b>来源记录（未核查）</b>' + sources.map(function (source) {
         var title = TA.esc(typeof source.title === 'string' ? source.title : (typeof source.name === 'string' ? source.name : '来源记录'));
         var url = typeof source.url === 'string' && /^https?:\/\/[^\s<>"']+$/i.test(source.url) ? source.url : '';
@@ -207,6 +207,11 @@
   }
   var RECOVERABLE = { TIMEOUT: true, REQUEST_FAILED: true, AGENT_NOT_CONNECTED: true, DUPLICATE_IN_PROGRESS: true, AGENT_BAD_RESPONSE: true };
   function assistantHtml(message, index) {
+    if (message.kind === 'stream' || message.kind === 'partial') {
+      return '<div class="ag-answer-title">' + (message.kind === 'stream' ? '正在回答' : '未完成的回答') + '</div>' +
+        '<div class="ag-answer-body ag-markdown' + (message.kind === 'stream' ? ' ag-stream-body' : '') + '"' +
+        (message.kind === 'stream' ? ' aria-busy="true"' : '') + '>' + TA.markdown.render(message.text) + '</div>';
+    }
     if (message.kind === 'error') {
       var info = errorInfo({ code: message.errorCode });
       var recover = RECOVERABLE[info.code] && typeof message.clientMessageId === 'string';
@@ -249,7 +254,7 @@
           '<b>' + example.title + '</b><small>' + TA.esc(example.text) + '</small></span>' + TA.icon('chevronRight', 'sm') + '</button>';
       }).join('') + '</div></div>';
     var messages = recordMessages(record).slice();
-    if (busy) messages.push({ role: 'assistant', kind: 'loading' });
+    if (busy && (!messages.length || messages[messages.length - 1].kind !== 'stream')) messages.push({ role: 'assistant', kind: 'loading' });
     return '<div class="ag-conversation"><div class="ag-conversation-date">本地研究记录 · ' + TA.esc(record.createdAt) + '</div>' +
       messages.map(function (message, index) {
         if (message.role === 'user') return '<div class="ag-turn ag-turn-user"><div class="ag-user-message">' + TA.esc(message.text) +
@@ -423,8 +428,9 @@
         TA.agentContext.remember(composerParams, executor, !!selected);
       }
       function renderFeed() {
+        var follow = !feed.clientHeight || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 100;
         feed.innerHTML = feedHtml(selected, busy);
-        requestAnimationFrame(function () { if (isActive()) feed.scrollTop = feed.scrollHeight; });
+        requestAnimationFrame(function () { if (isActive() && follow) feed.scrollTop = feed.scrollHeight; });
       }
       function renderHarness() {
         var team = TA.agentResearch.isTeam(executor);
@@ -673,12 +679,40 @@
           harnessId: 'pi', mode: 'general'
         };
         if (userMessage.contextRunId) payload.contextRunId = userMessage.contextRunId;
-        TA.services.call('agent.message.send', payload).then(function (result) {
+        var partial = null, framePending = false, finished = false;
+        function onDelta(text) {
+          if (finished || typeof text !== 'string' || !text) return;
+          if (!partial) {
+            partial = { role: 'assistant', kind: 'stream', text: '' };
+            record.messages.push(partial);
+            if (isActive() && selected && selected.id === record.id) renderFeed();
+          }
+          partial.text += text;
+          if (framePending) return;
+          framePending = true;
+          requestAnimationFrame(function () {
+            framePending = false;
+            if (finished || !isActive() || !selected || selected.id !== record.id) return;
+            var body = feed.querySelector('.ag-stream-body');
+            var follow = !feed.clientHeight || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 100;
+            if (body) body.innerHTML = TA.markdown.render(partial.text);
+            if (follow) feed.scrollTop = feed.scrollHeight;
+          });
+        }
+        function finishPartial(keep) {
+          finished = true;
+          if (!partial) return;
+          if (keep) partial.kind = 'partial';
+          else record.messages = record.messages.filter(function (item) { return item !== partial; });
+        }
+        TA.services.call('agent.message.send', payload, { onDelta: onDelta }).then(function (result) {
           if (result && result.sessionId) record.sessionId = result.sessionId;
           if (result && typeof result.clarification === 'string' && result.clarification.trim()) {
+            finishPartial(false);
             record.status = 'clarification'; record.clarification = result.clarification;
             record.messages.push({ role: 'assistant', kind: 'clarification', text: result.clarification });
           } else if (result && result.status !== 'failed' && hasAnswer(result.report)) {
+            finishPartial(false);
             record.status = 'complete'; record.report = result.report;
             record.messages.push({ role: 'assistant', kind: 'report', report: result.report,
               skillsUsed: result.skillsUsed, toolsUsed: result.toolsUsed, contextRestored: result.contextRestored === true,
@@ -691,6 +725,7 @@
           delete record.errorCode;
           saveRecord(record);
         }).catch(function (error) {
+          finishPartial(true);
           var info = errorInfo(error);
           record.status = 'failed'; record.errorCode = info.code;
           record.messages.push({ role: 'assistant', kind: 'error', errorCode: info.code, question: userMessage.text,
