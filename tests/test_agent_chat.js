@@ -543,7 +543,7 @@ test('inline executor selection stays on the page, preserves the draft and waits
   await view.pick('teams', 'full-research');
   assert.equal(view.nodes['#agModeName'].textContent, '专家团');
   assert.equal(view.nodes['#agQuestion'].value, 'UNSENT_TICKER');
-  assert.equal(view.nodes['#agTradeDateWrap'].hidden, false);
+  assert.ok(!view.page.html.includes('agTradeDate'));
   assert.equal(navigations, 0);
   assert.equal(app.requests.length + app.research.length, 0);
 });
@@ -577,7 +577,7 @@ test('the full team asks for a ticker, confirms cost and starts a server-side ru
   const app = harness({ stored: { agentMarketSelection: TEAM } });
   const view = app.mount();
   await flush();
-  assert.equal(view.nodes['#agTradeDateWrap'].hidden, false);
+  assert.ok(!view.page.html.includes('agTradeDate'));
   assert.match(view.nodes['#agQuestion'].placeholder, /股票代码/);
   view.send('not a ticker!');
   assert.equal(app.extra[0].name, 'agent.stock.resolve');
@@ -594,8 +594,8 @@ test('the full team asks for a ticker, confirms cost and starts a server-side ru
   assert.match(app.confirms[0].message, /金额未知/);
   assert.doesNotMatch(app.confirms[0].message, /5–15/);
   assert.equal(app.research[0].name, 'research.run.create');
-  assert.deepEqual({ ...app.research[0].payload, tradeDate: 'D' },
-    { ticker: '600519', tradeDate: 'D', modelId: 'review:mock', confirmed: true });
+  assert.deepEqual({ ...app.research[0].payload },
+    { ticker: '600519', tradeDate: app.TA.agentResearch.today(), modelId: 'review:mock', confirmed: true });
   assert.equal(app.requests.length, 0, 'teams never fall back to ordinary Q&A');
   app.research[0].resolve({ run: teamRun('running', 2) });
   await flush();

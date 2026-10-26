@@ -112,18 +112,10 @@ html[data-theme="dark"] .ag-stage {
 .ag-compose textarea { display: block; width: 100%; min-height: 58px; max-height: clamp(44px, calc(100dvh - 300px), 160px); padding: 15px 17px 7px; border: 0; outline: 0; resize: none; background: transparent; color: var(--ag-text); font-size: 14px; line-height: 1.7; overflow-y: auto; }
 .ag-compose textarea:focus-visible { outline: none; box-shadow: none; }
 .ag-compose textarea::placeholder { color: var(--ag-subtle); }
-.ag-trade-date { display: inline-flex; align-items: center; gap: 5px; color: var(--ag-muted); font-size: 11px; white-space: nowrap; }
-.ag-trade-date[hidden] { display: none; }
-.ag-trade-date input { height: 30px; padding: 0 6px; border: 1px solid var(--ag-line); border-radius: 8px; background: var(--ag-canvas); color: var(--ag-text); font-size: 11px; }
 .ar-card { display: flex; flex-direction: column; gap: 10px; }
 .ar-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .ar-head > div { min-width: 0; overflow-wrap: anywhere; }
 .ar-head small { color: var(--ag-subtle); font-size: 11px; }
-@media (max-width: 520px) {
-  .ag-compose-toolbar:has(.ag-trade-date:not([hidden])) { flex-wrap: wrap; row-gap: 4px; }
-  .ag-compose-toolbar:has(.ag-trade-date:not([hidden])) .ag-compose-right { flex-basis: 100%; }
-  .ag-trade-date input { width: 118px; }
-}
 .ar-status { flex-shrink: 0; padding: 3px 8px; border-radius: 6px; background: var(--ag-soft); color: var(--ag-muted); font-size: 11px; }
 .ar-status-running, .ar-status-queued { color: var(--ag-accent); }
 .ar-status-complete { background: var(--success-soft); color: var(--ag-text); }
