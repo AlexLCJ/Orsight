@@ -186,7 +186,8 @@ async function checkTeam(base, width) {
     await page.goto(base + '/#/agent/market/teams/full-research', { waitUntil: 'networkidle' });
     await page.locator('.am-readiness .am-status-available').waitFor();
     await page.locator('[data-use-entry]').click();
-    await page.locator('#agTradeDateWrap:not([hidden])').waitFor();
+    await page.locator('#agHarness.active').waitFor();
+    assert.equal(await page.locator('#agTradeDate').count(), 0);
     assert.ok((await page.locator('#agHarnessLabel').innerText()).includes('TradingAgents'));
     await page.locator('#agQuestion').fill('600519');
     await page.locator('#agSend').click();

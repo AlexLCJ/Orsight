@@ -311,7 +311,6 @@
       '<div class="ag-compose-toolbar"><div class="ag-compose-left"><div class="ag-menu-anchor"><button type="button" class="ag-add-button" id="agAdd" aria-label="浏览研究能力" aria-expanded="false" aria-controls="agToolsMenu">' + TA.icon('plus', 'lg') + '</button>' +
       '<div class="ag-popover ag-tools-menu" id="agToolsMenu" role="dialog" aria-label="选择研究能力" hidden></div></div>' +
       '<button type="button" class="ag-harness-toggle" id="agHarness" aria-expanded="false" aria-controls="agToolsMenu"><span id="agModeName">普通问答</span>' + TA.icon('chevronDown', 'sm') + '</button>' +
-      '<label class="ag-trade-date" id="agTradeDateWrap" hidden><span>截至</span><input type="date" id="agTradeDate" aria-label="研究截止日期"></label>' +
       '</div>' +
       '<div class="ag-compose-right"><div class="ag-menu-anchor ag-model-anchor"><button type="button" class="ag-model-button" id="agModel" aria-expanded="false" aria-controls="agModelMenu"><span id="agModelName">' +
       '未配置模型</span><span class="ag-effort-label" id="agEffortName">' + ({ quick: '快速', standard: '标准', deep: '深入' }[initialEffort] || '标准') + '</span>' + TA.icon('chevronDown', 'sm') + '</button>' +
@@ -458,7 +457,6 @@
         var picked = !deep && !team ? chosenSkills() : [];
         var data = picked.some(function (skill) { return skill.kind === 'data'; });
         var methods = picked.filter(function (skill) { return skill.kind === 'method'; });
-        root.querySelector('#agTradeDateWrap').hidden = !team;
         root.querySelector('#agModeName').textContent = team ? '专家团' : '普通问答';
         modeButton.classList.toggle('active', team);
         input.placeholder = team ? '输入公司名称或股票代码…' : '向投研助手提问，或描述你的投资想法…';
@@ -520,7 +518,7 @@
         }).finally(function () { if (isActive()) { busy = false; resizeInput(); } });
       }
       function submitResearch(ticker, displayName) {
-        var tradeDate = root.querySelector('#agTradeDate').value || TA.agentResearch.today();
+        var tradeDate = TA.agentResearch.today();
         if (!TA.agentResearch.validTicker(ticker)) {
           showNotice({ title: '股票代码格式不正确', text: 'A 股填 6 位代码（如 600519），美股/港股填代码（如 AAPL、0700.HK）。' });
           return;
@@ -931,8 +929,6 @@
         renderHistory();
       }).catch(function () {});
       if (!selected && typeof params.run === 'string' && /^srv-[\w-]{1,64}$/.test(params.run)) loadServerRecord(params.run.slice(4));
-      var dateInput = root.querySelector('#agTradeDate');
-      dateInput.value = dateInput.max = TA.agentResearch.today();
       renderComposer(); resizeInput(); pollResearch();
     } };
   };
