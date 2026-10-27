@@ -622,7 +622,7 @@ Node/依赖缺失、Pi 启动失败或后续退出时保留行情与静态页，
 | MCP | 服务身份、用途、连接/授权状态和允许工具 | 本期只登记占位卡片及详情；QQ 邮箱不启动服务、不做 OAuth、不读写邮件 |
 | 工具 | 名称、参数 schema、执行器、输入/输出、权限、来源字段和调用上限 | 只开放已登记的业务动作；未接入项不可调用，不把函数描述当成真实函数 |
 
-目录由单一 manifest、`agent_catalog.py` 和只读接口提供，NeoData 另有 `/enabled` 与凭证接口，通用配置/绑定仍未实现。状态含 `unadapted/unconfigured/available/disabled/incompatible/error/in_team`：默认助手就绪时可提交；完整团队还需研究环境；成员随团队运行；NeoData 依凭证/启停派生状态；其他方法与 MCP 保持待适配。“可提交”不是正式模型/授权/资料验证通过，不能替代未勾的真实可用性验收。
+目录由单一 manifest、`agent_catalog.py` 和只读接口提供，NeoData 另有 `/enabled` 与凭证接口，通用配置/绑定仍未实现。状态含 `unadapted/unconfigured/available/disabled/incompatible/error/in_team`：默认助手就绪时可使用；完整团队还需研究环境；成员随团队运行；NeoData 依凭证/启停派生状态；其他方法与 MCP 保持待适配。“可使用”不是正式模型/授权/资料验证通过，不能替代未勾的真实可用性验收。
 
 ### 14.2 已核实的四团队与 12 角色映射
 

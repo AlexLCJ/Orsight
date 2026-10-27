@@ -310,6 +310,16 @@ test('market assets, compatibility routes and explanatory terms are registered',
   for (const name of ['Agent', 'Skills', 'MCP']) assert.ok(terms[name]);
 });
 
+test('the ready state is labelled 可使用 for users in both badge and filter', async () => {
+  const app = harness(), view = app.mount({ kind: 'agents', id: 'default-assistant' });
+  app.requests[0].resolve({ entry: entry('agents', 'default-assistant',
+    { status: 'available', available: true, selectable: true }) });
+  await flush();
+  assert.match(view.html(), /am-status-available[^>]*><i aria-hidden="true"><\/i>可使用/);
+  assert.ok(!view.html().includes('可提交'), 'the internal term must not reach the page');
+  assert.ok(view.page.html.includes('<option value="available">可使用</option>'), 'the status filter uses the same word');
+});
+
 test('switchable teams keep both the switch and the use action; fixed members only show a switch', async () => {
   const app = harness(), view = app.mount({ kind: 'teams', id: 'full-research' });
   app.requests[0].resolve({ entry: entry('teams', 'full-research', {
