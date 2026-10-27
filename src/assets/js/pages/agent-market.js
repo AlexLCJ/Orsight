@@ -8,9 +8,9 @@
     { id: 'agents', name: 'Agent', icon: 'bot', help: '默认助手固定展示；研究成员与专家团共用同一角色定义。' },
     { id: 'skills', name: 'Skills', icon: 'book', help: '研究方法与数据来源，不是额外模型。内置方法默认启用；也可以导入 Skill 包，检查并确认后启用。' },
     { id: 'mcp', name: 'MCP', icon: 'server', help: '外部服务连接器。未接入时不建立连接，也不读取真实邮箱。' },
-    { id: 'tools', name: '工具', icon: 'tool', help: '可审查的查询、计算与业务动作。标为“可提交”的工具已接入默认助手，其余仍待接入。' }
+    { id: 'tools', name: '工具', icon: 'tool', help: '可审查的查询、计算与业务动作。标为“可使用”的工具已接入默认助手，其余仍待接入。' }
   ];
-  var STATES = { unadapted: '待接入', unconfigured: '未配置', available: '可提交', pending_review: '待审核', disabled: '已停用', incompatible: '不兼容', error: '服务未连接', in_team: '随专家团运行' };
+  var STATES = { unadapted: '待接入', unconfigured: '未配置', available: '可使用', pending_review: '待审核', disabled: '已停用', incompatible: '不兼容', error: '服务未连接', in_team: '随专家团运行' };
   var MODES = { data: '对话中自动先查数据', standalone: '可独立使用', team_context: '需要团队上下文', workflow: '按四团队流程协作', method: '绑定后续研究的方法', connector: '需单独授权的连接器', tool: '受限业务工具' };
   var ENTRY_ID = /^[a-z][a-z0-9-]{0,63}$/;
 
