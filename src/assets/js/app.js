@@ -65,8 +65,9 @@
   R.add('/agent/factors', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
   R.add('/agent/research', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
   R.add('/agent/config', h(P.agentConfig), { module: 'agent', nav: 'agentAssistant', title: 'AI 配置' });
-  R.add('/agent/market', h(P.agentMarket), { module: 'agent', nav: 'agentMarket', title: '能力市场' });
-  R.add('/agent/market/:kind/:id', h(P.agentMarket), { module: 'agent', nav: 'agentMarket', title: '能力详情' });
+  // 同一个能力市场外框：分类/详情切换只更新内容区，不重建标题和分类栏。
+  R.add('/agent/market', h(P.agentMarket), { module: 'agent', nav: 'agentMarket', title: '能力市场', reuse: 'agent-market' });
+  R.add('/agent/market/:kind/:id', h(P.agentMarket), { module: 'agent', nav: 'agentMarket', title: '能力详情', reuse: 'agent-market' });
   // 兼容旧插件收藏；能力目录不再属于模型 API 配置。
   R.add('/agent/plugins', redirect('/agent/market?tab=tools'), { module: 'agent', nav: 'agentMarket', title: '能力市场' });
   R.add('/agent/decisions', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });

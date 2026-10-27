@@ -40,14 +40,20 @@ function listing(kind, items) {
 function element() {
   return {
     value: '', innerHTML: '', textContent: '', attributes: {}, listeners: {}, delegated: {},
+    isConnected: true,
+    classList: { contains() { return false; }, toggle() {}, add() {}, remove() {} },
     setAttribute(key, value) { this.attributes[key] = String(value); },
+    getAttribute(key) { return this.attributes[key] ?? null; },
+    removeAttribute(key) { delete this.attributes[key]; },
+    querySelectorAll() { return []; },
     addEventListener(key, fn) { (this.listeners[key] ||= []).push(fn); },
     fire(key, event = {}) { for (const fn of this.listeners[key] || []) fn(event); },
   };
 }
 function harness(initial = {}, confirmation = true) {
-  const stored = clone(initial), requests = [], navigation = [], confirmations = [];
-  const context = vm.createContext({ window: {}, setTimeout, clearTimeout, history: { replaceState() {} } });
+  const stored = clone(initial), requests = [], navigation = [], confirmations = [], replaced = [];
+  const context = vm.createContext({ window: {}, setTimeout, clearTimeout,
+    history: { replaceState(_state, _title, url) { replaced.push(url); } } });
   vm.runInContext(read('src/assets/js/core/utils.js'), context);
   vm.runInContext(read('src/assets/js/vendor/marked.umd.js'), context);
   vm.runInContext(read('src/assets/js/core/markdown.js'), context);
@@ -70,6 +76,8 @@ function harness(initial = {}, confirmation = true) {
     return {
       root, page, nodes,
       html: () => nodes['#amResults'].innerHTML,
+      // 模拟路由的复用通道：同一个根节点上只更新内容区，不重新 mount。
+      update(params = {}) { TA.pages.agentMarket(params).update(root, params); },
       search(query, status = '') {
         nodes['#amSearch'].value = query; nodes['#amStatus'].value = status;
         nodes['#amFilters'].fire('submit', { preventDefault() {} });
@@ -77,7 +85,7 @@ function harness(initial = {}, confirmation = true) {
       use() { nodes['#amPage'].delegated['[data-use-entry]'](); },
     };
   }
-  return { mount, TA, stored, requests, navigation, confirmations };
+  return { mount, TA, stored, requests, navigation, confirmations, replaced };
 }
 
 test('market has five categories and only reads its catalog when opened', async () => {
@@ -107,6 +115,20 @@ test('agents pin the one canonical default even when filters match no research m
   assert.ok(view.html().includes('default-assistant'));
 });
 
+test('a late response for the previous category cannot overwrite the reused page', async () => {
+  const app = harness(), view = app.mount({ tab: 'teams' });
+  view.update({ tab: 'skills' });
+  assert.equal(app.requests.length, 2);
+  app.requests[1].resolve(listing('skills'));
+  await flush();
+  const newest = view.html();
+  assert.ok(newest.includes('earnings-analysis'));
+  app.requests[0].resolve(listing('teams'));
+  await flush();
+  assert.equal(view.html(), newest, 'the delayed team payload must not replace the skills content');
+  assert.ok(!view.html().includes('full-research'));
+});
+
 test('a late search result cannot overwrite a newer search on the same page', async () => {
   const app = harness(), view = app.mount({ tab: 'agents' });
   view.search('technical');
@@ -132,6 +154,42 @@ test('late catalog responses and failures cannot alter a new page on a reused ro
     await flush();
     assert.ok(current.html().includes('earnings-analysis'));
   }
+});
+
+test('switching category reuses the mounted frame and only refreshes the content region', async () => {
+  const app = harness(), view = app.mount({ tab: 'teams' });
+  app.requests[0].resolve(listing('teams'));
+  await flush();
+  assert.ok(view.html().includes('full-research'));
+  assert.equal(typeof view.page.update, 'function', 'the page must expose the in-place update entry for the router');
+  view.update({ tab: 'skills' });
+  assert.equal(app.requests.length, 2, 'the new category is loaded on the existing page');
+  assert.equal(app.requests[1].payload.kind, 'skills');
+  assert.equal(app.replaced.at(-1), '#/agent/market?tab=skills', 'the deep link follows the selected category');
+  app.requests[1].resolve(listing('skills'));
+  await flush();
+  assert.ok(view.html().includes('earnings-analysis'));
+  assert.ok(!view.html().includes('full-research'), 'the previous category content is replaced, not merged');
+});
+
+test('an update without a mounted frame is rejected so the router can repaint the page', () => {
+  const app = harness();
+  assert.throws(() => app.TA.pages.agentMarket({ tab: 'skills' })
+    .update({ isConnected: true, querySelector: () => null }, { tab: 'skills' }));
+});
+
+test('a pending debounced search cannot load or rewrite the URL after leaving the page', async () => {
+  const app = harness(), view = app.mount({ tab: 'teams' });
+  app.requests[0].resolve(listing('teams'));
+  await flush();
+  const before = app.requests.length, url = app.replaced.at(-1);
+  view.nodes['#amSearch'].value = '资金';
+  view.nodes['#amSearch'].fire('input');
+  // 模拟路由切走：根节点上不再有这块外框。
+  view.root.querySelector = () => null;
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(app.requests.length, before, 'the debounced catalog request must not run after leaving the page');
+  assert.equal(app.replaced.at(-1), url, 'the debounced load must not rewrite the URL after leaving the page');
 });
 
 test('unknown categories and malformed responses fail safely without invented capabilities', async () => {

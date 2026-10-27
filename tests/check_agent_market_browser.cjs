@@ -5,6 +5,8 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
 const { chromium } = require(process.env.TA_PLAYWRIGHT_MODULE || 'playwright');
+// Optional: point at an already-installed Chrome instead of Playwright's bundled build.
+const LAUNCH = process.env.TA_CHROMIUM ? { executablePath: process.env.TA_CHROMIUM } : {};
 
 const ROOT = path.resolve(__dirname, '..');
 const ARTIFACTS = path.join(ROOT, '.cache', 'agent-market-browser');
@@ -16,6 +18,7 @@ const fixture = spawn(process.env.TA_TEST_PYTHON || 'python', ['-m', 'tests.mark
 });
 const errors = [], external = [], checks = [], layoutChecks = [];
 const layoutOnly = process.argv.includes('--layout-only');
+const frameOnly = process.argv.includes('--frame-only');
 let browser;
 
 function ready() {
@@ -336,6 +339,166 @@ async function checkResearchTimeout(base) {
     await context.close();
   }
 }
+async function checkMarketFrame(base, width) {
+  const context = await browser.newContext({ viewport: { width, height: 960 }, reducedMotion: 'reduce' });
+  const delays = {};
+  await context.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== base) { external.push(route.request().url()); return route.abort(); }
+    // Hold a chosen category response so a late payload can be raced against the next click.
+    // The catalog API takes ?kind=; ?tab= is only the hash route.
+    const kind = url.searchParams.get('kind');
+    if (url.pathname === '/api/agent/market' && delays[kind] > 0) {
+      delays[kind] -= 1;
+      await new Promise(resolve => setTimeout(resolve, 650));
+    }
+    return route.continue();
+  });
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  try {
+    await page.goto(base + '/#/agent/market?tab=teams', { waitUntil: 'networkidle' });
+    await waitCards(page, 5);
+    await page.evaluate(() => {
+      const nodes = () => ({
+        nav: document.querySelector('#mainNav'),
+        page: document.querySelector('#amPage'),
+        header: document.querySelector('.am-header'),
+        tabs: document.querySelector('.am-tabs'),
+        filters: document.querySelector('#amFilters'),
+        search: document.querySelector('#amSearch'),
+        status: document.querySelector('#amStatus'),
+        results: document.querySelector('#amResults'),
+      });
+      window.__amFrame = nodes();
+      window.__amRemoved = [];
+      new MutationObserver(records => {
+        for (const record of records) {
+          for (const node of record.removedNodes) {
+            if (node.nodeType === 1 && (node.id === 'amPage' || node.id === 'amResults' ||
+              (node.classList && (node.classList.contains('am-header') || node.classList.contains('am-tabs'))))) {
+              window.__amRemoved.push(node.id || node.className);
+            }
+          }
+        }
+      }).observe(document.querySelector('#main'), { childList: true, subtree: true });
+    });
+
+    await page.locator('.am-tabs a[href*="tab=agents"]').click();
+    await waitCards(page, 13);
+    const replaced = await page.evaluate(() => {
+      const now = {
+        nav: document.querySelector('#mainNav'),
+        page: document.querySelector('#amPage'),
+        header: document.querySelector('.am-header'),
+        tabs: document.querySelector('.am-tabs'),
+        filters: document.querySelector('#amFilters'),
+        search: document.querySelector('#amSearch'),
+        status: document.querySelector('#amStatus'),
+        results: document.querySelector('#amResults'),
+      };
+      return Object.keys(now).filter(key => now[key] !== window.__amFrame[key]).concat(window.__amRemoved);
+    });
+    assert.deepEqual(replaced, [], 'switching category must keep the global nav, market header, tabs and filters in place');
+    assert.equal(await page.locator('.am-tabs a[href*="tab=agents"]').getAttribute('aria-current'), 'page');
+    assert.equal(await page.locator('.am-tabs a[href*="tab=teams"]').getAttribute('aria-current'), null);
+
+    // The active tab keeps keyboard focus because the tab bar is never rebuilt.
+    await page.locator('.am-tabs a[href*="tab=skills"]').focus();
+    await page.keyboard.press('Enter');
+    await waitCards(page, 3);
+    assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.am-tabs a[href*="tab=skills"]')),
+      true, 'the selected tab keeps focus after an in-page category switch');
+
+    // Typing keeps focus and the fixed regions untouched.
+    await page.locator('#amSearch').click();
+    await page.locator('#amSearch').fill('财报');
+    await page.waitForFunction(() => document.querySelector('#amResults').getAttribute('aria-busy') === 'false');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'amSearch', 'search input keeps focus while results load');
+
+    // A late response for a previous category must never overwrite the newest one.
+    await page.locator('.am-tabs a[href*="tab=teams"]').click();
+    await waitCards(page, 5);
+    delays.agents = 1;
+    await page.locator('.am-tabs a[href*="tab=agents"]').click();
+    await page.locator('.am-tabs a[href*="tab=mcp"]').click();
+    await waitCards(page, 1);
+    await page.waitForTimeout(900);
+    assert.equal(await page.locator('.am-card').count(), 1, 'a late category response must not overwrite the active category');
+    assert.ok(page.url().includes('tab=mcp'));
+
+    // Back and forward keep using the same frame and land on the right content.
+    await page.goBack();
+    await waitCards(page, 13);
+    assert.equal(await page.evaluate(() => document.querySelector('#amPage') === window.__amFrame.page), true);
+    await page.goBack();
+    await waitCards(page, 5);
+    assert.equal(await page.evaluate(() => document.querySelector('.am-tabs') === window.__amFrame.tabs), true);
+    await page.goForward();
+    await waitCards(page, 13);
+    assert.equal(await page.locator('[data-entry-id="ta-fundamentals"]').count(), 1);
+
+    // A pending category load must clear the previous cards at once and say so inside the content region.
+    await page.locator('.am-tabs a[href*="tab=skills"]').click();
+    await waitCards(page, 3);
+    delays.mcp = 1;
+    await page.locator('.am-tabs a[href*="tab=mcp"]').click();
+    await page.waitForFunction(() => {
+      const results = document.querySelector('#amResults');
+      return results.getAttribute('aria-busy') === 'true' && !results.querySelector('.am-card');
+    });
+    assert.equal(await page.locator('#amResults .am-card').count(), 0, 'old category cards must be cleared while the new category loads');
+    assert.ok((await page.locator('#amResults').innerText()).includes('正在读取'), 'the content region shows the pending load');
+    assert.equal(await page.evaluate(() => document.querySelector('#amSearch') === window.__amFrame.search), true,
+      'the search control stays in place while the content loads');
+    assert.equal(await page.evaluate(() => document.querySelector('.am-tabs') === window.__amFrame.tabs), true);
+    await waitCards(page, 1);
+
+    // Detail pages reuse the frame and its filters; returning to the list restores them.
+    await page.locator('.am-tabs a[href*="tab=teams"]').click();
+    await waitCards(page, 5);
+    await page.locator('[data-entry-id="full-research"]').click();
+    await page.locator('.am-members a').nth(11).waitFor();
+    assert.equal(await page.evaluate(() => document.querySelector('#amPage') === window.__amFrame.page), true);
+    assert.equal(await page.evaluate(() => document.querySelector('#amFilters') === window.__amFrame.filters), true,
+      'the filter controls survive a detail visit');
+    await page.goBack();
+    await waitCards(page, 5);
+    assert.equal(await page.evaluate(() => document.querySelector('#amSearch') === window.__amFrame.search), true);
+
+    assert.deepEqual(await page.evaluate(() => window.__amRemoved), [], 'the frame is never removed while browsing the market');
+    await noOverflow(page);
+    await page.screenshot({ path: path.join(ARTIFACTS, 'market-frame-' + width + '.png') });
+
+    // Deep links and returning to the conversation still work.
+    await page.goto(base + '/#/agent/market/skills/comps-analysis', { waitUntil: 'networkidle' });
+    await page.locator('.am-readiness .am-status-available').waitFor();
+    await page.locator('.am-return').click();
+    await page.locator('#agQuestion').waitFor();
+
+    // Typing then leaving immediately: the pending debounce must not rewrite the URL back to the market.
+    if (width > 960 && await page.locator('.ag-market-entry').isVisible()) await page.locator('.ag-market-entry').click();
+    else await page.locator('.ag-market-shortcut').click();
+    await waitCards(page, 5);
+    await page.evaluate(() => {
+      const input = document.querySelector('#amSearch');
+      input.value = '资金';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('.am-return').click();
+    });
+    await page.locator('#agQuestion').waitFor();
+    const conversationUrl = page.url();
+    await page.waitForTimeout(500);
+    assert.equal(page.url(), conversationUrl, 'a pending debounced search must not rewrite the URL after leaving the market');
+    assert.ok(!page.url().includes('/agent/market'));
+
+    checks.push({ width, check: 'fixed market frame and filters, immediate content loading, focus, stale-response guard, history, detail return and debounce-after-leave', pass: true });
+  } finally {
+    await context.close();
+  }
+}
+
 async function checkWidth(base, width) {
   const context = await browser.newContext({ viewport: { width, height: 960 }, reducedMotion: 'reduce' });
   await context.route('**/*', route => {
@@ -560,12 +723,12 @@ async function checkMarkdownStream(base, width) {
 (async () => {
   try {
     const base = await ready();
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: true, ...LAUNCH });
     for (const [width, height] of [[1536, 702], [1440, 960], [1440, 720], [1280, 620], [1024, 468],
       [1100, 560], [960, 640], [768, 600], [844, 390], [390, 844], [390, 600], [320, 568]]) {
       await checkLayout(base, width, height);
     }
-    if (!layoutOnly) {
+    if (!layoutOnly && !frameOnly) {
       await checkInlineComposer(base, 1440);
       await checkInlineComposer(base, 390);
       await checkMarkdownStream(base, 1440);
@@ -576,6 +739,10 @@ async function checkMarkdownStream(base, width) {
       await checkTeam(base, 390);
       await checkResearchTimeout(base);
       await checkSkillsAndConfiguration(base);
+    }
+    if (!layoutOnly) {
+      await checkMarketFrame(base, 1440);
+      await checkMarketFrame(base, 390);
     }
     assert.deepEqual(errors, [], 'no browser console errors');
     assert.deepEqual(external, [], 'the browser gate must be entirely offline');
