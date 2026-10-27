@@ -122,9 +122,27 @@ class LauncherUnitTests(unittest.TestCase):
             run.assert_not_called()
             self.assertFalse(args.lab_demo)
             run.return_value = SimpleNamespace(returncode=1)
-            with self.assertRaisesRegex(launcher.StartupError, "omit --lab-demo"):
+            with self.assertRaises(launcher.StartupError) as caught:
                 launcher.check_lab(launcher.parse_args(["--lab-demo"]))
+            self.assertIn("python setup_env.py lab", str(caught.exception))
+            self.assertIn("不会自动安装", str(caught.exception))
             self.assertIn("import jupyterlab, ipykernel", run.call_args.args[0])
+
+    def test_restart_right_after_close_does_not_report_a_busy_port(self):
+        # Real restart shape: a listener accepts a connection, then closes the accepted
+        # socket first, which puts the server port into TIME_WAIT (as HTTPServer does on
+        # shutdown). An immediate restart must not be reported as "port unavailable".
+        with socket.socket() as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            port = listener.getsockname()[1]
+            client = socket.create_connection(("127.0.0.1", port))
+            accepted, _ = listener.accept()
+            accepted.close()  # active close -> TIME_WAIT on the server port
+            listener.close()
+            client.close()
+        launcher.check_port(port, "Web")
 
     def test_project_lab_environment_is_used_automatically_unless_disabled(self):
         with TemporaryDirectory() as tmp:

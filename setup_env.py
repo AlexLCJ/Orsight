@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import os
 from pathlib import Path
 import platform
@@ -72,8 +73,19 @@ def ensure_venv(name):
     return python
 
 
+def ensure_recent_pip(python):
+    """--uploaded-prior-to needs pip 25.1+; upgrade only the project venv's pip."""
+    result = subprocess.run([str(python), "-m", "pip", "--version"], capture_output=True, text=True)
+    match = re.search(r"pip (\d+)\.(\d+)", result.stdout or "")
+    if match and (int(match.group(1)), int(match.group(2))) >= (25, 1):
+        return
+    print(f"[{python.parent.parent.name}] pip is too old to relock; upgrading pip inside this venv", flush=True)
+    run([python, "-m", "pip", "install", "--quiet", "--upgrade", "pip"])
+
+
 def relock(name):
     python = ensure_venv(name)
+    ensure_recent_pip(python)
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "report.json"
         run([python, "-m", "pip", "install", "--dry-run", "--ignore-installed", "--quiet",

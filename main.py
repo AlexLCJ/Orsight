@@ -76,6 +76,10 @@ def check_port(port, name):
         with socket.socket() as probe:
             if os.name == "nt":
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                # Allow an immediate restart: TIME_WAIT from the previous instance must
+                # not be reported as "port unavailable" (the server itself reuses too).
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", port))
     except OSError:
         raise StartupError(
@@ -124,16 +128,17 @@ def check_lab(args):
         if LAB_PYTHON.is_file() and _has_lab(LAB_PYTHON):
             args.lab_demo, args.lab_python = True, str(LAB_PYTHON)
         else:
-            print("[Notebook] JupyterLab is not installed for this project; run `python setup_env.py lab` once, "
-                  "then restart to enable code view.", flush=True)
+            print("[Notebook] 未找到项目 Lab 环境，代码查看暂不可用。先运行一次 `python setup_env.py lab`"
+                  "（按 requirements/lab.<platform>.lock.txt 的哈希锁安装），再重新启动 `python main.py`。"
+                  "启动不会自动联网安装。", flush=True)
         return
     python = args.lab_python or (str(LAB_PYTHON) if LAB_PYTHON.is_file() else sys.executable)
     if _has_lab(python):
         args.lab_python = python
         return
     raise StartupError(
-        "JupyterLab demo dependencies are unavailable. Run `python setup_env.py lab`, "
-        "or omit --lab-demo. Nothing was installed.")
+        "项目 Lab 环境不可用。先运行一次 `python setup_env.py lab`，或省略 --lab-demo。"
+        "启动过程不会自动安装任何依赖。")
 
 
 def local_json(port, path, timeout=0.5):
@@ -228,7 +233,8 @@ def run(args):
         else:
             print("[AI] The research assistant was not started by this launcher.", flush=True)
         if args.lab_demo:
-            print("[Notebook] JupyterLab DEMO only; synthetic data, not a real backtest.", flush=True)
+            print("[Notebook] JupyterLab ready: 回测列表的“代码查看”打开该任务真实 Notebook；"
+                  "旧 bt_1~bt_5 为合成演示。", flush=True)
         research = ROOT / ".cache" / "venvs" / "research" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         print("[Research] TradingAgents four-team environment found." if research.is_file() else
               "[Research] Four-team research needs `python setup_env.py research` once, then restart.", flush=True)

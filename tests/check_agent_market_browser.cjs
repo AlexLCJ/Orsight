@@ -19,6 +19,7 @@ const fixture = spawn(process.env.TA_TEST_PYTHON || 'python', ['-m', 'tests.mark
 const errors = [], external = [], checks = [], layoutChecks = [];
 const layoutOnly = process.argv.includes('--layout-only');
 const frameOnly = process.argv.includes('--frame-only');
+const backtestOnly = process.argv.includes('--backtest-only');
 let browser;
 
 function ready() {
@@ -499,6 +500,107 @@ async function checkMarketFrame(base, width) {
   }
 }
 
+async function checkBacktest(base, width) {
+  const context = await browser.newContext({ viewport: { width, height: 960 }, reducedMotion: 'reduce' });
+  await context.route('**/*', route => {
+    if (new URL(route.request().url()).origin === base) return route.continue();
+    external.push(route.request().url());
+    return route.abort();
+  });
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() !== 'error') return;
+    // Expected, handled API responses: missing-Lab 501 (page shows the command) and the
+    // 409 from /result for non-succeeded jobs (the page falls back to the job state).
+    if (/Failed to load resource.*(501|409)/.test(message.text())) return;
+    errors.push(message.text());
+  });
+  try {
+    await page.goto(base + '/#/backtest', { waitUntil: 'networkidle' });
+    await page.locator('#btJobsHost').waitFor();
+    assert.ok((await page.locator('body').innerText()).includes('演示数据 · 合成'), 'legacy demos stay isolated and labelled');
+
+    await page.locator('#goNew').click();
+    await page.locator('#btDataScope').waitFor();
+    await page.waitForFunction(() => /可用字段/.test(document.querySelector('#btDataScope')?.textContent || ''));
+    const scopeText = await page.locator('#btDataScope').innerText();
+    assert.ok(scopeText.includes('可用字段') && scopeText.includes('成交量'), 'the form lists the available data fields');
+    assert.ok(scopeText.includes('不在数据范围') && scopeText.includes('换手率'),
+      'the form lists what is outside the data scope');
+    await page.locator('#btCode').fill('600519');
+    await page.locator('#dateStart').fill('2024-01-15');
+    await page.locator('#dateEnd').fill('2024-12-31');
+    await page.locator('#capital').fill('1000000');
+    await page.locator('#startBtn').click();
+    await page.waitForURL(/\/backtest\/report\/bt_[0-9a-f]{12}/, { timeout: 30000 });
+    const reportUrl = page.url();
+    await page.locator('#btEquityChart').waitFor({ timeout: 30000 });
+    const reportText = await page.locator('#btReportBody').innerText();
+    assert.ok(reportText.includes('核心指标'), 'a succeeded job renders metrics');
+    assert.ok(reportText.includes('腾讯财经（前复权日线）'), 'the report shows the real data source');
+    assert.ok(reportText.includes('数据 hash'), 'the report shows the snapshot hash');
+    assert.ok(reportText.includes('使用字段：'), 'the report shows which fields the run used');
+    assert.ok(reportText.includes('成交明细'), 'the report shows trades');
+    assert.ok(!reportText.includes('合成数据演示'), 'real reports never reuse the demo notice');
+
+    // Refresh keeps the same job/result (backend is the authority).
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('#btEquityChart').waitFor();
+    assert.equal(page.url(), reportUrl);
+
+    // List shows the persisted real job.
+    await page.goto(base + '/#/backtest', { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => document.querySelectorAll('#btJobsHost tbody tr').length >= 1);
+    const listText = await page.locator('#btJobsHost').innerText();
+    assert.ok(listText.includes('600519'));
+
+    // The code page explains the missing Lab environment with the one-time command.
+    const jobId = reportUrl.split('/').pop();
+    await page.goto(base + '/#/backtest/code/' + jobId, { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => {
+      const title = document.querySelector('#btLabTitle');
+      return title && /未就绪|尚未就绪/.test(title.textContent);
+    });
+    const codeText = await page.locator('.bt-lab-connection').innerText();
+    assert.ok(codeText.includes('setup_env.py lab'), 'the code page prints the exact preparation command');
+    assert.ok(codeText.includes('不会自动联网安装'));
+
+    // A data failure is a failure, not a report with numbers.
+    await page.goto(base + '/#/backtest/new', { waitUntil: 'networkidle' });
+    await page.locator('#btCode').fill('000000');
+    await page.locator('#dateStart').fill('2024-01-15');
+    await page.locator('#dateEnd').fill('2024-12-31');
+    await page.locator('#startBtn').click();
+    await page.locator('.modal').waitFor();
+    await page.locator('#btQNotice').filter({ hasText: 'DATA_UNAVAILABLE' }).waitFor({ timeout: 30000 });
+    assert.ok((await page.locator('#btQNotice').innerText()).includes('fixture: 该代码没有可用日线'));
+    await page.locator('#btQClose').click();
+
+    // F5 regression: the failed job's report must show the run log, not just the error code.
+    await page.goto(base + '/#/backtest', { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => {
+      const rows = document.querySelectorAll('#btJobsHost tbody tr');
+      return Array.from(rows).some(row => row.textContent.includes('失败'));
+    });
+    const failedId = await page.locator('#btJobsHost tbody tr').filter({ hasText: '失败' }).first()
+      .locator('a[href*="/backtest/report/"]').getAttribute('href').then(href => href.split('/').pop());
+    await page.goto(base + '/#/backtest/report/' + failedId, { waitUntil: 'networkidle' });
+    await page.getByText('回测失败').waitFor();
+    await page.getByText('运行日志').waitFor();
+    assert.ok((await page.locator('#btLog').innerText()).includes('DATA_UNAVAILABLE'),
+      'the failed report must render the run log');
+
+    // The legacy demo report is explicitly labelled and never merges with real results.
+    await page.goto(base + '/#/backtest/report/bt_1', { waitUntil: 'networkidle' });
+    await page.getByText('这是合成数据演示，不是真实回测').waitFor({ timeout: 10000 });
+
+    checks.push({ width, check: 'real backtest create/report/refresh/list, missing-Lab hint, data failure and demo isolation', pass: true });
+  } finally {
+    await context.close();
+  }
+}
+
 async function checkWidth(base, width) {
   const context = await browser.newContext({ viewport: { width, height: 960 }, reducedMotion: 'reduce' });
   await context.route('**/*', route => {
@@ -729,6 +831,10 @@ async function checkMarkdownStream(base, width) {
       await checkLayout(base, width, height);
     }
     if (!layoutOnly && !frameOnly) {
+      await checkBacktest(base, 1440);
+      await checkBacktest(base, 390);
+    }
+    if (!layoutOnly && !frameOnly && !backtestOnly) {
       await checkInlineComposer(base, 1440);
       await checkInlineComposer(base, 390);
       await checkMarkdownStream(base, 1440);
@@ -740,7 +846,7 @@ async function checkMarkdownStream(base, width) {
       await checkResearchTimeout(base);
       await checkSkillsAndConfiguration(base);
     }
-    if (!layoutOnly) {
+    if (!layoutOnly && !backtestOnly) {
       await checkMarketFrame(base, 1440);
       await checkMarketFrame(base, 390);
     }
