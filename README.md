@@ -95,19 +95,33 @@ python main.py --web-only
 
 **2026-10-27 全局核对：** 上述真实调用记录证明链路可运行，尚不代表金融事实或首版质量已验收。当前先补研究任务的中断恢复、消息冲突与证据契约，再接通最小真实 Notebook 计算闭环。模块进度、架构缺口及建议安排见[核对报告](docs/acceptance/project-progress-architecture-2026-10-27.md)；输入区已改为简洁样式，能力原地展开，日期默认当天。
 
-## 使用 JupyterLab
+**2026-10-27 回测首个真实纵向切片（未独立验收）：** 回测页不再用随机数生成收益。新建回测提交到本机 Python 服务，抓取腾讯财经前复权日线并保存不可变快照，用固定均线规则计算交易/净值/指标，结果与 `.ipynb` 一起写入 `.cache/backtests/<jobId>/`；「代码查看」打开该任务真实 Notebook。旧 `bt_1~bt_5` 仅作演示并持续标识。契约见 [ADR 0002](docs/adr/0002-backtest-notebook-artifact-contract.md)。
 
-运行一次 `python setup_env.py lab` 后，`python main.py` 会自动启动 Notebook 示例，无需 Docker 或额外参数；不想启动时加 `--no-lab`。
+## 真实回测与 JupyterLab
 
-如果依赖装在其他 Python 环境中，指定其可执行文件：
+**一次性准备 Notebook 环境**（macOS arm64 / CPython 3.12 使用 `requirements/lab.macos.lock.txt`）：
 
 ```bash
-python main.py --lab-demo --lab-python /path/to/python
+python setup_env.py lab
 ```
 
-打开网站后，进入“回测”，点击列表中的“代码查看”。在 Notebook 中选择单元格，按 `Shift + Enter` 运行，按 `Ctrl + S`（macOS 为 `⌘ + S`）保存。
+它会按哈希锁把 JupyterLab 装进项目内 `.cache/venvs/lab`，不改全局 Python。之后：
 
-Notebook 文件保存在 `.cache/lab-demo/`，重启后保留修改。示例使用合成价格数据，其输出与回测列表中的示例收益分别展示。
+```bash
+python main.py
+```
+
+检测到该环境时自动启动 Lab，无需额外参数；不想启动时加 `--no-lab`，依赖装在其他 Python 环境时可用 `--lab-demo --lab-python /path/to/python`。缺少环境时，终端与「代码查看」页面会提示唯一的一次性命令，启动过程不会自动联网安装。
+
+**数据范围：** 回测只用日线 `date/open/high/low/close/volume`（价格前复权、成交量单位为手）；PE/PB、市值、换手率、成交额、行业、分红、停牌与涨跌停、分钟线等**没有历史数据**，不在范围内。新建回测页会列出可用字段与“不要引用”的清单；请求里出现合同外字段会被直接拒绝（`UNSUPPORTED_FIELD`），不会静默计算。
+
+**跑一次真实回测：** 打开「回测 → 新建回测」，输入六位 A 股代码（默认 600519）、区间、MA 快慢线与费用，提交后页面轮询本机任务。完成后报告显示数据来源/截止日/快照 hash、指标、净值、成交与日志；失败会明确显示错误码与日志，不会退回演示收益。
+
+长区间会按来源分窗口拉取并合并（腾讯前复权日线每次最多 640 条）；如果合并后仍覆盖不到所选开始日期，任务直接失败并提示实际最早可回溯日期，不会用截断数据算出收益。
+
+**查看代码：** 报告页或列表的「代码查看」在 Lab 中打开该任务的 `strategy.ipynb`。Notebook 读取同一份固定快照、调用与后端相同的 `backtest_engine.py`，运行后自动校验结果 hash 并写 `notebook_run.json`；修改后可用“另存新版本”保留，原始 Notebook 与结果不会被覆盖。
+
+文件都在 `.cache/backtests/<jobId>/`（Git 忽略）；旧 `bt_1~bt_5` 演示 Notebook 在 `.cache/backtests/_demo/`，始终标为演示。
 
 ## 开发调试
 

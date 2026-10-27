@@ -22,6 +22,7 @@
 | V0.12 | 2026-10-17 | 对照现有代码、NeoData/M4 记录及复跑证据同步状态、勾选已完成工程项；保留真实模型、持久上下文、幂等、静默超时、证据与两类金融方法缺口；修复研究 worker 上游 dotenv 自动发现绕过环境白名单的问题，补 macOS 锁文件限制。 |
 | V0.13 | 2026-10-20 | 补独立研究 watchdog、每次请求输出参数、禁用模型 SDK 重试、任务限制快照、资源清理与原子终态保存；补静默/预算耗尽/取消竞态及浏览器回归。完整 Token/费用和真实模型支持仍待验收，不把 M4/M6 整包勾满。 |
 | V0.14 | 2026-10-27 | 对照当前代码与真实任务元数据纠正过期进度，明确 Python 产品记录与 Pi 内存上下文的实际归属；补任务持久生命周期、证据质量及 Notebook 主线的下一包建议。架构 ADR 为提议，首版门槛不变。 |
+| V0.15 | 2026-10-27 | 落地回测首个真实纵向切片：`backtest_engine.py`（确定性均线规则）、`backtest_jobs.py`（任务/快照/Notebook 产物，状态机与幂等）、回测 API 与服务、Lab 根目录与真实任务映射、macOS Lab 锁；新增 ADR 0002 契约。合成 Demo 与真实结果隔离。 |
 
 后续修改时保留已有记录，在表中新增版本和变化摘要。产品功能及验收以 [PRD](./PRD.md) 为准；本文面向开发者，负责模块职责、源码位置、运行时、提示词、工具、模型适配、接口、安全与测试。产品范围和阶段以 PRD 为准；其他路线文档仅作背景，不覆盖当前优先级。
 
@@ -600,7 +601,21 @@ Node/依赖缺失、Pi 启动失败或后续退出时保留行情与静态页，
 - 每次执行保存实际运行的 Notebook 与输入快照；用户修改产生“自定义代码”新版本，不覆盖 Agent 原版。失败保留单元格日志，不生成成功收益报告。
 - 同一代码、数据、参数和环境应可复跑；以手工可核对的小数据验证交易与费用，再做 PRD 的策略案例验收。结果解释不得改写程序计算值。
 
-与原生 JupyterLab 的页面/代理细节复用 [JupyterLab 接入方案](./JupyterLab接入方案.md)；真实任务、产物绑定与安全执行仍待开发，现有合成数据 Demo 不作为此闭环完成证据。
+### 13.1 首个纵向切片的实现（2026-10-27）
+
+| 组件 | 位置 | 职责 |
+|---|---|---|
+| 确定性引擎 | `backtest_engine.py` | `ma_cross_v1`：校验参数、计算 MA 交叉、次日开盘成交、费用/滑点、净值/交易/指标，并生成 `resultHash`。纯 stdlib、无 I/O，后端与 Notebook 共用 |
+| 任务与产物 | `backtest_jobs.py` | `.cache/backtests/<jobId>/` 的 request/manifest/data/Notebook/result/CSV/log；状态机、幂等、重启恢复、取消、另存 Notebook 版本、Lab 描述符 |
+| 数据适配 | `backtest_jobs.fetch_daily` | 腾讯 `fqkline/get` 前复权日线（单窗上限 640 条→分窗翻页合并），字段顺序与 `ta_cn_data.py` 一致；覆盖不到开始日期抛 `DATA_INSUFFICIENT`，失败抛 `DATA_UNAVAILABLE`，不回退 |
+| 字段合同 | `backtest_engine.data_contract()` | 闭集：`date/open/high/low/close/volume`（价格前复权、量单位手）；请求含合同外字段→`UNSUPPORTED_FIELD`，未支持策略→`UNSUPPORTED_STRATEGY`；`/api/backtest/status`、快照与任务元数据都带字段列表 |
+| 接口 | `server.py` | `POST/GET /api/backtest/jobs`、`.../result`、`.../notebook`、`.../versions`、`.../cancel`、`.../log`、`/api/backtest/lab`、`/api/backtest/status`；同源校验 |
+| 前端 | `pages/backtest.js` + `services.js` | 创建页提交真实任务并轮询；列表/报告读后端同一 job/result；代码页打开真实 Notebook；旧 Demo 单独标识 |
+| Lab | `lab_demo.py` | `root_dir=.cache/backtests`，真实任务 `<jobId>/strategy.ipynb`，演示 `_demo/bt_N/demo.ipynb`；token 只在后端 |
+
+状态与文件语义、Notebook 一致性、失败/取消/重启、验收清单见 [ADR 0002](./adr/0002-backtest-notebook-artifact-contract.md)。首个切片只覆盖一个固定规则；PRD 的 10 个策略案例、复跑一致性与异常门槛仍未验收，合成 Demo 不作为闭环完成证据。
+
+与原生 JupyterLab 的页面/代理细节复用 [JupyterLab 接入方案](./JupyterLab接入方案.md)。
 
 ## 14. 能力市场、角色与 Skills：实现规格及调研依据
 

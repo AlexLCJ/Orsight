@@ -31,6 +31,8 @@ import agent_catalog
 import agent_sessions
 import agent_skills
 import agent_stream
+import backtest_engine
+import backtest_jobs
 import neodata_skill
 import research_runs
 
@@ -38,6 +40,10 @@ import research_runs
 ROOT = Path(__file__).resolve().parent
 PUBLIC = ROOT / "src"
 CACHE_DIR = ROOT / ".cache"
+BACKTEST_ROOT = CACHE_DIR / "backtests"
+BACKTESTS = backtest_jobs.Store(BACKTEST_ROOT)
+BACKTEST_LAB_HINT = ("未找到项目 Lab 环境：先运行一次 `python setup_env.py lab`，" 
+                     "然后重新启动 `python main.py`；启动过程不会自动联网安装。")
 SOURCE = "腾讯财经公开网页行情"
 TENCENT_RANK_URL = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
 TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
@@ -1183,29 +1189,93 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_notebook(self, path):
+        data = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ipynb+json")
+        self.send_header("Content-Disposition", 'attachment; filename="strategy.ipynb"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def backtest_api(self, path, query):
+        """Backtest job API: the Python service is the only authority for state/results."""
+        try:
+            params = parse_qs(query)
+            if path == "/api/backtest/status":
+                available = bool(LAB_DEMO and LAB_DEMO.process.poll() is None)
+                return self.send_json(200, {"lab": {"available": available,
+                                                    "hint": "" if available else BACKTEST_LAB_HINT},
+                                            "contract": backtest_engine.data_contract()})
+            if path == "/api/backtest/lab":
+                backtest_id = params.get("backtestId", [""])[0]
+                if not backtest_id:
+                    return self.send_json(400, {"code": "INVALID_INPUT", "message": "缺少回测 ID"})
+                descriptor = None
+                if backtest_jobs.JOB_ID.fullmatch(backtest_id):
+                    try:
+                        descriptor = BACKTESTS.lab_descriptor(backtest_id)
+                    except backtest_jobs.JobError as exc:
+                        if exc.status != 404:
+                            raise
+                if LAB_DEMO and LAB_DEMO.process.poll() is None:
+                    if descriptor:
+                        return self.send_json(200, descriptor)
+                    demo = LAB_DEMO.descriptor(backtest_id)
+                    if demo:
+                        return self.send_json(200, demo)
+                    return self.send_json(404, {"code": "NOTEBOOK_NOT_FOUND", "message": "这次回测暂无 Notebook"})
+                return self.send_json(501, {"code": "JUPYTERLAB_NOT_CONNECTED", "status": "unavailable",
+                                            "backtestId": backtest_id, "hint": BACKTEST_LAB_HINT,
+                                            "message": BACKTEST_LAB_HINT})
+            if path == "/api/backtest/jobs" and self.command == "GET":
+                limit = params.get("limit", ["50"])[0]
+                if not limit.isdigit():
+                    raise backtest_jobs.JobError(400, "INVALID_INPUT", "limit 需为数字")
+                return self.send_json(200, {"jobs": BACKTESTS.list(int(limit))})
+            if path == "/api/backtest/jobs" and self.command == "POST":
+                return self.send_json(201, {"job": BACKTESTS.create(self.read_json(65536))})
+            if path.startswith("/api/backtest/jobs/"):
+                parts = path[len("/api/backtest/jobs/"):].split("/")
+                job_id, action = parts[0], (parts[1] if len(parts) > 1 else "")
+                if action == "" and self.command == "GET":
+                    return self.send_json(200, {"job": BACKTESTS.get(job_id)})
+                if action == "result" and self.command == "GET":
+                    job, result = BACKTESTS.result(job_id)
+                    return self.send_json(200, {"job": job, "result": result})
+                if action == "cancel" and self.command == "POST":
+                    return self.send_json(200, {"job": BACKTESTS.cancel(job_id)})
+                if action == "versions" and self.command == "POST":
+                    length = int(self.headers.get("Content-Length") or 0)
+                    body = self.read_json(4096) if length else {}
+                    return self.send_json(200, {"job": BACKTESTS.save_version(job_id, (body or {}).get("note"))})
+                if action == "notebook" and self.command == "GET":
+                    return self.send_notebook(BACKTESTS.notebook_path(job_id, params.get("version", ["original"])[0]))
+                if action == "log" and self.command == "GET":
+                    log_path = BACKTESTS.job_dir(job_id) / "run.log"
+                    if not log_path.is_file():
+                        raise backtest_jobs.JobError(404, "LOG_NOT_FOUND", "暂无运行日志")
+                    text = log_path.read_text(encoding="utf-8")[-40000:]
+                    return self.send_json(200, {"log": text})
+                raise backtest_jobs.JobError(405, "METHOD_NOT_ALLOWED", "该回测接口不支持此请求方式")
+        except backtest_jobs.JobError as exc:
+            return self.send_json(exc.status, {"code": exc.code, "message": exc.message})
+        except (OSError, ValueError):
+            return self.send_json(500, {"code": "BACKTEST_FAILED", "message": "回测接口处理失败"})
+        return None
+
     def do_GET(self):
         path = urlparse(self.path)
-        if path.path.startswith(("/api/agent/", "/jupyter/")) and not self.same_origin():
+        if path.path.startswith(("/api/agent/", "/jupyter/", "/api/backtest/")) and not self.same_origin():
             return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台访问助手和 Notebook"})
         if path.path.startswith('/jupyter/') and LAB_DEMO:
             return LAB_DEMO.proxy(self)
         if path.path == "/api/health":
             return self.send_json(200, {"ok": True, "source": SOURCE,
                                         "service": "tradingassistant-web", "pid": os.getpid()})
-        if path.path == "/api/backtest/lab":
-            backtest_id = parse_qs(path.query).get("backtestId", [""])[0]
-            if not backtest_id:
-                return self.send_json(400, {"code": "INVALID_INPUT", "message": "缺少回测 ID"})
-            if LAB_DEMO and LAB_DEMO.process.poll() is None:
-                descriptor = LAB_DEMO.descriptor(backtest_id)
-                if descriptor:
-                    return self.send_json(200, descriptor)
-                return self.send_json(404, {"code": "NOTEBOOK_NOT_FOUND", "message": "这次回测暂无 Notebook"})
-            return self.send_json(501, {
-                "code": "JUPYTERLAB_NOT_CONNECTED", "status": "unavailable",
-                "backtestId": backtest_id,
-                "message": "JupyterLab 服务尚未接入；当前演示回测没有实际执行的 Notebook。"
-            })
+        if path.path.startswith("/api/backtest/"):
+            return self.backtest_api(path.path, path.query)
         if path.path == "/api/agent/providers":
             return self.send_json(200, {"providers": [public_provider(item) for item in load_providers()]})
         if path.path == "/api/agent/models":
@@ -1575,6 +1645,12 @@ class Handler(SimpleHTTPRequestHandler):
             if not self.same_origin():
                 return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台访问 Notebook"})
             return LAB_DEMO.proxy(self)
+        if path.startswith("/api/backtest/"):
+            if not self.same_origin():
+                return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台操作回测任务"})
+            handled = self.backtest_api(path, urlparse(self.path).query)
+            if handled is not None:
+                return handled
         if path == RESEARCH_PATH or path.startswith(RESEARCH_PATH + "/"):
             if not self.same_origin():
                 return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台启动研究任务"})
@@ -1650,7 +1726,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--agent-port", type=int, default=8766, help="本机投研智能助手运行端口")
-    parser.add_argument('--lab-demo', action='store_true', help='启动原生 JupyterLab 与合成数据演示 Notebook')
+    parser.add_argument('--lab-demo', action='store_true', help='启动原生 JupyterLab（真实回测 Notebook 与隔离演示）')
     parser.add_argument('--lab-python', help='已安装 jupyterlab 与 ipykernel 的 Python 路径')
     args = parser.parse_args()
     if not 1 <= args.agent_port <= 65535:
@@ -1668,7 +1744,7 @@ def main():
                 previous_signals[sig] = signal.signal(sig, interrupt_server)
         if args.lab_demo:
             from lab_demo import LabDemo
-            LAB_DEMO = LabDemo(ROOT, server.server_port, args.lab_python)
+            LAB_DEMO = LabDemo(BACKTEST_ROOT, server.server_port, args.lab_python)
             print('原生 JupyterLab Demo 已就绪，可从回测列表点击「代码查看」', flush=True)
         print("TradingAssistant: http://%s:%d/" % (args.host, args.port), flush=True)
         server.serve_forever()

@@ -181,15 +181,43 @@
       'research.report.get': notConnected('AGENT_NOT_CONNECTED', '证据报告接口尚未接入'),
       'strategy.draft.create': notConnected('AGENT_NOT_CONNECTED', '策略草案接口尚未接入'),
       'strategy.draft.confirm': notConnected('AGENT_NOT_CONNECTED', '策略确认接口尚未接入'),
-      'backtest.job.create': notConnected('BACKTEST_NOT_CONNECTED', 'Python 回测任务接口尚未接入'),
-      'backtest.job.get': notConnected('BACKTEST_NOT_CONNECTED', 'Python 回测任务接口尚未接入'),
-      'backtest.job.cancel': notConnected('BACKTEST_NOT_CONNECTED', 'Python 回测任务接口尚未接入'),
-      'backtest.experiment.get': notConnected('BACKTEST_NOT_CONNECTED', '回测实验区接口尚未接入'),
+      'backtest.job.create': function (p) {
+        return http('backtest/jobs', { method: 'POST', body: p || {}, timeout: 30000 });
+      },
+      'backtest.job.list': function (p) {
+        return http('backtest/jobs?limit=' + encodeURIComponent((p && p.limit) || 50));
+      },
+      'backtest.job.get': function (p) {
+        if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少回测 ID');
+        return http('backtest/jobs/' + encodeURIComponent(p.id));
+      },
+      'backtest.job.log': function (p) {
+        if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少回测 ID');
+        return http('backtest/jobs/' + encodeURIComponent(p.id) + '/log');
+      },
+      'backtest.job.cancel': function (p) {
+        if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少回测 ID');
+        return http('backtest/jobs/' + encodeURIComponent(p.id) + '/cancel', { method: 'POST', body: {} });
+      },
+      'backtest.experiment.get': function (p) {
+        if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少回测 ID');
+        return http('backtest/jobs/' + encodeURIComponent(p.id) + '/result');
+      },
       'backtest.lab.open': function (p) {
         if (!p || !p.backtestId) throw serviceError('INVALID_INPUT', '缺少回测 ID');
         return http('backtest/lab?backtestId=' + encodeURIComponent(p.backtestId));
       },
-      'backtest.notebook.download': notConnected('BACKTEST_NOT_CONNECTED', 'Notebook 导出接口尚未接入')
+      'backtest.notebook.download': function (p) {
+        if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少回测 ID');
+        return Promise.resolve({ url: String(config.apiBase || '').replace(/\/$/, '') + '/backtest/jobs/' +
+          encodeURIComponent(p.id) + '/notebook' +
+          (p.version ? '?version=' + encodeURIComponent(p.version) : '') });
+      },
+      'backtest.notebook.version': function (p) {
+        if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少回测 ID');
+        return http('backtest/jobs/' + encodeURIComponent(p.id) + '/versions', { method: 'POST', body: { note: (p && p.note) || '' } });
+      },
+      'backtest.status': function () { return http('backtest/status'); }
     };
   }
 
@@ -324,11 +352,15 @@
       strategyDraftCreate: 'strategy.draft.create',
       strategyDraftConfirm: 'strategy.draft.confirm',
       backtestJobCreate: 'backtest.job.create',
+      backtestJobList: 'backtest.job.list',
       backtestJobGet: 'backtest.job.get',
+      backtestJobLog: 'backtest.job.log',
       backtestJobCancel: 'backtest.job.cancel',
       backtestExperimentGet: 'backtest.experiment.get',
       backtestLabOpen: 'backtest.lab.open',
-      backtestNotebookDownload: 'backtest.notebook.download'
+      backtestNotebookDownload: 'backtest.notebook.download',
+      backtestNotebookVersion: 'backtest.notebook.version',
+      backtestStatus: 'backtest.status'
     },
 
     configure: function (next) {

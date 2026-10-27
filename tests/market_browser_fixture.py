@@ -10,6 +10,7 @@ import sys
 import time
 
 import agent_catalog
+import backtest_jobs
 import neodata_skill
 import research_runs
 import server
@@ -82,6 +83,29 @@ class FixtureHandler(server.Handler):
         return super().do_GET()
 
 
+def fixture_backtest_bars(code, start, end):
+    """Offline daily bars so the browser gate never touches the real quote API."""
+    if code == "000000":
+        raise backtest_jobs.DataError("DATA_UNAVAILABLE", "fixture: 该代码没有可用日线")
+    import datetime as dt
+    bars, price, day, index = [], 120.0, dt.date.fromisoformat(start) - dt.timedelta(days=80), 0
+    while True:
+        if day.weekday() < 5:
+            if index < 30:
+                price -= 0.6
+            elif index < 60:
+                price += 1.1
+            else:
+                price -= 1.3
+            bars.append({"date": day.isoformat(), "open": round(price * 0.997, 2), "close": round(price, 2),
+                         "high": round(price * 1.01, 2), "low": round(price * 0.99, 2), "volume": 9000.0})
+            index += 1
+        day += dt.timedelta(days=1)
+        if day.isoformat() > end and index > 90:
+            break
+    return [bar for bar in bars if bar["date"] <= end]
+
+
 def main():
     directory = Path(os.environ["TA_BROWSER_FIXTURE_DIR"]).resolve()
     if not directory.is_relative_to(server.ROOT / ".cache") or not directory.is_dir():
@@ -103,6 +127,7 @@ def main():
         runs_dir=directory / "runs",
         command=[sys.executable, "-u", str(server.ROOT / "tests" / "fake_research_worker.py")])
     server.agent_runtime_ready = lambda: True
+    server.BACKTESTS = backtest_jobs.Store(directory / "backtests", fetcher=fixture_backtest_bars)
     server.forward_agent_message = mock_answer
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
     httpd.daemon_threads = True
