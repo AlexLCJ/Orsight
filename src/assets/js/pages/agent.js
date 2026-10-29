@@ -19,7 +19,6 @@
   ];
   var HARNESS_LABEL = { pi: '基础问答', tradingagents: '深度投研 · TradingAgents' };
   var EFFORT_LEVEL = { quick: 'off', standard: 'medium', deep: 'high' };
-  var DISCLAIMER = '以上内容仅供参考，不构成投资建议。';
   var ERROR_COPY = {
     NO_PROVIDER: { title: '尚未配置可用模型', text: '请在 AI 配置中添加模型或补全密钥，再选择该模型发送。' },
     AGENT_NOT_CONNECTED: { title: '问答服务未连接', text: '请确认统一入口 main.py 正在运行；服务恢复后再发送问题。' },
@@ -177,7 +176,7 @@
       ? '模型基于本次检索资料整理 · 数据来自第三方服务，请以来源与检索时间为准'
       : (hasReport ? '模型基于专家团报告解释 · 报告由模型生成，未经独立核查'
         : '模型回答 · 未经外部资料核查，不代表已查询实时行情或公告')) + '</div>' +
-      '<div class="ag-answer-body">' + TA.esc(text) + '</div>' +
+      '<div class="ag-answer-body ag-markdown">' + TA.markdown.render(text) + '</div>' +
       (sources.length ? '<div class="ag-chat-sources"><b>来源记录（未核查）</b>' + sources.map(function (source) {
         var title = TA.esc(typeof source.title === 'string' ? source.title : (typeof source.name === 'string' ? source.name : '来源记录'));
         var url = typeof source.url === 'string' && /^https?:\/\/[^\s<>"']+$/i.test(source.url) ? source.url : '';
@@ -195,6 +194,19 @@
     else if (record.status === 'disconnected') out.push({ role: 'assistant', kind: 'unavailable', intent: record.intent, harnessId: record.harnessId });
     return out;
   }
+  // One draft can be updated by later turns in the same conversation. Only the last
+  // message for a draftId may render an operable card; earlier messages become a
+  // read-only note so a stale form never stays clickable next to the current one.
+  function latestDraftIndexes(messages) {
+    var latest = {};
+    (Array.isArray(messages) ? messages : []).forEach(function (message, index) {
+      if (message && message.kind === 'draft' && message.draft && typeof message.draft.draftId === 'string') {
+        latest[message.draft.draftId] = { index: index, version: message.draft.version };
+      }
+    });
+    return latest;
+  }
+
   function chosenHtml(capabilities, harnessId, modelName, executorName, skillNames) {
     capabilities = Array.isArray(capabilities) ? capabilities : [];
     return '<div class="ag-turn-tags"><span>' + TA.esc(executorName || HARNESS_LABEL[harnessId === 'tradingagents' ? 'tradingagents' : 'pi']) + '</span>' +
@@ -206,7 +218,12 @@
     }).join('') + '</div>';
   }
   var RECOVERABLE = { TIMEOUT: true, REQUEST_FAILED: true, AGENT_NOT_CONNECTED: true, DUPLICATE_IN_PROGRESS: true, AGENT_BAD_RESPONSE: true };
-  function assistantHtml(message, index) {
+  function assistantHtml(message, index, latestDrafts) {
+    if (message.kind === 'stream' || message.kind === 'partial') {
+      return '<div class="ag-answer-title">' + (message.kind === 'stream' ? '正在回答' : '未完成的回答') + '</div>' +
+        '<div class="ag-answer-body ag-markdown' + (message.kind === 'stream' ? ' ag-stream-body' : '') + '"' +
+        (message.kind === 'stream' ? ' aria-busy="true"' : '') + '>' + TA.markdown.render(message.text) + '</div>';
+    }
     if (message.kind === 'error') {
       var info = errorInfo({ code: message.errorCode });
       var recover = RECOVERABLE[info.code] && typeof message.clientMessageId === 'string';
@@ -236,6 +253,23 @@
       return '<div class="ag-answer-title">历史请求未完成</div><p>旧版记录没有保留具体失败原因。问题仍在本地记录中，可重新编辑后手动发送；重试可能产生模型用量。</p>';
     }
     if (message.kind === 'clarification') return '<div class="ag-answer-title">需要补充信息</div><p>' + TA.esc(message.text) + '</p>';
+    if (message.kind === 'draft') {
+      var draft = message.draft;
+      var lead = '<p class="sd-lead">' + TA.esc(message.text || (draft && draft.message) || '') + '</p>';
+      if (!draft || typeof draft.draftId !== 'string') {
+        return '<div class="ag-answer-title">策略草案</div>' + lead;
+      }
+      var newest = latestDrafts && latestDrafts[draft.draftId];
+      if (newest && newest.index !== index) {
+        return '<div class="ag-answer-title">策略草案</div>' + lead +
+          '<div class="sd-history" role="note"><b>这份草案已更新</b><span>已由下方草案 v' +
+          TA.esc(String(newest.version === undefined ? '' : newest.version)) +
+          ' 取代。参数、保存与确认请使用下方最新卡片；旧任务与旧结果仍保留。</span></div>';
+      }
+      return '<div class="ag-answer-title">策略草案</div>' + lead +
+        TA.strategyDraft.cardHtml(draft, index) +
+        '<p class="sd-disclaimer">参数、计算与结果都由本机服务保存；确认前不运行回测，也不产生模型费用。</p>';
+    }
     if (message.kind === 'report') return '<div class="ag-answer-title">模型回答</div>' + reportHtml(message.report, message);
     if (message.kind === 'research') return TA.agentResearch.cardHtml(message.run, index);
     if (message.kind === 'pending') return '<div class="ag-answer-title">请求已提交</div><p>服务已接收请求，等待研究任务返回。接入后可在这里显示步骤与证据。</p>';
@@ -249,20 +283,15 @@
           '<b>' + example.title + '</b><small>' + TA.esc(example.text) + '</small></span>' + TA.icon('chevronRight', 'sm') + '</button>';
       }).join('') + '</div></div>';
     var messages = recordMessages(record).slice();
-    if (busy) messages.push({ role: 'assistant', kind: 'loading' });
+    if (busy && (!messages.length || messages[messages.length - 1].kind !== 'stream')) messages.push({ role: 'assistant', kind: 'loading' });
+    var latestDrafts = latestDraftIndexes(messages);
     return '<div class="ag-conversation"><div class="ag-conversation-date">本地研究记录 · ' + TA.esc(record.createdAt) + '</div>' +
       messages.map(function (message, index) {
         if (message.role === 'user') return '<div class="ag-turn ag-turn-user"><div class="ag-user-message">' + TA.esc(message.text) +
           '</div>' + chosenHtml(message.capabilities, message.harnessId, message.modelName, message.executorName, message.skillNames) + '</div>';
         return '<div class="ag-turn ag-turn-assistant"><span class="ag-agent-avatar">研</span><div class="ag-agent-message">' +
-          (message.kind === 'loading' ? '<div class="ag-loading"><i></i><i></i><i></i></div>' : assistantHtml(message, index)) + '</div></div>';
+          (message.kind === 'loading' ? '<div class="ag-loading"><i></i><i></i><i></i></div>' : assistantHtml(message, index, latestDrafts)) + '</div></div>';
       }).join('') + '</div>';
-  }
-  function toolMenuHtml() {
-    return '<div class="ag-menu-head"><b>能力市场</b><small>浏览不会调用模型</small></div><div class="ag-menu-items">' +
-      [['teams', '专家团', 'users'], ['agents', 'Agent', 'bot'], ['skills', 'Skills', 'book'], ['mcp', 'MCP', 'server'], ['tools', '工具', 'tool']].map(function (item) {
-        return '<a class="ag-tool-row" href="#/agent/market?tab=' + item[0] + '">' + TA.icon(item[2], 'sm') + '<b>' + item[1] + '</b>' + TA.icon('chevronRight', 'sm') + '</a>';
-      }).join('') + '</div><div class="ag-menu-foot">查看职责、依赖和实际状态，已接入后才能在对话中使用。</div>';
   }
   function modelMenuHtml(selectedModel, effort, options) {
     return '<div class="ag-menu-head"><b>选择模型</b><small>来自 AI 配置</small></div><div class="ag-menu-items">' +
@@ -307,20 +336,17 @@
       '<a class="ag-ai-config-link" href="#/agent/config" aria-label="AI 配置" title="配置模型 API">' + TA.icon('settings', 'sm') + '<span>AI 配置</span></a>' +
       '<button type="button" class="ag-new-chat" id="agHeaderNew">' + TA.icon('plus', 'sm') + '新对话</button></div></header>' +
       '<div class="ag-chat-feed" id="agFeed" aria-live="polite">' + feedHtml(selected, false) + '</div>' +
-      '<div class="ag-compose-dock"><div class="ag-compose"><div class="ag-selected" id="agSelected" hidden></div>' +
+      '<div class="ag-compose-dock"><div class="ag-compose">' +
       '<label class="ag-compose-label" for="agQuestion">输入你的投研问题</label><textarea id="agQuestion" rows="1" maxlength="1000" placeholder="向投研助手提问，或描述你的投资想法…">' + TA.esc(preset) + '</textarea>' +
       '<div class="ag-submit-notice" id="agSubmitNotice" role="alert" hidden></div>' +
       '<div class="ag-compose-toolbar"><div class="ag-compose-left"><div class="ag-menu-anchor"><button type="button" class="ag-add-button" id="agAdd" aria-label="浏览研究能力" aria-expanded="false" aria-controls="agToolsMenu">' + TA.icon('plus', 'lg') + '</button>' +
-      '<div class="ag-popover ag-tools-menu" id="agToolsMenu" hidden></div></div>' +
-      '<a class="ag-harness-toggle" id="agHarness" href="#/agent/market/teams/full-research" title="查看专家团职责、成员和接入状态">专家团</a>' +
-      '<label class="ag-trade-date" id="agTradeDateWrap" hidden><span>截至</span><input type="date" id="agTradeDate" aria-label="研究截止日期"></label>' +
-      '<span class="ag-permission">' + TA.icon('shield', 'sm') + '只读研究</span></div>' +
+      '<div class="ag-popover ag-tools-menu" id="agToolsMenu" role="dialog" aria-label="选择研究能力" hidden></div></div>' +
+      '<button type="button" class="ag-harness-toggle" id="agHarness" aria-expanded="false" aria-controls="agToolsMenu"><span id="agModeName">普通问答</span>' + TA.icon('chevronDown', 'sm') + '</button>' +
+      '</div>' +
       '<div class="ag-compose-right"><div class="ag-menu-anchor ag-model-anchor"><button type="button" class="ag-model-button" id="agModel" aria-expanded="false" aria-controls="agModelMenu"><span id="agModelName">' +
       '未配置模型</span><span class="ag-effort-label" id="agEffortName">' + ({ quick: '快速', standard: '标准', deep: '深入' }[initialEffort] || '标准') + '</span>' + TA.icon('chevronDown', 'sm') + '</button>' +
-      '<div class="ag-popover ag-model-menu" id="agModelMenu" hidden></div></div><button type="button" class="ag-mic-button" id="agMic" aria-label="语音输入（待接入）" title="语音输入待接入">' + TA.icon('mic') + '</button>' +
-      '<button type="button" class="ag-send-button" id="agSend" aria-label="发送问题" title="发送问题">' + TA.icon('arrowUp') + '</button></div></div></div>' +
-      '<div class="ag-compose-hint" id="agComposeHint">基础问答仅由模型生成，未查询实时行情或公告</div>' +
-      '<div class="ag-investment-disclaimer" role="note">' + DISCLAIMER + '</div></div></div></div>';
+      '<div class="ag-popover ag-model-menu" id="agModelMenu" hidden></div></div>' +
+      '<button type="button" class="ag-send-button" id="agSend" aria-label="发送问题" title="发送问题">' + TA.icon('arrowUp') + '</button></div></div></div></div></div></div>';
     return { html: html, mount: function (root) {
       var stage = root.querySelector('#agStage');
       var feed = root.querySelector('#agFeed');
@@ -337,16 +363,18 @@
       var toolsMenu = root.querySelector('#agToolsMenu');
       var modelButton = root.querySelector('#agModel');
       var modelMenu = root.querySelector('#agModelMenu');
-      var selectedBox = root.querySelector('#agSelected');
+      var modeButton = root.querySelector('#agHarness');
       var modelId = '';
       var modelOptions = [];
       var effort = initialEffort;
       var busy = false;
       var modelLoadError = null;
       var activeSkills = [];
+      var skillRequest = 0;
       var skillModes = {};
       var serverSessions = [];
       var followRun = null;
+      var followBacktest = null;
       var historyMedia = global.matchMedia('(max-width: 960px)');
       function isActive() { return root.isConnected && root.querySelector('#agStage') === stage; }
       function showNotice(info) {
@@ -384,9 +412,10 @@
         input.style.height = 'auto';
         input.style.height = Math.min(input.scrollHeight, 160) + 'px';
         send.disabled = busy || !input.value.trim();
+        add.disabled = busy; modeButton.disabled = busy;
       }
       function closeMenus() {
-        toolsMenu.hidden = true; modelMenu.hidden = true;
+        picker.close(); modelMenu.hidden = true;
         add.setAttribute('aria-expanded', 'false'); modelButton.setAttribute('aria-expanded', 'false');
       }
       function triggered(skill) {
@@ -403,28 +432,56 @@
         if (TA.agentResearch.isTeam(executor) || executor.id !== 'default-assistant') return [];
         return activeSkills.filter(skillOn);
       }
-      function renderSelected() {
-        selectedBox.hidden = false;
-        var defaultAgent = executor.type === 'agent' && executor.id === 'default-assistant';
-        selectedBox.innerHTML = '<span class="ag-executor-chip">' + TA.icon(executor.type === 'team' ? 'users' : 'bot', 'sm') +
-          TA.esc(executor.name) + '</span>' + (followRun && defaultAgent ? '<button type="button" class="ag-skill-chip active ag-followup-chip" data-clear-followup title="追问会引用该专家团报告，点击取消">' +
-            TA.icon('fileText', 'sm') + '追问报告 · ' + TA.esc(followRun.label) + TA.icon('x', 'sm') + '</button>' : '') +
-          (defaultAgent ? activeSkills.map(function (skill) {
-            var on = skillOn(skill), auto = !skillModes[skill.id] && skill.kind === 'method' && on;
-            return '<button type="button" class="ag-skill-chip' + (on ? ' active' : '') + (skill.kind === 'method' ? ' ag-method-chip' : '') +
-              '" data-skill-chip="' + TA.esc(skill.id) + '" aria-pressed="' + on + '" title="' + (skill.kind === 'method'
-                ? (on ? '本条问题按该方法分析' + (auto ? '（根据问题关键词自动选中）' : '') + '，点击取消' : '点击后本条问题按该方法分析')
-                : (on ? '本条问题会先查询该数据，点击取消' : '本条问题不使用，点击恢复')) + '">' +
-              TA.icon(on ? 'check' : (skill.kind === 'method' ? 'plus' : 'x'), 'sm') + (skill.kind === 'method' ? '方法 · ' : '') +
-              TA.esc(skill.name) + (auto ? '<small>自动</small>' : '') + '</button>';
-          }).join('') : '') + '<a href="#/agent/market?tab=agents">更换执行者</a>';
+      var picker = TA.agentPicker.create({ menu: toolsMenu, trigger: add, isActive: isActive,
+        getState: function () { return { executor: executor, skills: chosenSkills(), followRun: followRun }; },
+        onClose: function () { modeButton.setAttribute('aria-expanded', 'false'); },
+        onPick: chooseCapability });
+      function renderComposer() {
+        var count = chosenSkills().length;
+        add.classList.toggle('has-selection', count > 0 || !!followRun);
+        add.setAttribute('aria-label', count ? '添加能力，已选 ' + count + ' 项' : '添加研究能力');
         renderHarness();
-        toolsMenu.innerHTML = toolMenuHtml();
+        picker.render();
         TA.agentContext.remember(composerParams, executor, !!selected);
       }
+      function chooseCapability(kind, entry) {
+        if (busy) return;
+        if (kind === 'skills') {
+          var skill = activeSkills.filter(function (item) { return item.id === entry.id; })[0];
+          if (!skill) {
+            skill = { id: entry.id, name: entry.name, kind: entry.executor === 'method' ? 'method' : 'data',
+              triggers: Array.isArray(entry.triggers) ? entry.triggers.filter(function (t) { return typeof t === 'string'; }) : [] };
+            activeSkills.push(skill);
+          }
+          skillModes[skill.id] = skillOn(skill) ? 'off' : 'on'; renderComposer(); return;
+        }
+        if (kind === 'tools') {
+          return TA.services.call('market.entry.setEnabled', { kind: kind, id: entry.id, enabled: entry.enabled !== true })
+            .then(function () { return { reload: true }; });
+        }
+        var type = kind === 'teams' ? 'team' : 'agent';
+        var changed = executor.type !== type || executor.id !== entry.id;
+        var original = selected;
+        var confirmation = selected && changed ? TA.ui.confirm({ title: '在新对话中使用？',
+          message: '原对话会保留，未发送的内容会带到新对话。', okText: '切换并保留草稿' }) : Promise.resolve(true);
+        return confirmation.then(function (ok) {
+          if (!ok || !isActive() || busy || selected !== original) return;
+          if (selected && changed) {
+            TA.agentContext.saveDraft(composerParams, input.value);
+            selected = null; composerParams = {};
+            TA.agentContext.saveDraft(composerParams, input.value);
+            history.replaceState(null, '', '#/agent'); renderFeed(); renderHistory();
+          }
+          executor = { type: type, id: entry.id, name: entry.name, version: entry.version };
+          followRun = null; skillModes = {}; showNotice(null);
+          loadSkills(); renderComposer(); resizeInput(); input.focus();
+          return { close: true };
+        });
+      }
       function renderFeed() {
+        var follow = !feed.clientHeight || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 100;
         feed.innerHTML = feedHtml(selected, busy);
-        requestAnimationFrame(function () { if (isActive()) feed.scrollTop = feed.scrollHeight; });
+        requestAnimationFrame(function () { if (isActive() && follow) feed.scrollTop = feed.scrollHeight; });
       }
       function renderHarness() {
         var team = TA.agentResearch.isTeam(executor);
@@ -432,18 +489,13 @@
         var picked = !deep && !team ? chosenSkills() : [];
         var data = picked.some(function (skill) { return skill.kind === 'data'; });
         var methods = picked.filter(function (skill) { return skill.kind === 'method'; });
-        root.querySelector('#agTradeDateWrap').hidden = !team;
-        input.placeholder = team ? '输入股票代码，例如 600519、000001 或 AAPL' : '向投研助手提问，或描述你的投资想法…';
+        root.querySelector('#agModeName').textContent = team ? '专家团' : '普通问答';
+        modeButton.classList.toggle('active', team);
+        input.placeholder = team ? '输入公司名称或股票代码…' : '向投研助手提问，或描述你的投资想法…';
         root.querySelector('#agHarnessLabel').textContent = team ? '完整投研专家团 · TradingAgents 四团队'
-          : (deep ? executor.name + ' · 待接入' : (followRun ? '追问专家团报告' : (data ? '基础问答 · 先查 NeoData 金融数据' : '基础问答 · 模型回答')) +
+          : (deep ? executor.name + ' · 待接入' : (followBacktest ? '追问真实回测结果 · ' + followBacktest.id
+            : (followRun ? '追问专家团报告' : (data ? '基础问答 · 先查 NeoData 金融数据' : '基础问答 · 模型回答'))) +
             (methods.length ? ' · 方法：' + methods.map(function (m) { return m.name; }).join('、') : ''));
-        root.querySelector('#agComposeHint').textContent = team
-          ? '四团队 12 个角色 · 最多 60 次调用，请求输出上限 4096 Token/次 · 30 分钟触发停止；服务商计费金额未知'
-          : (deep ? '所选执行者需要团队上下文，请改用完整投研专家团'
-            : (followRun ? '回答会引用该专家团报告，不会重新运行研究；需要新数据请重新研究'
-              : (data ? '发送后先查询 NeoData 金融数据，再由模型整理；数据来自第三方，请核对来源与时间'
-                : (methods.length ? '按所选方法 Skill 组织回答；没有检索资料时不会补造数值'
-                  : '问题提到 A 股公司时自动附上行情快照；其余内容由模型生成，未查询公告'))));
       }
       function researchMessages() {
         return selected ? recordMessages(selected).filter(function (m) { return m.kind === 'research' && m.run; }) : [];
@@ -478,6 +530,154 @@
           });
         }, 2500);
       }
+      var draftTimer = null;
+      function draftMessages() {
+        if (!selected) return [];
+        var messages = recordMessages(selected);
+        var latest = latestDraftIndexes(messages);
+        return messages.filter(function (message, index) {
+          return message.kind === 'draft' && message.draft && message.draft.draftId &&
+            latest[message.draft.draftId] && latest[message.draft.draftId].index === index;
+        });
+      }
+      function readDraftParams(index) {
+        var card = feed.querySelector('[data-sd-card-root="' + index + '"]');
+        if (!card || typeof card.querySelectorAll !== 'function') return null;
+        var params = {};
+        Array.prototype.forEach.call(card.querySelectorAll('[data-sd-field]'), function (input) {
+          var key = input.getAttribute('data-sd-field');
+          if (key && input.value !== '') params[key] = input.value;
+        });
+        return params;
+      }
+      function draftAt(index) {
+        var message = selected && recordMessages(selected)[index];
+        return message && message.kind === 'draft' ? message : null;
+      }
+      function updateDraftCard(index, draft, job) {
+        var message = draftAt(index);
+        if (!message || !draft) return;
+        message.draft = draft;
+        message.text = draft.message || message.text;
+        if (job && job.jobId) message.draft.job = job;
+        saveRecord(selected);
+        renderFeed();
+        pollDrafts();
+      }
+      function pollDrafts() {
+        clearTimeout(draftTimer);
+        if (!selected) return;
+        var record = selected;
+        var pending = draftMessages().filter(function (m) {
+          return m.draft.jobId && (!m.draft.job || !TA.strategyDraft.isTerminal(m.draft.job));
+        });
+        if (!pending.length) return;
+        draftTimer = setTimeout(function () {
+          Promise.all(pending.map(function (m) {
+            return TA.services.call('backtest.job.get', { id: m.draft.jobId }).then(function (data) {
+              if (data && data.job && data.job.jobId === m.draft.jobId) m.draft.job = data.job;
+            }).catch(function () {});
+          })).then(function () {
+            if (!isActive() || selected !== record) return;
+            saveRecord(record);
+            renderFeed();
+            pollDrafts();
+          });
+        }, 1800);
+      }
+      function saveDraft(index, button) {
+        var message = draftAt(index), params = readDraftParams(index), record = selected;
+        if (!message || !params) return;
+        button.disabled = true;
+        TA.services.call('strategy.draft.create', {
+          draftId: message.draft.draftId, sessionId: selected.sessionId || null, params: params,
+          source: message.draft.source && message.draft.source.kind === 'strategy' ? message.draft.source : undefined
+        }).then(function (draft) {
+          if (!isActive() || selected !== record) return;
+          updateDraftCard(index, draft);
+          TA.ui.toast({ title: '草案已保存', desc: '修改参数后需要重新确认，旧任务与旧结果不会被覆盖。', type: 'success' });
+        }).catch(function (error) {
+          button.disabled = false;
+          var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+          showNotice({ title: '草案没有保存', text: typeof detail.message === 'string' && detail.message ? detail.message : '请确认本机服务正在运行。' });
+        });
+      }
+      function confirmDraft(index, button) {
+        var message = draftAt(index), params = readDraftParams(index);
+        if (!message || !params) return;
+        var p = message.draft.params || {}, code = params.code || p.code || '', start = params.start || p.start || '',
+          end = params.end || p.end || '', fast = params.fast || p.fast || '', slow = params.slow || p.slow || '';
+        TA.ui.confirm({
+          title: '确认并创建真实回测？',
+          message: '标的 ' + TA.esc(code) + '，区间 ' + TA.esc(start) + ' ~ ' + TA.esc(end) + '，MA' + TA.esc(fast) + '/' + TA.esc(slow) +
+            ' 交叉。<br><br>确认后会在本机用腾讯财经前复权日线真实计算，并保存任务、报告与 Notebook。' +
+            '取数失败或参数校验不通过会直接报错，不会回退演示数据。',
+          okText: '确认并创建'
+        }).then(function (ok) {
+          if (!ok || !isActive()) return;
+          button.disabled = true;
+          TA.services.call('strategy.draft.confirm', {
+            id: message.draft.draftId, version: message.draft.version, params: params, confirmed: true
+          }).then(function (data) {
+            if (!isActive()) return;
+            updateDraftCard(index, data && data.draft, data && data.job);
+            showNotice(null);
+            if (data && data.reused) TA.ui.toast({ title: '已复用同一确认任务', desc: '相同草案版本重复确认不会创建第二个回测任务。', type: 'info' });
+          }).catch(function (error) {
+            button.disabled = false;
+            var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+            showNotice({ title: '回测任务没有创建', text: typeof detail.message === 'string' && detail.message ? detail.message : '请检查本机服务后重试；当前没有创建任务。' });
+          });
+        });
+      }
+      function reopenDraft(index, button) {
+        var message = draftAt(index);
+        if (!message) return;
+        button.disabled = true;
+        TA.services.call('strategy.draft.create', {
+          draftId: message.draft.draftId, sessionId: selected.sessionId || null,
+          params: message.draft.params || {}, reopen: true
+        }).then(function (draft) {
+          if (!isActive()) return;
+          updateDraftCard(index, draft);
+        }).catch(function (error) {
+          button.disabled = false;
+          var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+          showNotice({ title: '暂时无法修改草案', text: typeof detail.message === 'string' && detail.message ? detail.message : '请稍后重试。' });
+        });
+      }
+      function loadDraftRecord(draftId) {
+        TA.services.call('strategy.draft.get', { id: draftId }).then(function (draft) {
+          if (!isActive() || !draft || !draft.draftId) return;
+          var existing = records().filter(function (item) { return item.draftId === draft.draftId; })[0];
+          if (existing) {
+            // Re-opening the same draft URL must not create a second local history entry.
+            existing.messages = recordMessages(existing).map(function (message) {
+              return message.kind === 'draft' && message.draft && message.draft.draftId === draft.draftId
+                ? Object.assign({}, message, { draft: draft, text: draft.message }) : message;
+            });
+            existing.updatedAtISO = new Date().toISOString();
+            saveRecord(existing);
+            selected = existing; composerParams = { draft: draft.draftId };
+            renderFeed(); renderHistory(); pollDrafts(); return;
+          }
+          var name = draft.source && draft.source.strategyName ? '「' + draft.source.strategyName + '」' : '';
+          var record = { id: TA.uid('draft'), question: '策略草案' + name, intent: '策略验证', status: 'complete',
+            createdAt: new Date().toLocaleString('zh-CN', { hour12: false }), createdAtISO: new Date().toISOString(),
+            sessionId: draft.sessionId || undefined, draftId: draft.draftId, fromStrategyDraft: !draft.sessionId,
+            executor: { type: 'agent', id: 'default-assistant', name: '投研智能助手' },
+            messages: [
+              { role: 'user', text: '把策略' + (name || '草案') + '送回测', capabilities: [], executorName: '投研智能助手' },
+              { role: 'assistant', kind: 'draft', draft: draft, text: draft.message }
+            ] };
+          saveRecord(record);
+          selected = record; composerParams = { draft: draft.draftId };
+          renderFeed(); renderHistory(); pollDrafts();
+        }).catch(function (error) {
+          var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+          showNotice({ title: '无法打开策略草案', text: typeof detail.message === 'string' && detail.message ? detail.message : '请确认本机服务正在运行。' });
+        });
+      }
       function resolveAndResearch(question) {
         if (TA.agentResearch.validTicker(question)) { submitResearch(question); return; }
         busy = true; resizeInput();
@@ -499,7 +699,7 @@
         }).finally(function () { if (isActive()) { busy = false; resizeInput(); } });
       }
       function submitResearch(ticker, displayName) {
-        var tradeDate = root.querySelector('#agTradeDate').value || TA.agentResearch.today();
+        var tradeDate = TA.agentResearch.today();
         if (!TA.agentResearch.validTicker(ticker)) {
           showNotice({ title: '股票代码格式不正确', text: 'A 股填 6 位代码（如 600519），美股/港股填代码（如 AAPL、0700.HK）。' });
           return;
@@ -606,7 +806,7 @@
             if (!ok) { configReply(question, '已取消，「' + target.name + '」的设置没有改变。'); return; }
             return TA.services.call('market.entry.setEnabled', { kind: target.kind, id: target.id, enabled: wanted }).then(function () {
               configReply(question, '已' + (wanted ? '启用' : '停用') + '「' + target.name + '」。' + (target.kind === 'skills'
-                ? (wanted ? '它会出现在输入框上方，可按单条问题选用。' : '新问题不会再使用它。') : '新任务会按新设置执行。'), link, '查看详情');
+                ? (wanted ? '可在输入框的添加菜单中按单条问题选用。' : '新问题不会再使用它。') : '新任务会按新设置执行。'), link, '查看详情');
               loadSkills();
             });
           });
@@ -643,7 +843,10 @@
         var userMessage = { role: 'user', text: question, capabilities: [], harnessId: 'pi',
           executorName: executor.name, modelName: chosenModel ? chosenModel.label : '', clientMessageId: newClientId(),
           skillIds: skills.map(function (skill) { return skill.id; }), contextRunId: followRun ? followRun.id : undefined,
-          skillNames: skills.map(function (skill) { return skill.name; }).concat(followRun ? ['追问报告 · ' + followRun.label] : []) };
+          contextBacktestId: followBacktest ? followBacktest.id : undefined,
+          skillNames: skills.map(function (skill) { return skill.name; })
+            .concat(followRun ? ['追问报告 · ' + followRun.label] : [])
+            .concat(followBacktest ? ['追问回测 · ' + followBacktest.label] : []) };
         ensureRecord(question);
         selected.messages.push(userMessage);
         TA.agentContext.saveDraft(composerParams, '');
@@ -664,7 +867,7 @@
         saveRecord(record);
         renderHistory();
         busy = true;
-        renderSelected(); resizeInput(); renderFeed(); closeMenus();
+        renderComposer(); resizeInput(); renderFeed(); closeMenus();
         // 后端接入点：服务端校验模型与能力 ID；API 密钥只保存在服务端。同一 clientMessageId 不会重复执行。
         var payload = {
           message: userMessage.text, localRunId: record.id, sessionId: record.sessionId || null, clientMessageId: userMessage.clientMessageId,
@@ -673,12 +876,52 @@
           harnessId: 'pi', mode: 'general'
         };
         if (userMessage.contextRunId) payload.contextRunId = userMessage.contextRunId;
-        TA.services.call('agent.message.send', payload).then(function (result) {
+        if (userMessage.contextBacktestId) payload.contextBacktestId = userMessage.contextBacktestId;
+        // A draft created by 我的策略 is not attached to a conversation yet; send its id
+        // once so the service can attach this session. Chat-created drafts are found by
+        // the service from the parsed parameters instead of hijacking every message.
+        if (record.draftId && record.fromStrategyDraft) payload.draftId = record.draftId;
+        var partial = null, framePending = false, finished = false;
+        function onDelta(text) {
+          if (finished || typeof text !== 'string' || !text) return;
+          if (!partial) {
+            partial = { role: 'assistant', kind: 'stream', text: '' };
+            record.messages.push(partial);
+            if (isActive() && selected && selected.id === record.id) renderFeed();
+          }
+          partial.text += text;
+          if (framePending) return;
+          framePending = true;
+          requestAnimationFrame(function () {
+            framePending = false;
+            if (finished || !isActive() || !selected || selected.id !== record.id) return;
+            var body = feed.querySelector('.ag-stream-body');
+            var follow = !feed.clientHeight || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 100;
+            if (body) body.innerHTML = TA.markdown.render(partial.text);
+            if (follow) feed.scrollTop = feed.scrollHeight;
+          });
+        }
+        function finishPartial(keep) {
+          finished = true;
+          if (!partial) return;
+          if (keep) partial.kind = 'partial';
+          else record.messages = record.messages.filter(function (item) { return item !== partial; });
+        }
+        TA.services.call('agent.message.send', payload, { onDelta: onDelta }).then(function (result) {
           if (result && result.sessionId) record.sessionId = result.sessionId;
-          if (result && typeof result.clarification === 'string' && result.clarification.trim()) {
+          if (record.fromStrategyDraft) record.fromStrategyDraft = false;
+          if (result && result.strategyDraft && result.strategyDraft.draftId) {
+            finishPartial(false);
+            record.status = 'complete';
+            record.draftId = result.strategyDraft.draftId;
+            record.messages.push({ role: 'assistant', kind: 'draft',
+              draft: result.strategyDraft, text: result.strategyDraft.message });
+          } else if (result && typeof result.clarification === 'string' && result.clarification.trim()) {
+            finishPartial(false);
             record.status = 'clarification'; record.clarification = result.clarification;
             record.messages.push({ role: 'assistant', kind: 'clarification', text: result.clarification });
           } else if (result && result.status !== 'failed' && hasAnswer(result.report)) {
+            finishPartial(false);
             record.status = 'complete'; record.report = result.report;
             record.messages.push({ role: 'assistant', kind: 'report', report: result.report,
               skillsUsed: result.skillsUsed, toolsUsed: result.toolsUsed, contextRestored: result.contextRestored === true,
@@ -691,6 +934,7 @@
           delete record.errorCode;
           saveRecord(record);
         }).catch(function (error) {
+          finishPartial(true);
           var info = errorInfo(error);
           record.status = 'failed'; record.errorCode = info.code;
           record.messages.push({ role: 'assistant', kind: 'error', errorCode: info.code, question: userMessage.text,
@@ -700,13 +944,14 @@
         }).finally(function () {
           if (!isActive()) return;
           busy = false; resizeInput();
-          if (selected && selected.id === record.id) { renderFeed(); renderHistory(); }
+          if (selected && selected.id === record.id) { renderFeed(); renderHistory(); pollDrafts(); }
         });
       }
       function loadSkills() {
-        if (executor.type !== 'agent' || executor.id !== 'default-assistant') { activeSkills = []; renderSelected(); return; }
+        var request = ++skillRequest;
+        if (executor.type !== 'agent' || executor.id !== 'default-assistant') { activeSkills = []; renderComposer(); return; }
         TA.services.call('market.catalog.list', { kind: 'skills', status: 'available' }).then(function (result) {
-          if (!isActive() || !result || !Array.isArray(result.items)) return;
+          if (!isActive() || request !== skillRequest || !result || !Array.isArray(result.items)) return;
           activeSkills = result.items.filter(function (item) {
             return item && item.executor && item.enabled === true && item.status === 'available' &&
               typeof item.id === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(item.id) && typeof item.name === 'string';
@@ -714,12 +959,16 @@
             return { id: item.id, name: item.name.slice(0, 40), kind: item.executor === 'method' ? 'method' : 'data',
               triggers: Array.isArray(item.triggers) ? item.triggers.filter(function (t) { return typeof t === 'string'; }).slice(0, 40) : [] };
           });
-          renderSelected();
+          picker.invalidate('skills'); renderComposer();
         }).catch(function () {});
       }
       function loadServerRecord(sessionId) {
         TA.services.call('agent.session.get', { id: sessionId }).then(function (session) {
           if (!isActive() || !session || !Array.isArray(session.messages)) return;
+          var drafts = {};
+          (Array.isArray(session.strategyDrafts) ? session.strategyDrafts : []).forEach(function (draft) {
+            if (draft && /^sd_[0-9a-f]{12}$/.test(draft.draftId || '')) drafts[draft.draftId] = draft;
+          });
           var record = { id: 'srv-' + sessionId, sessionId: sessionId, question: session.title || '服务端对话', intent: '服务端记录',
             status: 'complete', createdAt: new Date(session.createdAt || Date.now()).toLocaleString('zh-CN', { hour12: false }),
             createdAtISO: session.createdAt, updatedAtISO: session.updatedAt,
@@ -727,18 +976,24 @@
           session.messages.forEach(function (m) {
             if (!m || typeof m.text !== 'string') return;
             if (m.role === 'user') record.messages.push({ role: 'user', text: m.text, capabilities: [], executorName: '投研智能助手' });
-            else if (m.role === 'assistant') record.messages.push({ role: 'assistant', kind: 'report',
+            else if (m.role === 'assistant' && drafts[m.draftId]) {
+              record.messages.push({ role: 'assistant', kind: 'draft', draft: drafts[m.draftId], text: m.text });
+            } else if (m.role === 'assistant') record.messages.push({ role: 'assistant', kind: 'report',
               report: { detail: m.text, sources: Array.isArray(m.sources) ? m.sources : [] }, skillsUsed: m.skillsUsed, toolsUsed: m.toolsUsed });
           });
           if (!record.messages.length) return;
           saveRecord(record);
           selected = record; composerParams = { run: record.id };
-          renderFeed(); renderHistory();
+          renderFeed(); renderHistory(); pollDrafts();
         }).catch(function () { showNotice({ title: '无法读取服务端对话', text: '该记录可能已被删除，请从历史列表重新选择。' }); });
       }
       add.addEventListener('click', function (event) {
         event.stopPropagation(); var opening = toolsMenu.hidden; closeMenus();
-        if (opening) { toolsMenu.hidden = false; add.setAttribute('aria-expanded', 'true'); }
+        if (opening) picker.open();
+      });
+      modeButton.addEventListener('click', function (event) {
+        event.stopPropagation(); var opening = toolsMenu.hidden; closeMenus();
+        if (opening) { picker.open(TA.agentResearch.isTeam(executor) ? 'agents' : 'teams'); modeButton.setAttribute('aria-expanded', 'true'); }
       });
       modelButton.addEventListener('click', function (event) {
         event.stopPropagation(); var opening = modelMenu.hidden; closeMenus();
@@ -749,7 +1004,8 @@
       });
       stage.addEventListener('keydown', function (event) {
         if (event.key === 'Escape') {
-          closeMenus();
+          var returnFocus = !modelMenu.hidden ? modelButton : !toolsMenu.hidden ? add : null;
+          closeMenus(); if (returnFocus) returnFocus.focus();
           if (isNarrow() && stage.classList.contains('ag-history-open')) setHistoryOpen(false);
         }
       });
@@ -759,28 +1015,42 @@
           pollResearch();
         }).catch(function () { button.disabled = false; });
       });
-      TA.on(stage, 'click', '[data-skill-chip]', function (event, button) {
-        var id = button.getAttribute('data-skill-chip');
-        var skill = activeSkills.filter(function (item) { return item.id === id; })[0];
-        if (!skill) return;
-        skillModes[id] = skillOn(skill) ? 'off' : 'on';
-        renderSelected();
-      });
-      TA.on(stage, 'click', '[data-clear-followup]', function () { followRun = null; renderSelected(); });
+      TA.on(stage, 'click', '[data-clear-followup]', function () { followRun = null; followBacktest = null; renderComposer(); });
       TA.on(stage, 'click', '[data-followup-run]', function (event, button) {
         var id = button.getAttribute('data-followup-run');
         if (busy || !/^run-[0-9a-f]{16}$/.test(id || '')) return;
         followRun = { id: id, label: (button.getAttribute('data-followup-label') || '研究报告').slice(0, 30) };
         executor = { type: 'agent', id: 'default-assistant', name: '投研智能助手' };
-        loadSkills(); renderSelected(); input.focus();
-        showNotice({ title: '已切换为基于报告追问', text: '下一条问题会引用该专家团报告回答，不会重新运行研究；点输入框上方的标签可取消。' });
+        loadSkills(); renderComposer(); input.focus();
+        showNotice({ title: '已切换为基于报告追问', text: '下一条问题会引用该专家团报告回答，不会重新运行研究；可在输入框的添加菜单中取消引用。' });
+      });
+      TA.on(stage, 'click', '[data-sd-save]', function (event, button) {
+        saveDraft(Number(button.getAttribute('data-sd-save')), button);
+      });
+      TA.on(stage, 'click', '[data-sd-confirm]', function (event, button) {
+        confirmDraft(Number(button.getAttribute('data-sd-confirm')), button);
+      });
+      TA.on(stage, 'click', '[data-sd-edit]', function (event, button) {
+        reopenDraft(Number(button.getAttribute('data-sd-edit')), button);
+      });
+      TA.on(stage, 'click', '[data-followup-backtest]', function (event, button) {
+        var id = button.getAttribute('data-followup-backtest');
+        if (busy || !/^bt_[0-9a-f]{12}$/.test(id || '')) return;
+        if (followBacktest && followBacktest.id === id) {
+          followBacktest = null; showNotice(null); renderComposer(); return;
+        }
+        followBacktest = { id: id, label: (button.getAttribute('data-followup-label') || id).slice(0, 30) };
+        followRun = null;
+        executor = { type: 'agent', id: 'default-assistant', name: '投研智能助手' };
+        loadSkills(); renderComposer(); input.focus();
+        showNotice({ title: '已引用这次真实回测', text: '下一条问题只解释该任务的参数、指标、交易与日志，不会重跑回测，也不会改写程序计算的数值；再点一次按钮可取消。' });
       });
       TA.on(stage, 'click', '[data-pick-ticker]', function (event, button) {
         var code = button.getAttribute('data-pick-ticker');
         if (busy || !/^\d{6}$/.test(code || '')) return;
         var name = (button.querySelector('b') || {}).textContent || '';
         if (!TA.agentResearch.isTeam(executor)) executor = { type: 'team', id: 'full-research', name: '完整投研专家团' };
-        renderSelected();
+        renderComposer();
         submitResearch(code, name);
       });
       TA.on(stage, 'click', '[data-retry-same]', function (event, button) {
@@ -831,13 +1101,10 @@
       }
       root.querySelector('#agNew').addEventListener('click', newConversation);
       root.querySelector('#agHeaderNew').addEventListener('click', newConversation);
-      root.querySelector('#agMic').addEventListener('click', function () {
-        TA.ui.toast({ title: '语音输入待接入，请先使用文字提问', type: 'info' });
-      });
       send.addEventListener('click', submit);
       input.addEventListener('input', function () {
         TA.agentContext.saveDraft(composerParams, input.value); resizeInput();
-        if (activeSkills.some(function (skill) { return skill.kind === 'method'; })) renderSelected();
+        if (activeSkills.some(function (skill) { return skill.kind === 'method'; })) renderComposer();
       });
       input.addEventListener('keydown', function (event) {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
@@ -885,9 +1152,8 @@
         renderHistory();
       }).catch(function () {});
       if (!selected && typeof params.run === 'string' && /^srv-[\w-]{1,64}$/.test(params.run)) loadServerRecord(params.run.slice(4));
-      var dateInput = root.querySelector('#agTradeDate');
-      dateInput.value = dateInput.max = TA.agentResearch.today();
-      renderSelected(); resizeInput(); pollResearch();
+      if (!selected && typeof params.draft === 'string' && /^sd_[0-9a-f]{12}$/.test(params.draft)) loadDraftRecord(params.draft);
+      renderComposer(); resizeInput(); pollResearch(); pollDrafts();
     } };
   };
 

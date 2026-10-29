@@ -59,7 +59,7 @@ python setup_env.py research   # 完整投研专家团（TradingAgents）
 
 官方 PyPI 较慢时可临时使用镜像，文件仍按锁定哈希校验，例如 PowerShell 中先执行 `$env:PIP_INDEX_URL="https://mirrors.aliyun.com/pypi/simple/"`。
 
-**平台限制：** 当前两个锁由 Windows/Python 3.14 解析，含平台 wheel 的哈希，尚不是 macOS/Linux 通用锁。macOS 本地开发不强制 Docker，但迁移前要生成并审核对应架构/解释器的锁，再验证 Lab、研究 worker 与进程清理；不能只替换成 `python3` 就认定隔离环境安装已经通过。
+**平台限制：** wheel 的 sha256 哈希随平台和解释器版本变化，因此每个平台各有一份锁：`requirements/<name>.lock.txt`（Windows/Python 3.14）与 `requirements/<name>.macos.lock.txt`（macOS arm64/CPython 3.12）。`setup_env.py` 会按当前平台自动选择；缺少对应锁时用 `python setup_env.py <name> --relock` 生成，生成的是当前平台的锁，不会覆盖其他平台。macOS 本地开发不强制 Docker，但换平台或换解释器后要重新生成并审核锁，再验证 Lab、研究 worker 与进程清理；不能只替换成 `python3` 就认定隔离环境安装已经通过。
 
 **以后只需启动一次：**
 
@@ -83,29 +83,51 @@ python main.py --port 8080 --agent-port 8081
 python main.py --web-only
 ```
 
-装好 `research` 环境后，在「能力市场 → 专家团 → 完整投研专家团」点「在对话中使用」，输入股票代码（如 600519）和截止日期，确认费用后即运行 TradingAgents 原生四团队 12 个角色；每个角色的报告可在对话中展开。A 股行情改由腾讯财经日 K 线提供，已启用的 NeoData 用于近期财务与新闻。助手自动回测仍未接入，以页面提示和 [PRD](docs/PRD.md) 为准。
+装好 `research` 环境后，在「能力市场 → 专家团 → 完整投研专家团」点「在对话中使用」，输入公司名称或股票代码（如 600519），研究日期默认当天，确认费用后即运行 TradingAgents 原生四团队 12 个角色；每个角色的报告可在对话中展开。A 股行情改由腾讯财经日 K 线提供，已启用的 NeoData 用于近期财务与新闻。助手自动回测仍未接入，以页面提示和 [PRD](docs/PRD.md) 为准。
 
-**2026-10-21 新增（已实现并通过离线回归，尚未用真实模型验收）：** 能力市场 Skills 里的「财报业绩解读」「可比公司分析」已接入默认助手（A 股适配版方法，输入框上方可选，问题含关键词时自动选中）；支持导入 Skill 包（检查后确认启用，脚本不执行）；专家团、分析师、行情工具都有开关；在对话里说“启用/停用 XX”即可修改；AI 配置可测试连接；问答记录保存在本机服务并防止同一消息重复调用模型；专家团可直接输入公司名称，完成后可基于报告追问。
+**2026-10-21 新增（已实现并通过离线回归，尚未用真实模型验收）：** 能力市场 Skills 里的「财报业绩解读」「可比公司分析」已接入默认助手（A 股适配版方法，输入区添加菜单中可选，问题含关键词时自动选中）；支持导入 Skill 包（检查后确认启用，脚本不执行）；专家团、分析师、行情工具都有开关；在对话里说“启用/停用 XX”即可修改；AI 配置可测试连接；问答记录保存在本机服务并防止同一消息重复调用模型；专家团可直接输入公司名称，完成后可基于报告追问。
+
+**2026-10-26 回答展示：** 助手支持 Markdown 标题、列表、代码块、表格和安全链接；普通问答随模型生成逐步显示，连接中断时保留未完成文本。历史回答和专家团分项报告同样支持 Markdown。已完成真实 DeepSeek Flash 页面验证及桌面/手机回归，详见[验收记录](docs/acceptance/chat-markdown-streaming-2026-10-26.md)。
 
 研究任务默认最多 60 次逻辑模型调用，请求输出上限 4096 Token/次，30 分钟触发停止，模型 SDK 自动重试关闭；worker 没有输出也受计时保护。限制随本次任务保存，费用金额未知；已发出的请求即使停止仍可能计费。这不是总 Token 或实际账单上限，真实服务支持仍待验收。见[运行控制验收](docs/acceptance/M4-runtime-guards.md)。
 
-**2026-10-20 完成度核对：** 模型配置/校验、五类市场、草稿导航、NeoData 受控检索、原生四团队及研究时限/请求限制均有实现及本机回归，已勾对应工程项。**智能问答首版仍未完成**：真实模型/NeoData、持久上下文、消息幂等、完整 Token/费用预算、逐事实证据、两类金融分析方法和固定题集尚未验收；当前只有 NeoData 有持久开关，不能说所有 Agent/团队已能启停。详见 [PRD](docs/PRD.md)、[AI Solution](docs/AI%20Solution.md) 和[本次完成度核对](docs/acceptance/AI-status-audit.md)。
+**2026-10-26 完成度更新（已用真实付费模型与真实数据源验收）：** 默认助手问答、方法 Skill、能力开关、消息幂等、服务端会话与上下文恢复、完整投研专家团（12 角色真实跑完）、报告追问、取消与任务落盘均已用真实 DeepSeek 与真实腾讯行情跑通，回归 Python 158 / Node 107 / 浏览器 23 组流程 + 12 组布局全部通过。**仍未完成**：NeoData 真实连接（未配置凭证）、策略→Notebook 回测闭环、逐事实引用核验、完整 Token/费用预算与真实账单、所有 Agent/团队启停与版本冻结、MCP/QQ 邮箱。依赖锁按平台分文件，`requirements/research.macos.lock.txt` 供 macOS arm64/CPython 3.12 使用，Windows 继续用 `requirements/research.lock.txt`。详见 [PRD](docs/PRD.md)、[AI Solution](docs/AI%20Solution.md) 和[完成度核对](docs/acceptance/AI-status-audit.md)。
 
-## 使用 JupyterLab
+**2026-10-27 全局核对：** 上述真实调用记录证明链路可运行，尚不代表金融事实或首版质量已验收。当前先补研究任务的中断恢复、消息冲突与证据契约，再接通最小真实 Notebook 计算闭环。模块进度、架构缺口及建议安排见[核对报告](docs/acceptance/project-progress-architecture-2026-10-27.md)；输入区已改为简洁样式，能力原地展开，日期默认当天。
 
-运行一次 `python setup_env.py lab` 后，`python main.py` 会自动启动 Notebook 示例，无需 Docker 或额外参数；不想启动时加 `--no-lab`。
+**2026-10-27 回测首个真实纵向切片（未独立验收）：** 回测页不再用随机数生成收益。新建回测提交到本机 Python 服务，抓取腾讯财经前复权日线并保存不可变快照，用固定均线规则计算交易/净值/指标，结果与 `.ipynb` 一起写入 `.cache/backtests/<jobId>/`；「代码查看」打开该任务真实 Notebook。旧 `bt_1~bt_5` 仅作演示并持续标识。契约见 [ADR 0002](docs/adr/0002-backtest-notebook-artifact-contract.md)。
 
-如果依赖装在其他 Python 环境中，指定其可执行文件：
+**2026-10-29 开发进度：** 上述手工均线真实回测、Notebook/Lab，以及默认问答、服务端会话、市场、两类方法和四团队基础已开发；逐项打勾见 PRD 第 7.2 节“开发完成清单”，与验收清单分开。本包已接通“助手策略草案 → 用户确认 → 既有真实回测 → 原对话结果解释”：在助手里用一句话描述均线回测即可得到可编辑草案，补齐参数并确认后创建真实任务，结果与报告/代码入口回到原对话；刷新后可从服务端恢复草案与任务。实施范围见 [AI Solution 第 9.0 节](docs/AI%20Solution.md#90-下一功能包助手策略草案与真实回测交接)，开发自检与未验收项见[助手策略交接清单](docs/acceptance/strategy-draft-handoff-2026-10-29.md)。独立测试已通过上述主流程，重复草案卡问题已修复复测；范围及限制见[DSH 独立测试记录](docs/acceptance/strategy-draft-handoff-independent-2026-10-29.md)。真实模型解释质量尚未验证。更早的状态说明保留为历史，不再用“待验收”表示“待开发”。
+
+## 真实回测与 JupyterLab
+
+**一次性准备 Notebook 环境**（macOS arm64 / CPython 3.12 使用 `requirements/lab.macos.lock.txt`）：
 
 ```bash
-python main.py --lab-demo --lab-python /path/to/python
+python setup_env.py lab
 ```
 
-打开网站后，进入“回测”，点击列表中的“代码查看”。在 Notebook 中选择单元格，按 `Shift + Enter` 运行，按 `Ctrl + S`（macOS 为 `⌘ + S`）保存。
+它会按哈希锁把 JupyterLab 装进项目内 `.cache/venvs/lab`，不改全局 Python。之后：
 
-Notebook 文件保存在 `.cache/lab-demo/`，重启后保留修改。示例使用合成价格数据，其输出与回测列表中的示例收益分别展示。
+```bash
+python main.py
+```
+
+检测到该环境时自动启动 Lab，无需额外参数；不想启动时加 `--no-lab`，依赖装在其他 Python 环境时可用 `--lab-demo --lab-python /path/to/python`。缺少环境时，终端与「代码查看」页面会提示唯一的一次性命令，启动过程不会自动联网安装。
+
+**数据范围：** 回测只用日线 `date/open/high/low/close/volume`（价格前复权、成交量单位为手）；PE/PB、市值、换手率、成交额、行业、分红、停牌与涨跌停、分钟线等**没有历史数据**，不在范围内。新建回测页会列出可用字段与“不要引用”的清单；请求里出现合同外字段会被直接拒绝（`UNSUPPORTED_FIELD`），不会静默计算。
+
+**跑一次真实回测：** 打开「回测 → 新建回测」，输入六位 A 股代码（默认 600519）、区间、MA 快慢线与费用，提交后页面轮询本机任务。完成后报告显示数据来源/截止日/快照 hash、指标、净值、成交与日志；失败会明确显示错误码与日志，不会退回演示收益。
+
+长区间会按来源分窗口拉取并合并（腾讯前复权日线每次最多 640 条）；如果合并后仍覆盖不到所选开始日期，任务直接失败并提示实际最早可回溯日期，不会用截断数据算出收益。
+
+**查看代码：** 报告页或列表的「代码查看」在 Lab 中打开该任务的 `strategy.ipynb`。Notebook 读取同一份固定快照、调用与后端相同的 `backtest_engine.py`，运行后自动校验结果 hash 并写 `notebook_run.json`；修改后可用“另存新版本”保留，原始 Notebook 与结果不会被覆盖。
+
+文件都在 `.cache/backtests/<jobId>/`（Git 忽略）；旧 `bt_1~bt_5` 演示 Notebook 在 `.cache/backtests/_demo/`，始终标为演示。
 
 ## 开发调试
+
+日常开发、提交和推送使用 `dev/chandli` 分支；相关测试完成后再合并到 `main`。本机 `.cache/` 配置、密钥和 `.workbuddy/` 记忆文件不纳入新提交。
 
 日常使用统一运行 `python main.py` 即可。需要单独定位问题时，仍可分两个终端运行：
 

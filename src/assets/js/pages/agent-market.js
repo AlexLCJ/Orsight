@@ -8,9 +8,9 @@
     { id: 'agents', name: 'Agent', icon: 'bot', help: '默认助手固定展示；研究成员与专家团共用同一角色定义。' },
     { id: 'skills', name: 'Skills', icon: 'book', help: '研究方法与数据来源，不是额外模型。内置方法默认启用；也可以导入 Skill 包，检查并确认后启用。' },
     { id: 'mcp', name: 'MCP', icon: 'server', help: '外部服务连接器。未接入时不建立连接，也不读取真实邮箱。' },
-    { id: 'tools', name: '工具', icon: 'tool', help: '可审查的查询、计算与业务动作。标为“可提交”的工具已接入默认助手，其余仍待接入。' }
+    { id: 'tools', name: '工具', icon: 'tool', help: '可审查的查询、计算与业务动作。标为“可使用”的工具已接入默认助手，其余仍待接入。' }
   ];
-  var STATES = { unadapted: '待接入', unconfigured: '未配置', available: '可提交', pending_review: '待审核', disabled: '已停用', incompatible: '不兼容', error: '服务未连接', in_team: '随专家团运行' };
+  var STATES = { unadapted: '待接入', unconfigured: '未配置', available: '可使用', pending_review: '待审核', disabled: '已停用', incompatible: '不兼容', error: '服务未连接', in_team: '随专家团运行' };
   var MODES = { data: '对话中自动先查数据', standalone: '可独立使用', team_context: '需要团队上下文', workflow: '按四团队流程协作', method: '绑定后续研究的方法', connector: '需单独授权的连接器', tool: '受限业务工具' };
   var ENTRY_ID = /^[a-z][a-z0-9-]{0,63}$/;
 
@@ -151,168 +151,288 @@
     if (entry.kind === 'tools') return '停用后默认助手不再附带该工具的数据。';
     return '开关只影响后续新任务。';
   }
+  function loadingHtml(state) {
+    return '<div class="am-empty" role="status">正在读取' +
+      (state.detail ? '能力详情' : '「' + TA.esc(state.tab ? state.tab.name : '目录') + '」') + '，不会调用模型…</div>';
+  }
   function failureHtml() {
     return '<div class="am-empty" role="alert">' + TA.icon('alert', 'lg') + '<h2>暂时无法读取能力目录</h2>' +
       '<p>请确认通过 main.py 启动工作台，或返回目录检查分类与编号。没有调用模型。</p><button type="button" data-market-retry>重新读取</button></div>';
   }
 
-  P.agentMarket = function (params) {
+  // 页面外框只在整页渲染时创建一次；分类/详情切换走 router 的 update 通道，
+  // 顶部导航、能力市场标题、分类栏和筛选控件都不再销毁重建。
+  var frame = null;
+
+  function readState(params) {
     params = params || {};
-    var kind = params.kind || params.tab || 'teams', tab = tabOf(kind), detail = typeof params.id === 'string';
-    var query = text(params.query).slice(0, 100), status = text(params.status);
-    var fromTeam = typeof params.fromTeam === 'string' && ENTRY_ID.test(params.fromTeam) ? params.fromTeam : '';
-    var html = '<div class="am-page" id="amPage"><header class="am-header"><div class="am-header-title">' +
+    var kind = params.kind || params.tab || 'teams';
+    var detail = typeof params.id === 'string';
+    return {
+      kind: kind, detail: detail, id: detail ? params.id : '',
+      query: text(params.query).slice(0, 100), status: text(params.status),
+      fromTeam: typeof params.fromTeam === 'string' && ENTRY_ID.test(params.fromTeam) ? params.fromTeam : '',
+      tab: tabOf(kind)
+    };
+  }
+  function viewKey(state) { return state.detail ? 'detail:' + state.kind + ':' + state.id : 'list:' + state.kind; }
+
+  function listBarHtml(state) {
+    return '<div class="am-list-heading"><p id="amHelp">' + TA.esc(state.tab ? state.tab.help : '该分类不存在，请选择上方分类。') +
+      '</p><span id="amResultCount"></span></div><form class="am-filters" id="amFilters"><label class="am-search">' +
+      TA.icon('search', 'sm') + '<input id="amSearch" type="search" maxlength="100" value="' + TA.esc(state.query) +
+      '" placeholder="搜索名称、职责或来源" aria-label="搜索能力"></label><label class="am-status-filter"><span>状态</span>' +
+      '<select id="amStatus" aria-label="筛选能力状态"><option value="">全部状态</option>' + Object.keys(STATES).map(function (value) {
+        return '<option value="' + value + '">' + STATES[value] + '</option>';
+      }).join('') + '</select></label><button type="submit">搜索</button></form>';
+  }
+  function tabsHtml(state) {
+    return '<nav class="am-tabs" aria-label="能力分类">' + TABS.map(function (item) {
+      var on = state.kind === item.id;
+      return '<a href="#' + listPath(item.id, '', '') + '" data-market-tab="' + item.id + '" class="' + (on ? 'active' : '') + '"' +
+        (on ? ' aria-current="page"' : '') + '>' + TA.icon(item.icon, 'sm') + TA.term(item.name) +
+        '<span data-market-count="' + item.id + '"></span></a>';
+    }).join('') + '</nav>';
+  }
+  function crumbHtml(state) {
+    return '<div class="am-breadcrumb"><a href="#' + listPath(state.kind, state.query, state.status) + '">' + TA.icon('arrowLeft', 'sm') +
+      '返回' + TA.esc(state.tab ? state.tab.name : '目录') + '</a>' +
+      (state.fromTeam ? '<a href="#' + detailPath('teams', state.fromTeam) + '">返回团队详情</a>' : '') + '</div>';
+  }
+  function pageHtml(state) {
+    return '<div class="am-page" id="amPage"><header class="am-header"><div class="am-header-title">' +
       '<span class="am-heading-icon">' + TA.icon('grid') + '</span><div><h1>能力市场</h1><p>找到合适的研究方式，先了解，再使用。</p></div></div>' +
       '<div class="am-header-actions"><a href="#/agent/config">' + TA.icon('settings', 'sm') + '模型 API</a>' +
       '<a href="#' + TA.esc(TA.agentContext.returnPath()) + '" class="am-return">' + TA.icon('arrowLeft', 'sm') + '返回对话</a></div></header>' +
-      '<nav class="am-tabs" aria-label="能力分类">' + TABS.map(function (item) {
-        return '<a href="#' + listPath(item.id, '', '') + '" class="' + (kind === item.id ? 'active' : '') + '"' +
-          (kind === item.id ? ' aria-current="page"' : '') + '>' + TA.icon(item.icon, 'sm') + TA.term(item.name) +
-          '<span data-market-count="' + item.id + '"></span></a>';
-      }).join('') + '</nav><div class="am-body">' +
-      (detail ? '<div class="am-breadcrumb"><a href="#' + listPath(kind, query, status) + '">' + TA.icon('arrowLeft', 'sm') +
-        '返回' + TA.esc(tab ? tab.name : '目录') + '</a>' + (fromTeam ? '<a href="#' + detailPath('teams', fromTeam) + '">返回团队详情</a>' : '') + '</div>' :
-        '<div class="am-list-heading"><p>' + TA.esc(tab ? tab.help : '该分类不存在，请选择上方分类。') +
-        '</p><span id="amResultCount"></span></div><form class="am-filters" id="amFilters"><label class="am-search">' +
-        TA.icon('search', 'sm') + '<input id="amSearch" type="search" maxlength="100" value="' + TA.esc(query) +
-        '" placeholder="搜索名称、职责或来源" aria-label="搜索能力"></label><label class="am-status-filter"><span>状态</span>' +
-        '<select id="amStatus" aria-label="筛选能力状态"><option value="">全部状态</option>' + Object.keys(STATES).map(function (value) {
-          return '<option value="' + value + '"' + (status === value ? ' selected' : '') + '>' + STATES[value] + '</option>';
-        }).join('') + '</select></label><button type="submit">搜索</button></form>') +
+      tabsHtml(state) + '<div class="am-body">' +
+      '<div id="amListBar"' + (state.detail ? ' hidden' : '') + '>' + listBarHtml(state) + '</div>' +
+      '<div id="amCrumbBar"' + (state.detail ? '' : ' hidden') + '>' + (state.detail ? crumbHtml(state) : '') + '</div>' +
       '<div id="amResults" aria-live="polite"><div class="am-empty" role="status">正在读取目录，不会调用模型…</div></div></div></div>';
-    return { html: html, mount: function (root) {
-      var page = root.querySelector('#amPage'), results = root.querySelector('#amResults'), sequence = 0, activeEntry = null;
-      function active(token) { return root.isConnected && root.querySelector('#amPage') === page && token === sequence; }
-      function failed(token) { if (active(token)) results.innerHTML = failureHtml(); }
-      function load() {
-        var token = ++sequence;
-        results.setAttribute('aria-busy', 'true');
-        if (!tab) { failed(token); results.setAttribute('aria-busy', 'false'); return; }
-        if (detail) {
-          activeEntry = null;
-          return TA.services.call('market.catalog.get', { kind: kind, id: params.id }).then(function (data) {
-            if (!active(token)) return;
-            if (!data || !validEntry(data.entry, kind) || data.entry.id !== params.id) throw new Error('Invalid entry');
-            activeEntry = data.entry;
-            if (activeEntry.executor !== 'neodata') { results.innerHTML = detailHtml(activeEntry); return; }
-            return TA.services.call('skill.neodata.credential.get').then(function (state) {
-              if (active(token)) results.innerHTML = detailHtml(activeEntry, state && state.credential);
-            });
-          }).catch(function () { failed(token); }).finally(function () { if (active(token)) results.setAttribute('aria-busy', 'false'); });
-        }
-        query = root.querySelector('#amSearch').value;
-        status = root.querySelector('#amStatus').value;
-        history.replaceState(null, '', '#' + listPath(kind, query, status));
-        return TA.services.call('market.catalog.list', { kind: kind, query: query, status: status }).then(function (data) {
-          if (!active(token)) return;
-          if (!data || data.kind !== kind || !Array.isArray(data.items) || !data.items.every(function (entry) { return validEntry(entry, kind); })) {
-            throw new Error('Invalid catalog');
-          }
-          TABS.forEach(function (item) {
-            var count = data.counts && data.counts[item.id];
-            root.querySelector('[data-market-count="' + item.id + '"]').textContent =
-              typeof count === 'number' && isFinite(count) && count >= 0 ? String(count) : '';
-          });
-          root.querySelector('#amResultCount').textContent = data.items.length + ' 个匹配条目';
-          var suffix = (query ? '?query=' + encodeURIComponent(query) : '') + (status ? (query ? '&' : '?') + 'status=' + encodeURIComponent(status) : '');
-          var pinned = kind === 'agents' && validEntry(data.defaultAgent, 'agents') && data.defaultAgent.id === 'default-assistant' ? data.defaultAgent : null;
-          var items = data.items.filter(function (entry) { return !pinned || entry.id !== pinned.id; });
-          results.innerHTML = (pinned ? '<div class="am-pinned">' + cardHtml(pinned, '', true) + '</div>' : '') +
-            (items.length ? '<div class="am-grid am-grid-' + kind + '">' + items.map(function (entry) { return cardHtml(entry, suffix, false); }).join('') + '</div>' :
-              '<div class="am-empty"><h2>没有匹配的' + (pinned ? '研究成员' : '能力') + '</h2><p>换个关键词，或将状态改为“全部状态”。</p></div>') +
-            (kind === 'skills' ? importPanelHtml() + '<p class="am-source-note">财报业绩解读、可比公司分析改编自 Anthropic 官方方法（Apache-2.0），只作为方法说明加入提示词。NeoData 来自你提供的 Skill 包，由受控适配器调用，不执行原包脚本、不读取其他软件的凭证；原包未附许可证，仅在本机使用。中金官方 Skill 仍待授权。</p>' : '') +
-            '<p class="am-disclaimer">浏览与选择不产生模型用量；研究内容不构成投资建议。</p>';
-        }).catch(function () { failed(token); }).finally(function () { if (active(token)) results.setAttribute('aria-busy', 'false'); });
+  }
+
+  /** 外框仍是该根节点上的当前页面；离开能力市场后旧的回调一律失效。 */
+  function mounted(f) {
+    return frame === f && !!f.page && f.root.querySelector('#amPage') === f.page;
+  }
+  function active(f, token) { return mounted(f) && f.sequence === token; }
+  function syncTabs(f, state) {
+    Array.prototype.forEach.call(f.page.querySelectorAll('.am-tabs a'), function (link) {
+      var on = link.getAttribute('data-market-tab') === state.kind;
+      if (link.classList) link.classList.toggle('active', on);
+      if (on) link.setAttribute('aria-current', 'page');
+      else if (link.removeAttribute) link.removeAttribute('aria-current');
+    });
+  }
+  function syncMode(f, state) {
+    if (state.detail) {
+      var key = state.kind + state.id + state.fromTeam;
+      if (f.crumbKey !== key) { f.crumbBar.innerHTML = crumbHtml(state); f.crumbKey = key; }
+      f.listBar.hidden = true;
+      f.crumbBar.hidden = false;
+      return;
+    }
+    f.crumbBar.hidden = true;
+    f.crumbBar.innerHTML = '';
+    f.crumbKey = '';
+    f.listBar.hidden = false;
+    if (f.help) f.help.textContent = state.tab ? state.tab.help : '该分类不存在，请选择上方分类。';
+    if (f.count) f.count.textContent = '';
+  }
+  function syncFilters(f, state) {
+    if (f.search && f.search.value !== state.query) f.search.value = state.query;
+    if (f.statusSelect && f.statusSelect.value !== state.status) f.statusSelect.value = state.status;
+  }
+  function load(f) {
+    // 延迟回调（搜索防抖等）可能在离开能力市场之后才触发，不能改写当前 URL 或结果区。
+    if (!mounted(f)) return;
+    var state = f.state, token = ++f.sequence;
+    f.results.setAttribute('aria-busy', 'true');
+    // 换分类/换详情时先清掉上一块内容，避免旧卡片在新分类下仍然可点；
+    // 同一分类内的搜索和筛选保留旧结果，等新数据到达再替换。
+    var key = viewKey(state);
+    if (f.loadedKey !== key) {
+      f.results.innerHTML = loadingHtml(state);
+      f.loadedKey = key;
+    }
+    function failed() { if (active(f, token)) f.results.innerHTML = failureHtml(); }
+    if (!state.tab) { failed(); f.results.setAttribute('aria-busy', 'false'); return; }
+    if (state.detail) {
+      f.activeEntry = null;
+      return TA.services.call('market.catalog.get', { kind: state.kind, id: state.id }).then(function (data) {
+        if (!active(f, token)) return;
+        if (!data || !validEntry(data.entry, state.kind) || data.entry.id !== state.id) throw new Error('Invalid entry');
+        f.activeEntry = data.entry;
+        if (data.entry.executor !== 'neodata') { f.results.innerHTML = detailHtml(data.entry); return; }
+        return TA.services.call('skill.neodata.credential.get').then(function (credential) {
+          if (active(f, token)) f.results.innerHTML = detailHtml(data.entry, credential && credential.credential);
+        });
+      }).catch(failed).finally(function () { if (active(f, token)) f.results.setAttribute('aria-busy', 'false'); });
+    }
+    // 输入框是当前筛选的唯一来源；URL 只用于深链接和前进后退。
+    var query = f.search ? String(f.search.value || '').slice(0, 100) : f.state.query;
+    var status = f.statusSelect ? String(f.statusSelect.value || '') : f.state.status;
+    history.replaceState(null, '', '#' + listPath(state.kind, query, status));
+    return TA.services.call('market.catalog.list', { kind: state.kind, query: query, status: status }).then(function (data) {
+      if (!active(f, token)) return;
+      if (!data || data.kind !== state.kind || !Array.isArray(data.items) || !data.items.every(function (entry) { return validEntry(entry, state.kind); })) {
+        throw new Error('Invalid catalog');
       }
-      TA.on(page, 'click', '[data-market-retry]', load);
-      TA.on(page, 'click', '[data-use-entry]', function () {
-        if (activeEntry) TA.agentContext.useEntry(activeEntry);
+      TABS.forEach(function (item) {
+        var node = f.root.querySelector('[data-market-count="' + item.id + '"]');
+        var count = data.counts && data.counts[item.id];
+        if (node) node.textContent = typeof count === 'number' && isFinite(count) && count >= 0 ? String(count) : '';
       });
-      function settingFailed(error) {
-        var box = root.querySelector('#amCredError');
-        var message = error && error.detail && typeof error.detail.message === 'string' ? error.detail.message : '保存失败，请确认本机服务正在运行后重试。';
-        if (box) { box.textContent = message; box.hidden = false; } else TA.ui.toast({ title: message, type: 'error' });
-      }
-      page.addEventListener('change', function (event) {
-        if (!event.target.matches || !event.target.matches('[data-entry-toggle]') || !activeEntry) return;
-        var input = event.target, wanted = input.checked;
-        input.disabled = true;
-        TA.services.call('market.entry.setEnabled', { kind: activeEntry.kind, id: activeEntry.id, enabled: wanted }).then(function () {
-          TA.ui.toast({ title: wanted ? '已启用 ' + activeEntry.name : '已停用 ' + activeEntry.name, type: 'success' });
-          load();
-        }).catch(function (error) { input.checked = !wanted; input.disabled = false; settingFailed(error); });
-      });
-      TA.on(page, 'click', '[data-cred-save]', function () {
-        var field = root.querySelector('#amCredToken');
-        var value = field.value.trim();
-        field.value = '';
-        if (!value) { settingFailed({ detail: { message: '请先粘贴凭证。' } }); return; }
-        TA.services.call('skill.neodata.credential.save', { token: value }).then(function () {
-          TA.ui.toast({ title: '已保存 NeoData 凭证', type: 'success' }); load();
+      if (f.count) f.count.textContent = data.items.length + ' 个匹配条目';
+      var suffix = (query ? '?query=' + encodeURIComponent(query) : '') + (status ? (query ? '&' : '?') + 'status=' + encodeURIComponent(status) : '');
+      var pinned = state.kind === 'agents' && validEntry(data.defaultAgent, 'agents') && data.defaultAgent.id === 'default-assistant' ? data.defaultAgent : null;
+      var items = data.items.filter(function (entry) { return !pinned || entry.id !== pinned.id; });
+      f.results.innerHTML = (pinned ? '<div class="am-pinned">' + cardHtml(pinned, '', true) + '</div>' : '') +
+        (items.length ? '<div class="am-grid am-grid-' + state.kind + '">' + items.map(function (entry) { return cardHtml(entry, suffix, false); }).join('') + '</div>' :
+          '<div class="am-empty"><h2>没有匹配的' + (pinned ? '研究成员' : '能力') + '</h2><p>换个关键词，或将状态改为“全部状态”。</p></div>') +
+        (state.kind === 'skills' ? importPanelHtml() + '<p class="am-source-note">财报业绩解读、可比公司分析改编自 Anthropic 官方方法（Apache-2.0），只作为方法说明加入提示词。NeoData 来自你提供的 Skill 包，由受控适配器调用，不执行原包脚本、不读取其他软件的凭证；原包未附许可证，仅在本机使用。中金官方 Skill 仍待授权。</p>' : '') +
+        '<p class="am-disclaimer">浏览与选择不产生模型用量；研究内容不构成投资建议。</p>';
+    }).catch(failed).finally(function () { if (active(f, token)) f.results.setAttribute('aria-busy', 'false'); });
+  }
+
+  function bind(f) {
+    var page = f.page, root = f.root;
+    function settingFailed(error) {
+      var box = root.querySelector('#amCredError');
+      var message = error && error.detail && typeof error.detail.message === 'string' ? error.detail.message : '保存失败，请确认本机服务正在运行后重试。';
+      if (box) { box.textContent = message; box.hidden = false; } else TA.ui.toast({ title: message, type: 'error' });
+    }
+    TA.on(page, 'click', '[data-market-retry]', function () { if (mounted(f)) load(f); });
+    TA.on(page, 'click', '[data-use-entry]', function () {
+      if (mounted(f) && f.activeEntry) TA.agentContext.useEntry(f.activeEntry);
+    });
+    root.querySelector('#amFilters').addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (mounted(f)) load(f);
+    });
+    f.search.addEventListener('input', TA.debounce(function () { if (mounted(f)) load(f); }, 220));
+    f.statusSelect.addEventListener('change', function () { if (mounted(f)) load(f); });
+    page.addEventListener('change', function (event) {
+      if (!event.target.matches || !event.target.matches('[data-entry-toggle]') || frame !== f || !f.activeEntry) return;
+      var input = event.target, wanted = input.checked, entry = f.activeEntry;
+      input.disabled = true;
+      TA.services.call('market.entry.setEnabled', { kind: entry.kind, id: entry.id, enabled: wanted }).then(function () {
+        TA.ui.toast({ title: wanted ? '已启用 ' + entry.name : '已停用 ' + entry.name, type: 'success' });
+        if (mounted(f)) load(f);
+      }).catch(function (error) { input.checked = !wanted; input.disabled = false; settingFailed(error); });
+    });
+    TA.on(page, 'click', '[data-cred-save]', function () {
+      var field = root.querySelector('#amCredToken');
+      var value = field.value.trim();
+      field.value = '';
+      if (!value) { settingFailed({ detail: { message: '请先粘贴凭证。' } }); return; }
+      TA.services.call('skill.neodata.credential.save', { token: value }).then(function () {
+        TA.ui.toast({ title: '已保存 NeoData 凭证', type: 'success' });
+        if (mounted(f)) load(f);
+      }).catch(settingFailed);
+    });
+    TA.on(page, 'click', '[data-cred-clear]', function () {
+      TA.services.call('skill.neodata.credential.clear').then(function () {
+        TA.ui.toast({ title: '已清除 NeoData 凭证', type: 'success' });
+        if (mounted(f)) load(f);
+      }).catch(settingFailed);
+    });
+    page.addEventListener('change', function (event) {
+      if (!event.target || event.target.id !== 'amImportFile' || !event.target.files || !event.target.files[0]) return;
+      var file = event.target.files[0], box = root.querySelector('#amImportError');
+      event.target.value = '';
+      var fail = function (message) { if (box) { box.textContent = message; box.hidden = false; } };
+      if (!/\.zip$/i.test(file.name)) { fail('请选择 .zip 格式的 Skill 包。'); return; }
+      if (file.size > 1024 * 1024) { fail('Skill 包不能超过 1 MB。'); return; }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var data = String(reader.result || '').split(',')[1] || '';
+        TA.services.call('skill.import', { filename: file.name, data: data }).then(function (skill) {
+          if (!skill || typeof skill.id !== 'string') throw new Error('Invalid import');
+          TA.ui.toast({ title: '已导入「' + skill.name + '」，请查看检查结果后确认启用', type: 'success' });
+          TA.router.go('/agent/market/skills/' + encodeURIComponent(skill.id));
+        }).catch(function (error) {
+          fail(error && error.detail && typeof error.detail.message === 'string' ? error.detail.message : '导入失败，请确认本机服务正在运行。');
+        });
+      };
+      reader.onerror = function () { fail('无法读取该文件。'); };
+      reader.readAsDataURL(file);
+    });
+    TA.on(page, 'click', '[data-approve-import]', function () {
+      if (frame !== f || !f.activeEntry) return;
+      var entry = f.activeEntry, r = entry.importRecord || {};
+      TA.ui.confirm({
+        title: '启用导入的「' + entry.name + '」？',
+        message: '启用后，选用它的问题会把 SKILL.md 的文字作为研究方法交给模型。' + (strings(r.warnings).length
+          ? '<br><br>检查提示：' + TA.esc(strings(r.warnings).join('；')) : '') + '<br><br>包内脚本不会被执行；方法质量请自行判断。',
+        okText: '确认启用'
+      }).then(function (ok) {
+        if (!ok) return;
+        TA.services.call('skill.import.approve', { id: entry.id }).then(function () {
+          TA.ui.toast({ title: '已启用 ' + entry.name, type: 'success' });
+          if (mounted(f)) load(f);
         }).catch(settingFailed);
       });
-      page.addEventListener('change', function (event) {
-        if (!event.target || event.target.id !== 'amImportFile' || !event.target.files || !event.target.files[0]) return;
-        var file = event.target.files[0], box = root.querySelector('#amImportError');
-        event.target.value = '';
-        var fail = function (message) { if (box) { box.textContent = message; box.hidden = false; } };
-        if (!/\.zip$/i.test(file.name)) { fail('请选择 .zip 格式的 Skill 包。'); return; }
-        if (file.size > 1024 * 1024) { fail('Skill 包不能超过 1 MB。'); return; }
-        var reader = new FileReader();
-        reader.onload = function () {
-          var data = String(reader.result || '').split(',')[1] || '';
-          TA.services.call('skill.import', { filename: file.name, data: data }).then(function (skill) {
-            if (!skill || typeof skill.id !== 'string') throw new Error('Invalid import');
-            TA.ui.toast({ title: '已导入「' + skill.name + '」，请查看检查结果后确认启用', type: 'success' });
-            TA.router.go('/agent/market/skills/' + encodeURIComponent(skill.id));
-          }).catch(function (error) {
-            fail(error && error.detail && typeof error.detail.message === 'string' ? error.detail.message : '导入失败，请确认本机服务正在运行。');
-          });
-        };
-        reader.onerror = function () { fail('无法读取该文件。'); };
-        reader.readAsDataURL(file);
-      });
-      TA.on(page, 'click', '[data-approve-import]', function () {
-        if (!activeEntry) return;
-        var r = activeEntry.importRecord || {};
-        TA.ui.confirm({
-          title: '启用导入的「' + activeEntry.name + '」？',
-          message: '启用后，选用它的问题会把 SKILL.md 的文字作为研究方法交给模型。' + (strings(r.warnings).length
-            ? '<br><br>检查提示：' + TA.esc(strings(r.warnings).join('；')) : '') + '<br><br>包内脚本不会被执行；方法质量请自行判断。',
-          okText: '确认启用'
-        }).then(function (ok) {
-          if (!ok) return;
-          TA.services.call('skill.import.approve', { id: activeEntry.id }).then(function () {
-            TA.ui.toast({ title: '已启用 ' + activeEntry.name, type: 'success' }); load();
-          }).catch(settingFailed);
-        });
-      });
-      TA.on(page, 'click', '[data-delete-import]', function () {
-        if (!activeEntry) return;
-        TA.ui.confirm({ title: '删除「' + activeEntry.name + '」？', danger: true, okText: '删除',
-          message: '删除本机保存的 Skill 文件和启用设置；已有对话记录不受影响。' }).then(function (ok) {
-          if (!ok) return;
-          TA.services.call('skill.import.remove', { id: activeEntry.id }).then(function () {
-            TA.ui.toast({ title: '已删除', type: 'success' });
-            TA.router.go('/agent/market?tab=skills');
-          }).catch(settingFailed);
-        });
-      });
-      TA.on(page, 'click', '[data-cred-clear]', function () {
-        TA.services.call('skill.neodata.credential.clear').then(function () {
-          TA.ui.toast({ title: '已清除 NeoData 凭证', type: 'success' }); load();
+    });
+    TA.on(page, 'click', '[data-delete-import]', function () {
+      if (frame !== f || !f.activeEntry) return;
+      var entry = f.activeEntry;
+      TA.ui.confirm({ title: '删除「' + entry.name + '」？', danger: true, okText: '删除',
+        message: '删除本机保存的 Skill 文件和启用设置；已有对话记录不受影响。' }).then(function (ok) {
+        if (!ok) return;
+        TA.services.call('skill.import.remove', { id: entry.id }).then(function () {
+          TA.ui.toast({ title: '已删除', type: 'success' });
+          TA.router.go('/agent/market?tab=skills');
         }).catch(settingFailed);
       });
-      if (!detail) {
-        root.querySelector('#amSearch').value = query;
-        root.querySelector('#amStatus').value = status;
-        root.querySelector('#amFilters').addEventListener('submit', function (event) { event.preventDefault(); load(); });
-        root.querySelector('#amSearch').addEventListener('input', TA.debounce(function () {
-          if (root.isConnected && root.querySelector('#amPage') === page) load();
-        }, 220));
-        root.querySelector('#amStatus').addEventListener('change', load);
+    });
+  }
+
+  /** fresh=true 时建立外框；否则在当前外框上只更新内容区。 */
+  function enter(root, params, fresh) {
+    var state = readState(params);
+    if (!fresh) {
+      if (!frame || frame.root !== root || frame.page !== root.querySelector('#amPage')) {
+        throw new Error('ability market frame is not mounted');
       }
-      load();
-    } };
+      var previous = frame.viewKey;
+      frame.state = state;
+      frame.activeEntry = null;
+      frame.viewKey = viewKey(state);
+      if (previous !== frame.viewKey) frame.root.scrollTop = 0;
+      syncTabs(frame, state);
+      syncMode(frame, state);
+      syncFilters(frame, state);
+      load(frame);
+      return;
+    }
+    frame = {
+      root: root,
+      page: root.querySelector('#amPage'),
+      results: root.querySelector('#amResults'),
+      listBar: root.querySelector('#amListBar'),
+      crumbBar: root.querySelector('#amCrumbBar'),
+      help: root.querySelector('#amHelp'),
+      count: root.querySelector('#amResultCount'),
+      search: root.querySelector('#amSearch'),
+      statusSelect: root.querySelector('#amStatus'),
+      sequence: 0,
+      activeEntry: null,
+      crumbKey: '',
+      loadedKey: '',
+      viewKey: viewKey(state),
+      state: state
+    };
+    if (state.detail) frame.crumbKey = state.kind + state.id + state.fromTeam;
+    bind(frame);
+    syncMode(frame, state);
+    load(frame);
+  }
+
+  P.agentMarket = function (params) {
+    return {
+      html: pageHtml(readState(params)),
+      mount: function (root) { enter(root, params, true); },
+      update: function (root, next) { enter(root, next, false); }
+    };
   };
 })(window);

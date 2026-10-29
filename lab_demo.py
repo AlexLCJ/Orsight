@@ -2,6 +2,7 @@
 import hashlib
 import http.client
 import json
+import re
 from pathlib import Path
 import secrets
 import select
@@ -14,9 +15,17 @@ from urllib.parse import quote
 
 
 class LabDemo:
+    """Native JupyterLab whose root only exposes backtest artifacts (no secrets).
+
+    ``root`` is the backtest store (``.cache/backtests``): real jobs live at
+    ``<jobId>/strategy.ipynb`` and the isolated synthetic demos at ``_demo/bt_N``.
+    """
+
     def __init__(self, root, product_port, python=None):
-        self.root = Path(root) / '.cache' / 'lab-demo'
+        self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self.runtime = self.root / '.lab'
+        self.runtime.mkdir(parents=True, exist_ok=True)
         self.token = secrets.token_urlsafe(32)
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', 0))
@@ -27,7 +36,7 @@ class LabDemo:
             stderr=subprocess.DEVNULL).returncode == 0), None)
         if not executable:
             raise RuntimeError('未找到 JupyterLab，请在 Python 环境安装 jupyterlab 和 ipykernel')
-        kernel_dir = self.root / 'kernels' / 'python3'
+        kernel_dir = self.runtime / 'kernels' / 'python3'
         kernel_dir.mkdir(parents=True, exist_ok=True)
         (kernel_dir / 'kernel.json').write_text(json.dumps({
             'argv': [executable, '-m', 'ipykernel_launcher', '-f', '{connection_file}'],
@@ -35,27 +44,27 @@ class LabDemo:
         }), encoding='utf-8')
         self.prepare_notebooks()
         self.prepare_workspaces()
-        config = self.root / 'config.py'
+        config = self.runtime / 'config.py'
         config.write_text('\n'.join([
             "c.ServerApp.ip = '127.0.0.1'", f'c.ServerApp.port = {self.port}',
             'c.ServerApp.port_retries = 0', "c.ServerApp.base_url = '/jupyter/'",
-            'c.ServerApp.open_browser = False', f'c.ServerApp.root_dir = {str(self.root / "notebooks")!r}',
+            'c.ServerApp.open_browser = False', f'c.ServerApp.root_dir = {str(self.root)!r}',
             f'c.IdentityProvider.token = {self.token!r}',
             f'c.ServerApp.allow_origin = {f"http://127.0.0.1:{product_port}"!r}',
             "c.ServerApp.kernel_spec_manager_class = 'jupyter_client.kernelspec.KernelSpecManager'",
-            f'c.KernelSpecManager.kernel_dirs = {[str(self.root / "kernels")]!r}',
+            f'c.KernelSpecManager.kernel_dirs = {[str(self.runtime / "kernels")]!r}',
             'c.LabApp.labextensions_path = []',
-            f'c.LabApp.user_settings_dir = {str(self.root / "settings")!r}',
-            f'c.LabApp.workspaces_dir = {str(self.root / "workspaces")!r}',
+            f'c.LabApp.user_settings_dir = {str(self.runtime / "settings")!r}',
+            f'c.LabApp.workspaces_dir = {str(self.runtime / "workspaces")!r}',
         ]), encoding='utf-8')
         config.chmod(0o600)
-        self.log = (self.root / 'jupyter.log').open('w')
+        self.log = (self.runtime / 'jupyter.log').open('w')
         self.process = subprocess.Popen([executable, '-m', 'jupyterlab', '--config', str(config)],
                                         stdout=self.log, stderr=self.log)
         for _ in range(150):
             if self.process.poll() is not None:
                 self.close()
-                raise RuntimeError('JupyterLab 启动失败，检查 .cache/lab-demo/jupyter.log')
+                raise RuntimeError('JupyterLab 启动失败，检查 .cache/backtests/.lab/jupyter.log')
             try:
                 conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=1)
                 conn.request('GET', '/jupyter/api/status', headers={'Authorization': 'token ' + self.token})
@@ -72,7 +81,7 @@ class LabDemo:
 
     def prepare_notebooks(self):
         for i in range(1, 6):
-            folder = self.root / 'notebooks' / f'bt_{i}'
+            folder = self.root / '_demo' / f'bt_{i}'
             folder.mkdir(parents=True, exist_ok=True)
             path = folder / 'demo.ipynb'
             if path.exists():
@@ -95,7 +104,7 @@ class LabDemo:
             path.write_text(json.dumps(notebook, ensure_ascii=False, indent=2), encoding='utf-8')
 
     def prepare_workspaces(self):
-        directory = self.root / 'workspaces'
+        directory = self.runtime / 'workspaces'
         directory.mkdir(parents=True, exist_ok=True)
         for i in range(1, 6):
             name = f'notebook-bt_{i}'
@@ -110,11 +119,25 @@ class LabDemo:
                 'data': {'layout-restorer:data': layout}}), encoding='utf-8')
 
     def descriptor(self, backtest_id):
+        """Synthetic demo notebooks only; real jobs are mapped by backtest_jobs.Store."""
         if backtest_id not in {f'bt_{i}' for i in range(1, 6)}:
             return None
+        folder = '_demo/' + backtest_id
         return {'status': 'ready', 'backtestId': backtest_id, 'demo': True,
-                'launchUrl': f'/jupyter/lab/workspaces/notebook-{quote(backtest_id)}/tree/{quote(backtest_id)}/demo.ipynb',
-                'notebook': {'path': f'{backtest_id}/demo.ipynb', 'format': 'ipynb', 'version': 'demo-v1'}}
+                'launchUrl': f'/jupyter/lab/workspaces/notebook-{quote(backtest_id)}/tree/{quote(folder)}/demo.ipynb',
+                'notebook': {'path': folder + '/demo.ipynb', 'format': 'ipynb', 'version': 'demo-v1'}}
+
+    def strip_token(self, payload):
+        """Remove any Jupyter token from an HTML page before it reaches the browser.
+
+        The proxy injects the real token into every upstream request, so the page never
+        needs it; leaving it in the page config would hand a long-lived credential to
+        every script running in the Lab page (ADR 0002: no token is sent to the page).
+        """
+        payload = payload.replace(self.token.encode('ascii'), b'')
+        payload = re.sub(rb'"token"\s*:\s*"[^"]*"', b'"token":""', payload)
+        payload = re.sub(rb"([?&])token=[^&\"'\s]+", rb"\1token=", payload)
+        return payload
 
     def proxy(self, handler):
         headers = {k: v for k, v in handler.headers.items() if k.lower() not in {'host', 'authorization', 'connection'}}
@@ -129,12 +152,19 @@ class LabDemo:
             conn.request(handler.command, handler.path, body=body, headers=headers)
             response = conn.getresponse()
             handler.send_response(response.status)
+            content_type = response.getheader('Content-Type', '')
             for key, value in response.getheaders():
                 if key.lower() not in {'connection', 'transfer-encoding', 'content-length'}:
                     handler.send_header(key, value)
             handler.send_header('Connection', 'close')
             handler.end_headers()
-            if handler.command != 'HEAD':
+            if handler.command == 'HEAD':
+                return
+            if 'text/html' in content_type:
+                # Lab pages embed the token in jupyter-config-data; buffer and strip it.
+                payload = response.read(32 * 1024 * 1024)
+                handler.wfile.write(self.strip_token(payload))
+            else:
                 while True:
                     chunk = response.read(65536)
                     if not chunk:

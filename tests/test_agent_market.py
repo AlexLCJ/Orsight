@@ -72,6 +72,11 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(entry["status"], expected)
                 self.assertEqual(entry["selectable"], expected == "available")
 
+    def test_ready_state_is_labelled_and_not_read_as_an_internal_term(self):
+        self.assertEqual(catalog.STATUSES["available"], "可使用")
+        entry = catalog.get_entry("agents", "default-assistant", configured=True, runtime_ready=True)
+        self.assertEqual(entry["statusLabel"], "可使用")
+
     def test_pending_capabilities_never_become_available_from_model_settings(self):
         for kind in catalog.KINDS:
             for entry in catalog.list_catalog(kind, configured=True, runtime_ready=True)["items"]:

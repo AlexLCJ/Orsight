@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const requests = [];
 const TA = {pages: {}, fmt: {}, esc: String, icon: () => '', store: {backtests: () => []}, services: {
-  call: () => new Promise((resolve, reject) => requests.push({resolve, reject}))
+  call(name) { return new Promise((resolve, reject) => requests.push({name, resolve, reject})); }
 }};
 vm.runInNewContext(fs.readFileSync('src/assets/js/pages/backtest.js', 'utf8'), {
   window: {TA}, URL, location: {href: 'http://127.0.0.1:8765/', origin: 'http://127.0.0.1:8765'},
@@ -31,11 +31,12 @@ function mount(id) {
 function ready(id) {return {status: 'ready', backtestId: id, launchUrl: '/jupyter/lab/tree/' + id + '/demo.ipynb'};}
 const flush = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
+  const openCalls = () => requests.filter(item => item.name === 'backtest.lab.open');
   mount('bt_1');
   const latest = mount('bt_3');
-  requests[1].resolve(ready('bt_3'));
+  openCalls()[1].resolve(ready('bt_3'));
   await flush();
-  requests[0].resolve(ready('bt_1'));
+  openCalls()[0].resolve(ready('bt_1'));
   await flush();
   assert.equal(latest.workspace.frames.length, 1, '旧页面的响应不能向新页面追加第二个 Lab');
   assert.match(latest.workspace.frames[0].src, /bt_3/);
@@ -43,9 +44,9 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   // 旧请求失败也不能修改当前页面状态。
   mount('bt_2');
   const next = mount('bt_4');
-  requests[3].resolve(ready('bt_4'));
+  openCalls()[3].resolve(ready('bt_4'));
   await flush();
-  requests[2].reject(new Error('stale failure'));
+  openCalls()[2].reject(new Error('stale failure'));
   await flush();
   assert.notEqual(next.nodes['#btLabTitle'].textContent, 'JupyterLab 尚未就绪');
   console.log('PASS: only latest Notebook mounts; stale success and failure ignored');

@@ -25,18 +25,26 @@ import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 
 import agent_catalog
 import agent_sessions
 import agent_skills
+import agent_stream
+import backtest_engine
+import backtest_jobs
 import neodata_skill
 import research_runs
+import strategy_drafts
 
 
 ROOT = Path(__file__).resolve().parent
 PUBLIC = ROOT / "src"
 CACHE_DIR = ROOT / ".cache"
+BACKTEST_ROOT = CACHE_DIR / "backtests"
+BACKTESTS = backtest_jobs.Store(BACKTEST_ROOT)
+BACKTEST_LAB_HINT = ("未找到项目 Lab 环境：先运行一次 `python setup_env.py lab`，" 
+                     "然后重新启动 `python main.py`；启动过程不会自动联网安装。")
 SOURCE = "腾讯财经公开网页行情"
 TENCENT_RANK_URL = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
 TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
@@ -49,6 +57,10 @@ HISTORY_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 TRENDS_URL = "https://push2his.eastmoney.com/api/qt/stock/trends2/get"
 PAGE_SIZE = 100  # Provider currently caps each response at 100 even if pz is larger.
 TENCENT_PAGE_SIZE = 200
+# The rank endpoint sorts by price, so entries drift across page boundaries while
+# a multi-page fetch is in flight. A few duplicates (and the same number of
+# displaced entries) are expected; a larger gap means pages were really lost.
+MAX_TENCENT_DRIFT = 20
 QUOTE_TTL = 180
 HISTORY_TTL = 300
 STOCK_CODE = re.compile(r"^(?:00|30|43|60|68|83|87|92)\d{4}$")
@@ -257,12 +269,23 @@ def fetch_tencent_universe():
             chunks[page] = chunk
     for page in range(1, pages):
         rows.extend(chunks[page])
-    keys = [str(row.get("code")) for row in rows]
-    if len(rows) != reported or len(set(keys)) != reported:
-        raise DataUnavailable("腾讯股票列表分页不完整：得到 %d / %d 条" % (len(set(keys)), reported))
-    stocks = [stock for row in rows if (stock := normalize_tencent_stock(row)) is not None]
-    if len(stocks) != reported:
-        raise DataUnavailable("腾讯列表包含 %d 条无法识别的 A 股代码" % (reported - len(stocks)))
+    # The rank endpoint is ordered by price, and prices move while the pages are
+    # being fetched. A stock that crosses a page boundary is therefore returned
+    # twice, and the stock it displaced is missed. Deduplicate by code and accept
+    # a small shortfall instead of discarding the whole snapshot: a stale
+    # snapshot is worse than one that is a handful of stocks short.
+    seen = {}
+    for row in rows:
+        key = str(row.get("code") or "")
+        if key and key not in seen:
+            seen[key] = row
+    unique = list(seen.values())
+    missing = reported - len(unique)
+    if missing > MAX_TENCENT_DRIFT:
+        raise DataUnavailable("腾讯股票列表分页不完整：得到 %d / %d 条" % (len(unique), reported))
+    stocks = [stock for row in unique if (stock := normalize_tencent_stock(row)) is not None]
+    if len(stocks) != len(unique):
+        raise DataUnavailable("腾讯列表包含 %d 条无法识别的 A 股代码" % (len(unique) - len(stocks)))
     priced = [stock for stock in stocks if stock["price"] is not None]
     up = sum(1 for stock in priced if (stock["pct"] or 0) > 0)
     down = sum(1 for stock in priced if (stock["pct"] or 0) < 0)
@@ -272,7 +295,9 @@ def fetch_tencent_universe():
         "marketTime": None, "delayKnown": False,
         "reportedEntries": reported, "recognizedStocks": len(stocks),
         "quotedStocks": len(priced), "unquotedStocks": len(stocks) - len(priced),
-        "completePages": True, "stocks": stocks, "indices": fetch_tencent_indices(),
+        # False when price-ordering drift left entries out; the count says how many.
+        "completePages": missing == 0, "missingEntries": missing,
+        "stocks": stocks, "indices": fetch_tencent_indices(),
         "summary": {"up": up, "down": down, "flat": len(priced) - up - down,
                     "amount": sum(stock["amount"] or 0 for stock in priced)},
     }
@@ -530,6 +555,8 @@ RESEARCH_PATH = "/api/agent/research/runs"
 RESEARCH_RUNS = research_runs.RunManager()
 SESSIONS = agent_sessions.SessionStore()
 SESSIONS_PATH = "/api/agent/sessions"
+DRAFTS_PATH = "/api/agent/strategy/drafts"
+DRAFTS = strategy_drafts.DraftStore(CACHE_DIR / "strategy_drafts")
 SKILL_IMPORT_PATH = "/api/agent/skills/import"
 IMPORTED_SKILLS_PATH = "/api/agent/skills/imported/"
 MAX_IMPORT_BODY = 1_500_000
@@ -627,6 +654,29 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _direct_opener(url=None):
+    """Opener for a provider request.
+
+    A provider on the loopback interface (a local model server) must be reached
+    directly: sending it through an HTTP proxy yields a confusing gateway error
+    instead of the real connection result. Remote providers keep the ambient
+    proxy settings, which many networks require.
+    """
+    host = ""
+    if url:
+        try:
+            host = urlparse(url).hostname or ""
+        except ValueError:
+            host = ""
+    if _is_loopback(host):
+        return build_opener(_NoRedirect(), ProxyHandler({}))
+    return build_opener(_NoRedirect())
+
+
+def _is_loopback(host):
+    return (host or "").lower() in {"127.0.0.1", "localhost", "::1", "[::1]"}
+
+
 def _provider_request(provider, path, body=None):
     url = provider["baseUrl"].rstrip("/") + path
     headers = {"Accept": "application/json"}
@@ -639,7 +689,7 @@ def _provider_request(provider, path, body=None):
     request = Request(url, data=data, headers=headers, method="POST" if body is not None else "GET")
     started = time.monotonic()
     try:
-        with build_opener(_NoRedirect()).open(request, timeout=PROVIDER_TEST_TIMEOUT) as response:
+        with _direct_opener(url).open(request, timeout=PROVIDER_TEST_TIMEOUT) as response:
             raw = response.read(2 * 1024 * 1024 + 1)
             status = response.status
     except HTTPError as exc:
@@ -806,13 +856,45 @@ def _yuan(value, unit=1e8, suffix="亿元"):
     return "—" if value is None else "%.2f %s" % (value / unit, suffix)
 
 
+MARKET_OVERVIEW_TERMS = ("大盘", "市场整体", "整体表现", "A股市场", "今日A股", "今天A股", "A股今天",
+                         "市场表现", "市场行情", "涨跌家数", "大盘表现", "沪指", "上证", "深成指", "创业板",
+                         "市场概况", "盘面", "今日行情", "今天行情", "市场今天", "市场如何")
+
+
+def _is_market_overview(question):
+    """True when the question asks about the market as a whole rather than one stock."""
+    text = str(question or "")
+    return any(term in text for term in MARKET_OVERVIEW_TERMS)
+
+
+def market_overview_lines(snapshot):
+    """Index quotes and breadth for market-wide questions."""
+    lines = []
+    for index in snapshot.get("indices") or []:
+        if not isinstance(index, dict):
+            continue
+        lines.append("%s：%s 点，涨跌幅 %s，涨跌额 %s" % (
+            index.get("name"),
+            "—" if index.get("value") is None else "%.2f" % index["value"],
+            "—" if index.get("pct") is None else "%+.2f%%" % index["pct"],
+            "—" if index.get("change") is None else "%+.2f" % index["change"]))
+    summary = snapshot.get("summary") or {}
+    quoted = snapshot.get("quotedStocks")
+    if isinstance(quoted, int) and quoted > 0:
+        lines.append("全市场涨跌家数：上涨 %s 家，平盘 %s 家，下跌 %s 家（有报价 %s 只）" % (
+            summary.get("up", "—"), summary.get("flat", "—"), summary.get("down", "—"), quoted))
+    lines.append("全市场成交额：%s" % _yuan(summary.get("amount")))
+    return lines
+
+
 def market_quote_block(question):
     """Data block with live quotes for A-shares named in the question, or (None, tool record)."""
     try:
         snapshot, stocks = resolve_stocks(question, limit=5)
     except DataUnavailable:
         return None, {"id": agent_catalog.MARKET_TOOL, "name": "行情与板块", "status": "unavailable"}
-    if not stocks:
+    overview = _is_market_overview(question) and not stocks
+    if not stocks and not overview:
         return None, None
     try:
         at = dt.datetime.fromisoformat(snapshot.get("retrievedAt")).astimezone(BEIJING).strftime("%Y-%m-%d %H:%M")
@@ -828,10 +910,14 @@ def market_quote_block(question):
             _yuan(stock.get("amount")), "—" if stock.get("turnover") is None else "%.2f%%" % stock["turnover"],
             "—" if stock.get("amplitude") is None else "%.2f%%" % stock["amplitude"],
             "—" if stock.get("pe") is None else "%.2f" % stock["pe"], _yuan(stock.get("mktcap")), _yuan(stock.get("floatMktcap"))))
+    if overview:
+        lines = market_overview_lines(snapshot) + lines
     note = "（数据可能未及时刷新，请以数据时间为准）" if snapshot.get("stale") else ""
     block = {"label": "行情快照 · " + SOURCE + note, "retrievedAt": at + "，北京时间", "text": "\n".join(lines)}
     record = {"id": agent_catalog.MARKET_TOOL, "name": "行情与板块", "status": "ok", "retrievedAt": at,
               "stocks": [{"code": s.get("code"), "name": s.get("name")} for s in stocks]}
+    if overview:
+        record["scope"] = "market"
     return block, record
 
 
@@ -861,6 +947,19 @@ def research_context_block(run_id):
             "<<<REPORT_BEGIN>>>\n%s\n<<<REPORT_END>>>") % (
         run.get("ticker"), run.get("tradeDate"), run.get("modelName"), run.get("status"),
         "，资料缺口：" + gaps if gaps else "", "\n\n".join(parts).replace("<<<REPORT_END>>>", ""))
+
+
+def backtest_context_block(job_id):
+    """Real backtest numbers/trades/log for a result follow-up; never model-generated."""
+    if not isinstance(job_id, str) or not backtest_jobs.JOB_ID.fullmatch(job_id):
+        raise backtest_jobs.JobError(400, "INVALID_INPUT", "回测任务编号不正确")
+    job, result = BACKTESTS.result(job_id)
+    log_text = ""
+    try:
+        log_text = (BACKTESTS.job_dir(job_id) / "run.log").read_text(encoding="utf-8")
+    except OSError:
+        pass
+    return job, strategy_drafts.backtest_context(job, result, log_text)
 
 
 class PiNotConnected(Exception):
@@ -951,7 +1050,7 @@ def resolve_agent_model(requested):
     return DEEPSEEK_PRESET, DEEPSEEK_PRESET["models"][0]
 
 
-def post_to_pi(envelope):
+def post_to_pi(envelope, on_delta=None):
     """经 127.0.0.1 把内部 envelope 转发给 Pi 服务，返回 (状态码, JSON 或 None)。
 
     连接失败 → PiNotConnected；超时 → PiTimeout；HTTP 层异常 → PiBadResponse。
@@ -962,9 +1061,14 @@ def post_to_pi(envelope):
         try:
             connection.request("POST", PI_AGENT_PATH, body=body, headers={
                 "Content-Type": "application/json",
-                "Accept": "application/json",
+                "Accept": "application/x-ndjson" if on_delta else "application/json",
             })
             response = connection.getresponse()
+            if on_delta and 200 <= response.status < 300 and 'application/x-ndjson' in response.getheader('Content-Type', ''):
+                try:
+                    return agent_stream.read_reply(response, on_delta, envelope['provider']['apiKey'], PI_MAX_RESPONSE)
+                except (ValueError, UnicodeDecodeError) as exc:
+                    raise PiBadResponse('Pi 流式响应格式不正确') from exc
             raw = response.read(PI_MAX_RESPONSE + 1)
         except (socket.timeout, TimeoutError) as exc:
             raise PiTimeout("Pi 投研服务响应超时") from exc
@@ -1037,7 +1141,7 @@ def validated_agent_report(payload, provider, model_name, fallback_session, secr
     }
 
 
-def forward_agent_message(provider, model_name, message, session_id, reasoning_effort="", history=None):
+def forward_agent_message(provider, model_name, message, session_id, reasoning_effort="", history=None, on_delta=None):
     """把用户请求封装为私密内部 envelope，转发到本机 Pi 服务并校验、净化其响应。
 
     仅本函数接触 apiKey；envelope 只在内存中构造，绝不写日志或落盘。history 是服务端保存的
@@ -1061,7 +1165,7 @@ def forward_agent_message(provider, model_name, message, session_id, reasoning_e
         envelope["reasoningEffort"] = reasoning_effort
     if history:
         envelope["history"] = history
-    status, payload = post_to_pi(envelope)
+    status, payload = post_to_pi(envelope, on_delta) if on_delta else post_to_pi(envelope)
     if not 200 <= status < 300:
         if status not in PI_FORWARD_STATUSES:
             raise PiBadResponse("Pi 服务返回非白名单状态码 %d" % status)
@@ -1101,29 +1205,93 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_notebook(self, path):
+        data = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ipynb+json")
+        self.send_header("Content-Disposition", 'attachment; filename="strategy.ipynb"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def backtest_api(self, path, query):
+        """Backtest job API: the Python service is the only authority for state/results."""
+        try:
+            params = parse_qs(query)
+            if path == "/api/backtest/status":
+                available = bool(LAB_DEMO and LAB_DEMO.process.poll() is None)
+                return self.send_json(200, {"lab": {"available": available,
+                                                    "hint": "" if available else BACKTEST_LAB_HINT},
+                                            "contract": backtest_engine.data_contract()})
+            if path == "/api/backtest/lab":
+                backtest_id = params.get("backtestId", [""])[0]
+                if not backtest_id:
+                    return self.send_json(400, {"code": "INVALID_INPUT", "message": "缺少回测 ID"})
+                descriptor = None
+                if backtest_jobs.JOB_ID.fullmatch(backtest_id):
+                    try:
+                        descriptor = BACKTESTS.lab_descriptor(backtest_id)
+                    except backtest_jobs.JobError as exc:
+                        if exc.status != 404:
+                            raise
+                if LAB_DEMO and LAB_DEMO.process.poll() is None:
+                    if descriptor:
+                        return self.send_json(200, descriptor)
+                    demo = LAB_DEMO.descriptor(backtest_id)
+                    if demo:
+                        return self.send_json(200, demo)
+                    return self.send_json(404, {"code": "NOTEBOOK_NOT_FOUND", "message": "这次回测暂无 Notebook"})
+                return self.send_json(501, {"code": "JUPYTERLAB_NOT_CONNECTED", "status": "unavailable",
+                                            "backtestId": backtest_id, "hint": BACKTEST_LAB_HINT,
+                                            "message": BACKTEST_LAB_HINT})
+            if path == "/api/backtest/jobs" and self.command == "GET":
+                limit = params.get("limit", ["50"])[0]
+                if not limit.isdigit():
+                    raise backtest_jobs.JobError(400, "INVALID_INPUT", "limit 需为数字")
+                return self.send_json(200, {"jobs": BACKTESTS.list(int(limit))})
+            if path == "/api/backtest/jobs" and self.command == "POST":
+                return self.send_json(201, {"job": BACKTESTS.create(self.read_json(65536))})
+            if path.startswith("/api/backtest/jobs/"):
+                parts = path[len("/api/backtest/jobs/"):].split("/")
+                job_id, action = parts[0], (parts[1] if len(parts) > 1 else "")
+                if action == "" and self.command == "GET":
+                    return self.send_json(200, {"job": BACKTESTS.get(job_id)})
+                if action == "result" and self.command == "GET":
+                    job, result = BACKTESTS.result(job_id)
+                    return self.send_json(200, {"job": job, "result": result})
+                if action == "cancel" and self.command == "POST":
+                    return self.send_json(200, {"job": BACKTESTS.cancel(job_id)})
+                if action == "versions" and self.command == "POST":
+                    length = int(self.headers.get("Content-Length") or 0)
+                    body = self.read_json(4096) if length else {}
+                    return self.send_json(200, {"job": BACKTESTS.save_version(job_id, (body or {}).get("note"))})
+                if action == "notebook" and self.command == "GET":
+                    return self.send_notebook(BACKTESTS.notebook_path(job_id, params.get("version", ["original"])[0]))
+                if action == "log" and self.command == "GET":
+                    log_path = BACKTESTS.job_dir(job_id) / "run.log"
+                    if not log_path.is_file():
+                        raise backtest_jobs.JobError(404, "LOG_NOT_FOUND", "暂无运行日志")
+                    text = log_path.read_text(encoding="utf-8")[-40000:]
+                    return self.send_json(200, {"log": text})
+                raise backtest_jobs.JobError(405, "METHOD_NOT_ALLOWED", "该回测接口不支持此请求方式")
+        except backtest_jobs.JobError as exc:
+            return self.send_json(exc.status, {"code": exc.code, "message": exc.message})
+        except (OSError, ValueError):
+            return self.send_json(500, {"code": "BACKTEST_FAILED", "message": "回测接口处理失败"})
+        return None
+
     def do_GET(self):
         path = urlparse(self.path)
-        if path.path.startswith(("/api/agent/", "/jupyter/")) and not self.same_origin():
+        if path.path.startswith(("/api/agent/", "/jupyter/", "/api/backtest/")) and not self.same_origin():
             return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台访问助手和 Notebook"})
         if path.path.startswith('/jupyter/') and LAB_DEMO:
             return LAB_DEMO.proxy(self)
         if path.path == "/api/health":
             return self.send_json(200, {"ok": True, "source": SOURCE,
                                         "service": "tradingassistant-web", "pid": os.getpid()})
-        if path.path == "/api/backtest/lab":
-            backtest_id = parse_qs(path.query).get("backtestId", [""])[0]
-            if not backtest_id:
-                return self.send_json(400, {"code": "INVALID_INPUT", "message": "缺少回测 ID"})
-            if LAB_DEMO and LAB_DEMO.process.poll() is None:
-                descriptor = LAB_DEMO.descriptor(backtest_id)
-                if descriptor:
-                    return self.send_json(200, descriptor)
-                return self.send_json(404, {"code": "NOTEBOOK_NOT_FOUND", "message": "这次回测暂无 Notebook"})
-            return self.send_json(501, {
-                "code": "JUPYTERLAB_NOT_CONNECTED", "status": "unavailable",
-                "backtestId": backtest_id,
-                "message": "JupyterLab 服务尚未接入；当前演示回测没有实际执行的 Notebook。"
-            })
+        if path.path.startswith("/api/backtest/"):
+            return self.backtest_api(path.path, path.query)
         if path.path == "/api/agent/providers":
             return self.send_json(200, {"providers": [public_provider(item) for item in load_providers()]})
         if path.path == "/api/agent/models":
@@ -1134,13 +1302,20 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, {"credential": neodata_skill.credential_status()})
         if path.path == "/api/agent/research/status":
             return self.send_json(200, {"research": research_runs.readiness()})
+        if path.path == DRAFTS_PATH or path.path.startswith(DRAFTS_PATH + "/"):
+            return self.strategy_draft_api(path.path, path.query)
         if path.path == SESSIONS_PATH:
             return self.send_json(200, {"sessions": SESSIONS.list()})
         if path.path.startswith(SESSIONS_PATH + "/"):
             try:
-                return self.send_json(200, {"session": SESSIONS.get(path.path[len(SESSIONS_PATH) + 1:])})
+                session = SESSIONS.get(path.path[len(SESSIONS_PATH) + 1:])
             except agent_sessions.SessionError as exc:
                 return self.send_json(exc.status, {"code": exc.code, "message": exc.message})
+            try:
+                drafts = DRAFTS.list(session["sessionId"])
+            except strategy_drafts.DraftError:
+                drafts = []
+            return self.send_json(200, {"session": session, "drafts": drafts})
         if path.path == "/api/agent/resolve":
             text = parse_qs(path.query).get("query", [""])[0].strip()
             if not 1 <= len(text) <= 60:
@@ -1225,7 +1400,28 @@ class Handler(SimpleHTTPRequestHandler):
 
     def agent_error(self, status, code, message):
         # /api/agent/message 的错误体按约定带 error 字段；同时补 message，前端 http() 才能直接展示文案。
+        if getattr(self, '_agent_stream_started', False):
+            return self.agent_stream_event('error', status=status, data={"error": message, "message": message, "code": code})
         return self.send_json(status, {"error": message, "message": message, "code": code})
+
+    def agent_stream_event(self, kind, **fields):
+        if getattr(self, '_agent_stream_disconnected', False):
+            return
+        try:
+            if not getattr(self, '_agent_stream_started', False):
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/x-ndjson; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Accel-Buffering', 'no')
+                self.send_header('Connection', 'close')
+                self.end_headers()
+                self.close_connection = True
+                self._agent_stream_started = True
+            self.wfile.write((json.dumps({'type': kind, **fields}, ensure_ascii=False) + '\n').encode('utf-8'))
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # Finish the existing call and save it for retrieval; never repeat a paid request.
+            self._agent_stream_disconnected = True
 
     def agent_market(self, path):
         try:
@@ -1335,6 +1531,135 @@ class Handler(SimpleHTTPRequestHandler):
         except research_runs.RunError as exc:
             return self.send_json(exc.status, {"code": exc.code, "message": exc.message})
 
+    # -- strategy draft -> existing real backtest -------------------------------------------
+    def _create_job_for_confirmation(self, params, client_request_id, confirmation):
+        """Called by the draft store under its lock; the job store stays the only task system."""
+        source = {
+            "kind": "assistant-draft",
+            "draftId": confirmation["draftId"],
+            "draftVersion": confirmation["version"],
+            "confirmationId": confirmation["confirmationId"],
+        }
+        if confirmation.get("sessionId"):
+            source["sessionId"] = confirmation["sessionId"]
+        origin = confirmation.get("source") or {}
+        if origin.get("kind") == "strategy":
+            for key in ("strategyId", "strategyVersion", "strategyName"):
+                if origin.get(key):
+                    source[key] = origin[key]
+        payload = dict(params)
+        payload["clientRequestId"] = client_request_id
+        payload["source"] = source
+        return BACKTESTS.create(payload)
+
+    def strategy_draft_api(self, path, query):
+        try:
+            if path == DRAFTS_PATH and self.command == "GET":
+                values = parse_qs(query, keep_blank_values=True)
+                session_id = values.get("sessionId", [""])[0]
+                return self.send_json(200, {"drafts": DRAFTS.list(session_id),
+                                            "rule": strategy_drafts.SUPPORTED_SCOPE})
+            if path == DRAFTS_PATH and self.command == "POST":
+                body = self.read_json(16384)
+                if not isinstance(body, dict):
+                    raise strategy_drafts.DraftError(400, "INVALID_INPUT", "策略草案请求需为对象")
+                session_id = body.get("sessionId")
+                if session_id is not None and not isinstance(session_id, str):
+                    raise strategy_drafts.DraftError(400, "INVALID_INPUT", "会话编号不正确")
+                draft = DRAFTS.create(session_id, body)
+                return self.send_json(201, {"draft": draft})
+            if path.startswith(DRAFTS_PATH + "/"):
+                parts = path[len(DRAFTS_PATH) + 1:].split("/")
+                draft_id = parts[0]
+                if len(parts) == 1 and self.command == "GET":
+                    return self.send_json(200, {"draft": DRAFTS.get(draft_id)})
+                if len(parts) == 2 and parts[1] == "confirm" and self.command == "POST":
+                    body = self.read_json(16384)
+                    result = DRAFTS.confirm(draft_id, body, self._create_job_for_confirmation)
+                    job = result.get("job")
+                    if result.get("reused"):
+                        try:
+                            job = BACKTESTS.get(result["jobId"])
+                        except backtest_jobs.JobError:
+                            job = None
+                    return self.send_json(200, {"draft": result["draft"], "job": job,
+                                                "reused": bool(result.get("reused"))})
+                raise strategy_drafts.DraftError(405, "METHOD_NOT_ALLOWED", "该策略草案接口不支持此请求方式")
+            raise strategy_drafts.DraftError(404, "NOT_FOUND", "接口不存在")
+        except strategy_drafts.DraftError as exc:
+            return self.send_json(exc.status, {"code": exc.code, "message": exc.message})
+        except backtest_jobs.JobError as exc:
+            return self.send_json(exc.status, {"code": exc.code, "message": exc.message})
+        except InvalidInput as exc:
+            return self.send_json(400, {"code": "INVALID_INPUT", "message": str(exc)})
+        except (OSError, ValueError):
+            return self.send_json(500, {"code": "SAVE_FAILED", "message": "策略草案保存失败，请检查 .cache 目录权限"})
+
+    def _strategy_turn(self, message, payload, session_id, client_id):
+        """Persist a structured draft reply; this path never calls the model."""
+        parsed = strategy_drafts.parse_message(message)
+        draft_id = payload.get("draftId")
+        open_draft = DRAFTS.latest_for_session(session_id)
+        if (not draft_id and open_draft and open_draft.get("jobId")
+                and not parsed["params"] and strategy_drafts.is_result_question(message)):
+            # "这次为什么亏损" is an explanation question about the real result, not a
+            # request to edit the draft; the normal Q&A path receives the job context.
+            return None
+        target, treat = None, False
+        if draft_id is not None:
+            if not isinstance(draft_id, str) or not strategy_drafts.DRAFT_ID.fullmatch(draft_id):
+                return self.agent_error(400, "INVALID_INPUT", "策略草案编号不正确")
+            try:
+                target = DRAFTS.get(draft_id)
+            except strategy_drafts.DraftError as exc:
+                return self.agent_error(exc.status, exc.code, exc.message)
+            owner = target.get("sessionId")
+            if owner and owner != session_id:
+                return self.agent_error(409, "DRAFT_SESSION_MISMATCH", "该策略草案属于另一个对话")
+            treat = True
+        elif open_draft and (parsed["params"] or parsed["unsupported"]
+                             or strategy_drafts.is_strategy_request(message)):
+            target = open_draft
+            treat = True
+        elif strategy_drafts.is_strategy_request(message):
+            treat = True
+        if not treat:
+            return None
+        try:
+            draft = DRAFTS.create(session_id, {
+                "message": message,
+                "draftId": target["draftId"] if target else None,
+                "source": {"kind": "chat", "sessionId": session_id},
+            })
+        except strategy_drafts.DraftError as exc:
+            return self.agent_error(exc.status, exc.code, exc.message)
+        reply = {
+            "sessionId": session_id,
+            "status": "complete",
+            "type": "report",
+            "report": {
+                "summary": draft["message"][:200],
+                "detail": draft["message"],
+                "sources": [{"title": "本机真实回测服务 · 策略草案（未调用模型）", "type": "service"}],
+            },
+            "model": "本机策略草案",
+            "strategyDraft": draft,
+            "skillsUsed": [],
+            "toolsUsed": [{"id": "strategy-draft", "name": "策略草案与真实回测交接", "status": "ok"}],
+        }
+        try:
+            SESSIONS.finish(session_id, client_id, message, reply,
+                            {"model": "本机策略草案", "draftId": draft["draftId"]})
+            reply["persisted"] = True
+        except (OSError, agent_sessions.SessionError):
+            reply["persisted"] = False
+        if 'application/x-ndjson' in self.headers.get('Accept', ''):
+            self.agent_stream_event('start', sessionId=session_id)
+            self.agent_stream_event('result', data=reply)
+        else:
+            self.send_json(200, reply)
+        return True
+
     def agent_message(self):
         """POST /api/agent/message — Pi 投研网关：转发本机 Pi 服务并回传校验后的报告。"""
         try:
@@ -1386,11 +1711,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, replay)
         try:
             return self._answer(message, selection, provider, model_name, session_id, reasoning_effort,
-                                client_id, context_run)
+                                client_id, context_run, payload)
         finally:
             SESSIONS.release(session_id, client_id)
 
-    def _answer(self, message, selection, provider, model_name, session_id, reasoning_effort, client_id, context_run):
+    def _answer(self, message, selection, provider, model_name, session_id, reasoning_effort, client_id,
+                context_run, payload=None):
+        payload = payload or {}
+        # Strategy intent is answered from the persisted draft, never from a model claim
+        # that a backtest already ran (and never by spending a model call).
+        strategy_reply = self._strategy_turn(message, payload, session_id, client_id)
+        if strategy_reply is not None:
+            return strategy_reply
         context_block = None
         if context_run:
             try:
@@ -1405,6 +1737,25 @@ class Handler(SimpleHTTPRequestHandler):
         if missing:
             return self.agent_error(409, "SKILL_UNAVAILABLE", "所选研究方法 Skill 文件不可用，请到能力市场检查；未调用模型")
         data_blocks, sources, skills_used, tools_used = [], [], [], []
+        backtest_id = payload.get("contextBacktestId")
+        if not backtest_id and strategy_drafts.is_result_question(message):
+            latest = DRAFTS.latest_for_session(session_id)
+            if latest and latest.get("jobId"):
+                backtest_id = latest["jobId"]
+        if backtest_id is not None:
+            try:
+                job, block = backtest_context_block(backtest_id)
+            except backtest_jobs.JobError as exc:
+                return self.agent_error(exc.status, exc.code, exc.message)
+            data_blocks.append({
+                "label": "本机真实回测任务 %s（%s ~ %s）" % (
+                    job.get("jobId"), (job.get("range") or {}).get("start"), (job.get("range") or {}).get("end")),
+                "retrievedAt": job.get("finishedAt") or job.get("createdAt") or "",
+                "text": block,
+            })
+            sources.append({"title": "本机真实回测 · %s（确定性引擎计算，非模型生成）" % job.get("jobId"),
+                            "type": "data"})
+            tools_used.append({"id": "backtest-result", "name": "本机真实回测结果", "status": "ok"})
         if neodata_skill.SKILL_ID in selection["skillIds"]:
             # Retrieve before the model call; any failure stops here instead of answering from memory.
             try:
@@ -1430,7 +1781,12 @@ class Handler(SimpleHTTPRequestHandler):
         prompt = agent_skills.build_prompt(message, methods, data_blocks, context_block)
         history = SESSIONS.history(session_id)
         try:
-            reply = forward_agent_message(provider, model_name, prompt, session_id, reasoning_effort, history)
+            if 'application/x-ndjson' in self.headers.get('Accept', ''):
+                self.agent_stream_event('start', sessionId=session_id)
+                reply = forward_agent_message(provider, model_name, prompt, session_id, reasoning_effort, history,
+                                              on_delta=lambda text: self.agent_stream_event('delta', text=text))
+            else:
+                reply = forward_agent_message(provider, model_name, prompt, session_id, reasoning_effort, history)
         except PiNotConnected:
             return self.agent_error(503, "AGENT_NOT_CONNECTED",
                                     "投研智能助手服务未启动或无法连接，请确认已通过 main.py 启动服务后重试")
@@ -1457,6 +1813,8 @@ class Handler(SimpleHTTPRequestHandler):
             reply["persisted"] = True
         except (OSError, agent_sessions.SessionError):
             reply["persisted"] = False
+        if getattr(self, '_agent_stream_started', False):
+            return self.agent_stream_event('result', data=reply)
         return self.send_json(200, reply)
 
     def do_POST(self):
@@ -1465,6 +1823,18 @@ class Handler(SimpleHTTPRequestHandler):
             if not self.same_origin():
                 return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台访问 Notebook"})
             return LAB_DEMO.proxy(self)
+        if path.startswith("/api/backtest/"):
+            if not self.same_origin():
+                return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台操作回测任务"})
+            handled = self.backtest_api(path, urlparse(self.path).query)
+            if handled is not None:
+                return handled
+        if path == DRAFTS_PATH or path.startswith(DRAFTS_PATH + "/"):
+            if not self.same_origin():
+                return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台创建或确认策略草案"})
+            handled = self.strategy_draft_api(path, urlparse(self.path).query)
+            if handled is not None:
+                return handled
         if path == RESEARCH_PATH or path.startswith(RESEARCH_PATH + "/"):
             if not self.same_origin():
                 return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台启动研究任务"})
@@ -1540,7 +1910,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--agent-port", type=int, default=8766, help="本机投研智能助手运行端口")
-    parser.add_argument('--lab-demo', action='store_true', help='启动原生 JupyterLab 与合成数据演示 Notebook')
+    parser.add_argument('--lab-demo', action='store_true', help='启动原生 JupyterLab（真实回测 Notebook 与隔离演示）')
     parser.add_argument('--lab-python', help='已安装 jupyterlab 与 ipykernel 的 Python 路径')
     args = parser.parse_args()
     if not 1 <= args.agent_port <= 65535:
@@ -1558,7 +1928,7 @@ def main():
                 previous_signals[sig] = signal.signal(sig, interrupt_server)
         if args.lab_demo:
             from lab_demo import LabDemo
-            LAB_DEMO = LabDemo(ROOT, server.server_port, args.lab_python)
+            LAB_DEMO = LabDemo(BACKTEST_ROOT, server.server_port, args.lab_python)
             print('原生 JupyterLab Demo 已就绪，可从回测列表点击「代码查看」', flush=True)
         print("TradingAssistant: http://%s:%d/" % (args.host, args.port), flush=True)
         server.serve_forever()

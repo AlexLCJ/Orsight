@@ -1,4 +1,8 @@
 .cache/
+.workbuddy/
 __pycache__/
 docs/.DS_Store
 agent/node_modules/
+
+# macOS Finder metadata (never commit)
+.DS_Store

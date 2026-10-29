@@ -28,9 +28,32 @@ class SessionStoreTests(unittest.TestCase):
         self.assertEqual(state, "replay")
         self.assertTrue(stored["replayed"])
         self.assertEqual(stored["report"]["detail"], "回答一")
-        self.assertEqual(self.store.begin("other", "msg-00000001"), ("new", None), "IDs are scoped per conversation")
+        state, stored = self.store.begin("other", "msg-00000001")
+        self.assertEqual(state, "replay")
+        self.assertEqual(stored["report"]["detail"], "回答一")
+        self.assertEqual(stored["sessionId"], "s1",
+                         "a message id identifies the work, whatever session it arrives in")
 
-    def test_failed_attempts_release_the_id_for_a_real_retry(self):
+    def test_retry_without_a_session_id_replays_instead_of_running_again(self):
+        # The browser only learns its session id once an answer arrives, so a retry
+        # after a failed first request arrives with no session at all.
+        self.store.finish("s1", "msg-00000010", "问题", reply("已保存的回答"))
+        state, stored = self.store.begin("sess-elsewhere", "msg-00000010")
+        self.assertEqual(state, "replay")
+        self.assertEqual(stored["report"]["detail"], "已保存的回答")
+        self.assertEqual(stored["sessionId"], "s1", "the reply names the conversation that owns it")
+
+    def test_the_message_index_survives_a_restart_and_is_cleaned_up_on_delete(self):
+        self.store.finish("s1", "msg-00000011", "问题", reply("回答"))
+        reopened = agent_sessions.SessionStore(Path(self.tmp.name) / "sessions")
+        state, stored = reopened.begin("sess-elsewhere", "msg-00000011")
+        self.assertEqual(state, "replay")
+        self.assertEqual(stored["sessionId"], "s1")
+        reopened.delete("s1")
+        self.assertEqual(reopened.begin("sess-elsewhere", "msg-00000011"), ("new", None),
+                         "a deleted conversation no longer claims its message ids")
+
+    def test_a_failed_attempt_release_the_id_for_a_real_retry(self):
         self.store.begin("s1", "msg-00000002")
         self.store.release("s1", "msg-00000002")
         self.assertEqual(self.store.begin("s1", "msg-00000002"), ("new", None))

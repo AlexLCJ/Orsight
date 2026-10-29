@@ -5,6 +5,8 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
 const { chromium } = require(process.env.TA_PLAYWRIGHT_MODULE || 'playwright');
+// Optional: point at an already-installed Chrome instead of Playwright's bundled build.
+const LAUNCH = process.env.TA_CHROMIUM ? { executablePath: process.env.TA_CHROMIUM } : {};
 
 const ROOT = path.resolve(__dirname, '..');
 const ARTIFACTS = path.join(ROOT, '.cache', 'agent-market-browser');
@@ -16,6 +18,8 @@ const fixture = spawn(process.env.TA_TEST_PYTHON || 'python', ['-m', 'tests.mark
 });
 const errors = [], external = [], checks = [], layoutChecks = [];
 const layoutOnly = process.argv.includes('--layout-only');
+const frameOnly = process.argv.includes('--frame-only');
+const backtestOnly = process.argv.includes('--backtest-only');
 let browser;
 
 function ready() {
@@ -39,6 +43,13 @@ async function waitCards(page, count) {
     const node = document.querySelector('#amResults');
     return node && node.getAttribute('aria-busy') === 'false' && node.querySelectorAll('.am-card').length === expected;
   }, count);
+}
+async function openPicker(page, kind) {
+  if (!(await page.locator('#agToolsMenu').isVisible())) await page.locator('#agAdd').click();
+  const category = page.locator('[data-picker-kind="' + kind + '"]');
+  if (await category.getAttribute('aria-expanded') !== 'true') await category.click();
+  await page.locator('#agPicker-' + kind).waitFor();
+  await page.waitForFunction(k => !document.querySelector('#agPicker-' + k)?.textContent.includes('正在加载'), kind);
 }
 async function noOverflow(page) {
   const result = await page.evaluate(() => {
@@ -128,12 +139,15 @@ async function checkNeoData(base) {
     await page.locator('.am-switch').click();
     await page.locator('.am-readiness .am-status-disabled').waitFor();
     await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
-    assert.equal(await page.locator('[data-skill-chip="neodata-financial-search"]').count(), 0, 'disabled Skill is not attached');
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="neodata-financial-search"]').isDisabled(), true, 'disabled Skill cannot be selected');
     await page.goto(base + '/#/agent/market/skills/neodata-financial-search', { waitUntil: 'networkidle' });
     await page.locator('.am-switch').click();
     await page.locator('.am-readiness .am-status-available').waitFor();
     await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
-    await page.locator('[data-skill-chip="neodata-financial-search"].active').waitFor();
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="neodata-financial-search"]').getAttribute('aria-pressed'), 'true');
+    await page.keyboard.press('Escape');
     await page.screenshot({ path: path.join(ARTIFACTS, 'neodata-composer.png') });
     await page.locator('#agQuestion').fill('NeoData question');
     await page.locator('#agSend').click();
@@ -144,7 +158,9 @@ async function checkNeoData(base) {
     assert.equal(now.neodataCalls, before.neodataCalls + 1);
     assert.equal(now.calls, before.calls + 1);
     assert.ok(now.lastPrompt.includes('DATA_BEGIN NeoData'), 'model receives quoted NeoData material');
-    await page.locator('[data-skill-chip="neodata-financial-search"]').click();
+    await openPicker(page, 'skills');
+    await page.locator('[data-picker-entry="neodata-financial-search"]').click();
+    await page.keyboard.press('Escape');
     await page.locator('#agQuestion').fill('FAIL_PLEASE model only');
     await page.locator('#agSend').click();
     await page.locator('.ag-answer-error').last().waitFor();
@@ -174,7 +190,8 @@ async function checkTeam(base, width) {
     await page.goto(base + '/#/agent/market/teams/full-research', { waitUntil: 'networkidle' });
     await page.locator('.am-readiness .am-status-available').waitFor();
     await page.locator('[data-use-entry]').click();
-    await page.locator('#agTradeDateWrap:not([hidden])').waitFor();
+    await page.locator('#agHarness.active').waitFor();
+    assert.equal(await page.locator('#agTradeDate').count(), 0);
     assert.ok((await page.locator('#agHarnessLabel').innerText()).includes('TradingAgents'));
     await page.locator('#agQuestion').fill('600519');
     await page.locator('#agSend').click();
@@ -236,11 +253,12 @@ async function checkSkillsAndConfiguration(base) {
   const counts = async () => (await context.request.get(base + '/api/test/calls')).json();
   try {
     await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
-    await page.locator('.ag-method-chip').first().waitFor();
-    assert.equal(await page.locator('.ag-method-chip.active').count(), 0, 'methods are off until a keyword or a click');
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="earnings-analysis"]').getAttribute('aria-pressed'), 'false', 'methods are off until a keyword or a click');
     await page.locator('#agQuestion').fill('宁德时代三季报的利润质量怎么样');
-    await page.locator('.ag-method-chip.active').waitFor();
-    assert.ok((await page.locator('.ag-method-chip.active').innerText()).includes('财报业绩解读'));
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="earnings-analysis"]').getAttribute('aria-pressed'), 'true');
+    await page.keyboard.press('Escape');
     const before = await counts();
     await page.locator('#agSend').click();
     await page.locator('.ag-used').waitFor();
@@ -256,11 +274,15 @@ async function checkSkillsAndConfiguration(base) {
     await page.locator('.ag-config-note').last().waitFor();
     assert.ok((await page.locator('#agFeed').innerText()).includes('已停用「可比公司分析」'));
     assert.equal((await counts()).calls, after.calls, 'switching by chat never calls the model');
-    await page.waitForFunction(() => ![...document.querySelectorAll('.ag-method-chip')].some(n => n.textContent.includes('可比公司分析')));
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="comps-analysis"]').isDisabled(), true);
+    await page.keyboard.press('Escape');
     await page.locator('#agQuestion').fill('启用可比公司分析');
     await page.locator('#agSend').click();
     await page.locator('.modal [data-yes]').click();
-    await page.waitForFunction(() => [...document.querySelectorAll('.ag-method-chip')].some(n => n.textContent.includes('可比公司分析')));
+    await openPicker(page, 'skills');
+    assert.equal(await page.locator('[data-picker-entry="comps-analysis"]').isDisabled(), false);
+    await page.keyboard.press('Escape');
     await noOverflow(page);
     await page.screenshot({ path: path.join(ARTIFACTS, 'method-skills.png') });
 
@@ -318,6 +340,267 @@ async function checkResearchTimeout(base) {
     await context.close();
   }
 }
+async function checkMarketFrame(base, width) {
+  const context = await browser.newContext({ viewport: { width, height: 960 }, reducedMotion: 'reduce' });
+  const delays = {};
+  await context.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== base) { external.push(route.request().url()); return route.abort(); }
+    // Hold a chosen category response so a late payload can be raced against the next click.
+    // The catalog API takes ?kind=; ?tab= is only the hash route.
+    const kind = url.searchParams.get('kind');
+    if (url.pathname === '/api/agent/market' && delays[kind] > 0) {
+      delays[kind] -= 1;
+      await new Promise(resolve => setTimeout(resolve, 650));
+    }
+    return route.continue();
+  });
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  try {
+    await page.goto(base + '/#/agent/market?tab=teams', { waitUntil: 'networkidle' });
+    await waitCards(page, 5);
+    await page.evaluate(() => {
+      const nodes = () => ({
+        nav: document.querySelector('#mainNav'),
+        page: document.querySelector('#amPage'),
+        header: document.querySelector('.am-header'),
+        tabs: document.querySelector('.am-tabs'),
+        filters: document.querySelector('#amFilters'),
+        search: document.querySelector('#amSearch'),
+        status: document.querySelector('#amStatus'),
+        results: document.querySelector('#amResults'),
+      });
+      window.__amFrame = nodes();
+      window.__amRemoved = [];
+      new MutationObserver(records => {
+        for (const record of records) {
+          for (const node of record.removedNodes) {
+            if (node.nodeType === 1 && (node.id === 'amPage' || node.id === 'amResults' ||
+              (node.classList && (node.classList.contains('am-header') || node.classList.contains('am-tabs'))))) {
+              window.__amRemoved.push(node.id || node.className);
+            }
+          }
+        }
+      }).observe(document.querySelector('#main'), { childList: true, subtree: true });
+    });
+
+    await page.locator('.am-tabs a[href*="tab=agents"]').click();
+    await waitCards(page, 13);
+    const replaced = await page.evaluate(() => {
+      const now = {
+        nav: document.querySelector('#mainNav'),
+        page: document.querySelector('#amPage'),
+        header: document.querySelector('.am-header'),
+        tabs: document.querySelector('.am-tabs'),
+        filters: document.querySelector('#amFilters'),
+        search: document.querySelector('#amSearch'),
+        status: document.querySelector('#amStatus'),
+        results: document.querySelector('#amResults'),
+      };
+      return Object.keys(now).filter(key => now[key] !== window.__amFrame[key]).concat(window.__amRemoved);
+    });
+    assert.deepEqual(replaced, [], 'switching category must keep the global nav, market header, tabs and filters in place');
+    assert.equal(await page.locator('.am-tabs a[href*="tab=agents"]').getAttribute('aria-current'), 'page');
+    assert.equal(await page.locator('.am-tabs a[href*="tab=teams"]').getAttribute('aria-current'), null);
+
+    // The active tab keeps keyboard focus because the tab bar is never rebuilt.
+    await page.locator('.am-tabs a[href*="tab=skills"]').focus();
+    await page.keyboard.press('Enter');
+    await waitCards(page, 3);
+    assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.am-tabs a[href*="tab=skills"]')),
+      true, 'the selected tab keeps focus after an in-page category switch');
+
+    // Typing keeps focus and the fixed regions untouched.
+    await page.locator('#amSearch').click();
+    await page.locator('#amSearch').fill('财报');
+    await page.waitForFunction(() => document.querySelector('#amResults').getAttribute('aria-busy') === 'false');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'amSearch', 'search input keeps focus while results load');
+
+    // A late response for a previous category must never overwrite the newest one.
+    await page.locator('.am-tabs a[href*="tab=teams"]').click();
+    await waitCards(page, 5);
+    delays.agents = 1;
+    await page.locator('.am-tabs a[href*="tab=agents"]').click();
+    await page.locator('.am-tabs a[href*="tab=mcp"]').click();
+    await waitCards(page, 1);
+    await page.waitForTimeout(900);
+    assert.equal(await page.locator('.am-card').count(), 1, 'a late category response must not overwrite the active category');
+    assert.ok(page.url().includes('tab=mcp'));
+
+    // Back and forward keep using the same frame and land on the right content.
+    await page.goBack();
+    await waitCards(page, 13);
+    assert.equal(await page.evaluate(() => document.querySelector('#amPage') === window.__amFrame.page), true);
+    await page.goBack();
+    await waitCards(page, 5);
+    assert.equal(await page.evaluate(() => document.querySelector('.am-tabs') === window.__amFrame.tabs), true);
+    await page.goForward();
+    await waitCards(page, 13);
+    assert.equal(await page.locator('[data-entry-id="ta-fundamentals"]').count(), 1);
+
+    // A pending category load must clear the previous cards at once and say so inside the content region.
+    await page.locator('.am-tabs a[href*="tab=skills"]').click();
+    await waitCards(page, 3);
+    delays.mcp = 1;
+    await page.locator('.am-tabs a[href*="tab=mcp"]').click();
+    await page.waitForFunction(() => {
+      const results = document.querySelector('#amResults');
+      return results.getAttribute('aria-busy') === 'true' && !results.querySelector('.am-card');
+    });
+    assert.equal(await page.locator('#amResults .am-card').count(), 0, 'old category cards must be cleared while the new category loads');
+    assert.ok((await page.locator('#amResults').innerText()).includes('正在读取'), 'the content region shows the pending load');
+    assert.equal(await page.evaluate(() => document.querySelector('#amSearch') === window.__amFrame.search), true,
+      'the search control stays in place while the content loads');
+    assert.equal(await page.evaluate(() => document.querySelector('.am-tabs') === window.__amFrame.tabs), true);
+    await waitCards(page, 1);
+
+    // Detail pages reuse the frame and its filters; returning to the list restores them.
+    await page.locator('.am-tabs a[href*="tab=teams"]').click();
+    await waitCards(page, 5);
+    await page.locator('[data-entry-id="full-research"]').click();
+    await page.locator('.am-members a').nth(11).waitFor();
+    assert.equal(await page.evaluate(() => document.querySelector('#amPage') === window.__amFrame.page), true);
+    assert.equal(await page.evaluate(() => document.querySelector('#amFilters') === window.__amFrame.filters), true,
+      'the filter controls survive a detail visit');
+    await page.goBack();
+    await waitCards(page, 5);
+    assert.equal(await page.evaluate(() => document.querySelector('#amSearch') === window.__amFrame.search), true);
+
+    assert.deepEqual(await page.evaluate(() => window.__amRemoved), [], 'the frame is never removed while browsing the market');
+    await noOverflow(page);
+    await page.screenshot({ path: path.join(ARTIFACTS, 'market-frame-' + width + '.png') });
+
+    // Deep links and returning to the conversation still work.
+    await page.goto(base + '/#/agent/market/skills/comps-analysis', { waitUntil: 'networkidle' });
+    await page.locator('.am-readiness .am-status-available').waitFor();
+    await page.locator('.am-return').click();
+    await page.locator('#agQuestion').waitFor();
+
+    // Typing then leaving immediately: the pending debounce must not rewrite the URL back to the market.
+    if (width > 960 && await page.locator('.ag-market-entry').isVisible()) await page.locator('.ag-market-entry').click();
+    else await page.locator('.ag-market-shortcut').click();
+    await waitCards(page, 5);
+    await page.evaluate(() => {
+      const input = document.querySelector('#amSearch');
+      input.value = '资金';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('.am-return').click();
+    });
+    await page.locator('#agQuestion').waitFor();
+    const conversationUrl = page.url();
+    await page.waitForTimeout(500);
+    assert.equal(page.url(), conversationUrl, 'a pending debounced search must not rewrite the URL after leaving the market');
+    assert.ok(!page.url().includes('/agent/market'));
+
+    checks.push({ width, check: 'fixed market frame and filters, immediate content loading, focus, stale-response guard, history, detail return and debounce-after-leave', pass: true });
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkBacktest(base, width) {
+  const context = await browser.newContext({ viewport: { width, height: 960 }, reducedMotion: 'reduce' });
+  await context.route('**/*', route => {
+    if (new URL(route.request().url()).origin === base) return route.continue();
+    external.push(route.request().url());
+    return route.abort();
+  });
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() !== 'error') return;
+    // Expected, handled API responses: missing-Lab 501 (page shows the command) and the
+    // 409 from /result for non-succeeded jobs (the page falls back to the job state).
+    if (/Failed to load resource.*(501|409)/.test(message.text())) return;
+    errors.push(message.text());
+  });
+  try {
+    await page.goto(base + '/#/backtest', { waitUntil: 'networkidle' });
+    await page.locator('#btJobsHost').waitFor();
+    assert.ok((await page.locator('body').innerText()).includes('演示数据 · 合成'), 'legacy demos stay isolated and labelled');
+
+    await page.locator('#goNew').click();
+    await page.locator('#btDataScope').waitFor();
+    await page.waitForFunction(() => /可用字段/.test(document.querySelector('#btDataScope')?.textContent || ''));
+    const scopeText = await page.locator('#btDataScope').innerText();
+    assert.ok(scopeText.includes('可用字段') && scopeText.includes('成交量'), 'the form lists the available data fields');
+    assert.ok(scopeText.includes('不在数据范围') && scopeText.includes('换手率'),
+      'the form lists what is outside the data scope');
+    await page.locator('#btCode').fill('600519');
+    await page.locator('#dateStart').fill('2024-01-15');
+    await page.locator('#dateEnd').fill('2024-12-31');
+    await page.locator('#capital').fill('1000000');
+    await page.locator('#startBtn').click();
+    await page.waitForURL(/\/backtest\/report\/bt_[0-9a-f]{12}/, { timeout: 30000 });
+    const reportUrl = page.url();
+    await page.locator('#btEquityChart').waitFor({ timeout: 30000 });
+    const reportText = await page.locator('#btReportBody').innerText();
+    assert.ok(reportText.includes('核心指标'), 'a succeeded job renders metrics');
+    assert.ok(reportText.includes('腾讯财经（前复权日线）'), 'the report shows the real data source');
+    assert.ok(reportText.includes('数据 hash'), 'the report shows the snapshot hash');
+    assert.ok(reportText.includes('使用字段：'), 'the report shows which fields the run used');
+    assert.ok(reportText.includes('成交明细'), 'the report shows trades');
+    assert.ok(!reportText.includes('合成数据演示'), 'real reports never reuse the demo notice');
+
+    // Refresh keeps the same job/result (backend is the authority).
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('#btEquityChart').waitFor();
+    assert.equal(page.url(), reportUrl);
+
+    // List shows the persisted real job.
+    await page.goto(base + '/#/backtest', { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => document.querySelectorAll('#btJobsHost tbody tr').length >= 1);
+    const listText = await page.locator('#btJobsHost').innerText();
+    assert.ok(listText.includes('600519'));
+
+    // The code page explains the missing Lab environment with the one-time command.
+    const jobId = reportUrl.split('/').pop();
+    await page.goto(base + '/#/backtest/code/' + jobId, { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => {
+      const title = document.querySelector('#btLabTitle');
+      return title && /未就绪|尚未就绪/.test(title.textContent);
+    });
+    const codeText = await page.locator('.bt-lab-connection').innerText();
+    assert.ok(codeText.includes('setup_env.py lab'), 'the code page prints the exact preparation command');
+    assert.ok(codeText.includes('不会自动联网安装'));
+
+    // A data failure is a failure, not a report with numbers.
+    await page.goto(base + '/#/backtest/new', { waitUntil: 'networkidle' });
+    await page.locator('#btCode').fill('000000');
+    await page.locator('#dateStart').fill('2024-01-15');
+    await page.locator('#dateEnd').fill('2024-12-31');
+    await page.locator('#startBtn').click();
+    await page.locator('.modal').waitFor();
+    await page.locator('#btQNotice').filter({ hasText: 'DATA_UNAVAILABLE' }).waitFor({ timeout: 30000 });
+    assert.ok((await page.locator('#btQNotice').innerText()).includes('fixture: 该代码没有可用日线'));
+    await page.locator('#btQClose').click();
+
+    // F5 regression: the failed job's report must show the run log, not just the error code.
+    await page.goto(base + '/#/backtest', { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => {
+      const rows = document.querySelectorAll('#btJobsHost tbody tr');
+      return Array.from(rows).some(row => row.textContent.includes('失败'));
+    });
+    const failedId = await page.locator('#btJobsHost tbody tr').filter({ hasText: '失败' }).first()
+      .locator('a[href*="/backtest/report/"]').getAttribute('href').then(href => href.split('/').pop());
+    await page.goto(base + '/#/backtest/report/' + failedId, { waitUntil: 'networkidle' });
+    await page.getByText('回测失败').waitFor();
+    await page.getByText('运行日志').waitFor();
+    assert.ok((await page.locator('#btLog').innerText()).includes('DATA_UNAVAILABLE'),
+      'the failed report must render the run log');
+
+    // The legacy demo report is explicitly labelled and never merges with real results.
+    await page.goto(base + '/#/backtest/report/bt_1', { waitUntil: 'networkidle' });
+    await page.getByText('这是合成数据演示，不是真实回测').waitFor({ timeout: 10000 });
+
+    checks.push({ width, check: 'real backtest create/report/refresh/list, missing-Lab hint, data failure and demo isolation', pass: true });
+  } finally {
+    await context.close();
+  }
+}
+
 async function checkWidth(base, width) {
   const context = await browser.newContext({ viewport: { width, height: 960 }, reducedMotion: 'reduce' });
   await context.route('**/*', route => {
@@ -390,8 +673,14 @@ async function checkWidth(base, width) {
     await page.locator('.ag-config-back').click();
     await page.locator('#agQuestion').waitFor();
     assert.equal(await page.locator('#agQuestion').inputValue(), draft);
-    await page.locator('#agAdd').click();
-    await page.locator('#agToolsMenu a[href*="tab=skills"]').click();
+    const inlineUrl = page.url();
+    await openPicker(page, 'skills');
+    assert.equal(page.url(), inlineUrl, 'composer capability categories stay inline');
+    assert.equal(await page.locator('#agQuestion').inputValue(), draft);
+    await page.keyboard.press('Escape');
+    if (width > 960 && await page.locator('.ag-market-entry').isVisible()) await page.locator('.ag-market-entry').click();
+    else await page.locator('.ag-market-shortcut').click();
+    await page.locator('.am-tabs a[href*="tab=skills"]').click();
     await waitCards(page, 3);
     await page.locator('[data-entry-id="earnings-analysis"]').click();
     await page.locator('.am-readiness .am-status-available').waitFor();
@@ -425,10 +714,10 @@ async function checkWidth(base, width) {
     const conversationUrl = page.url(), conversationPath = new URL(conversationUrl).hash.slice(1);
     const followup = 'EXISTING_CONVERSATION_DRAFT_' + width;
     await page.locator('#agQuestion').fill(followup);
-    await page.locator('#agAdd').click();
-    await page.locator('#agToolsMenu a[href*="tab=teams"]').click();
-    await waitCards(page, 5);
-    await page.locator('.am-return').click();
+    await openPicker(page, 'teams');
+    assert.equal(await page.locator('#agPicker-teams [data-picker-entry]').count(), 5);
+    assert.equal(page.url(), conversationUrl, 'expanding teams never navigates away');
+    await page.keyboard.press('Escape');
     await page.locator('#agQuestion').waitFor();
     assert.equal(page.url(), conversationUrl);
     assert.equal(await page.locator('#agQuestion').inputValue(), followup);
@@ -445,21 +734,121 @@ async function checkWidth(base, width) {
   }
 }
 
+async function checkInlineComposer(base, width) {
+  const context = await browser.newContext({ viewport: { width, height: 900 } });
+  await context.route('**/*', route => {
+    if (new URL(route.request().url()).origin === base) return route.continue();
+    external.push(route.request().url()); return route.abort();
+  });
+  const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
+  const calls = async () => (await (await context.request.get(base + '/api/test/calls')).json()).calls;
+  try {
+    await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
+    const before = await calls(), originalUrl = page.url();
+    assert.equal(await page.locator('#agSelected,.ag-compose-hint,.ag-investment-disclaimer,.ag-permission,#agMic').count(), 0);
+    const box = await page.locator('.ag-compose').boundingBox();
+    assert.ok(box.height <= 120 && 900 - box.y - box.height <= 16, 'the uncluttered composer sits close to the bottom');
+    await page.locator('#agQuestion').fill('INLINE_DRAFT');
+    await openPicker(page, 'teams');
+    await page.locator('[data-picker-entry="full-research"]').click();
+    await page.waitForFunction(() => document.querySelector('#agModeName').textContent === '专家团');
+    assert.equal(await page.locator('#agQuestion').inputValue(), 'INLINE_DRAFT');
+    assert.equal(page.url(), originalUrl);
+    await page.locator('#agHarness').click();
+    await page.locator('[data-picker-entry="default-assistant"]').click();
+    await page.waitForFunction(() => document.querySelector('#agModeName').textContent === '普通问答');
+    await openPicker(page, 'skills');
+    const method = page.locator('[data-picker-entry="earnings-analysis"]');
+    await method.click();
+    await page.waitForFunction(() => document.querySelector('[data-picker-entry="earnings-analysis"]').getAttribute('aria-pressed') === 'true');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'inline-picker-' + width + '.png') });
+    await page.locator('[data-picker-kind="mcp"]').click();
+    await page.locator('[data-picker-entry="qq-mail"]').waitFor();
+    assert.equal(await page.locator('[data-picker-entry="qq-mail"]').isDisabled(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'agAdd');
+    await openPicker(page, 'skills');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await page.locator('[data-picker-kind="skills"]').getAttribute('aria-expanded'), 'false');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('[data-picker-kind="skills"]').getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'minimal-composer-' + width + '.png') });
+    if (width === 1440) {
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+      await openPicker(page, 'skills');
+      await page.screenshot({ path: path.join(ARTIFACTS, 'inline-picker-dark.png') });
+      await page.keyboard.press('Escape');
+    }
+    assert.equal(await calls(), before, 'inline selection never starts a model');
+    assert.equal(page.url(), originalUrl);
+    await noOverflow(page);
+    checks.push({ width, check: 'minimal bottom composer, inline executor/Skill choices, disabled MCP and keyboard controls', pass: true });
+  } finally { await context.close(); }
+}
+
+async function checkMarkdownStream(base, width) {
+  const context = await browser.newContext({ viewport: { width, height: 900 } });
+  await context.route('**/*', route => {
+    if (new URL(route.request().url()).origin === base) return route.continue();
+    external.push(route.request().url()); return route.abort();
+  });
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.goto(base + '/#/agent', { waitUntil: 'networkidle' });
+    await page.locator('#agQuestion').fill('STREAM_MARKDOWN_CHECK');
+    await page.locator('#agSend').click();
+    await page.locator('.ag-stream-body h1').waitFor();
+    assert.equal(await page.locator('#agSend').isDisabled(), true);
+    assert.equal(await page.locator('.ag-stream-body strong').textContent(), '关键结论');
+    assert.equal(await page.getByText('最后一段。', { exact: true }).count(), 0);
+    await page.screenshot({ path: path.join(ARTIFACTS, 'markdown-streaming-' + width + '.png') });
+    await page.locator('.ag-chat-report h1').waitFor();
+    assert.equal(await page.locator('.ag-chat-report table td').first().textContent(), 'PE');
+    assert.equal(await page.locator('.ag-chat-report ul li').count(), 2);
+    assert.equal(await page.locator('.ag-chat-report pre code').textContent(), 'print("你好")\n');
+    assert.equal(await page.locator('.ag-chat-report img, .ag-chat-report script, .ag-chat-report a[href^="javascript:"]').count(), 0);
+    await noOverflow(page);
+    await page.screenshot({ path: path.join(ARTIFACTS, 'markdown-complete-' + width + '.png') });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('.ag-chat-report h1').waitFor();
+    checks.push({ width, check: 'Markdown renders during streaming, completes safely and survives reload', pass: true });
+    await page.locator('#agQuestion').fill('STREAM_FAIL_CHECK');
+    await page.locator('#agSend').click();
+    await page.getByText('未完成的回答', { exact: true }).waitFor();
+    assert.equal(await page.locator('.ag-markdown h1').count(), 2);
+    checks.push({ width, check: 'interrupted stream preserves partial text and offers explicit recovery', pass: true });
+  } finally { await context.close(); }
+}
+
 (async () => {
   try {
     const base = await ready();
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: true, ...LAUNCH });
     for (const [width, height] of [[1536, 702], [1440, 960], [1440, 720], [1280, 620], [1024, 468],
       [1100, 560], [960, 640], [768, 600], [844, 390], [390, 844], [390, 600], [320, 568]]) {
       await checkLayout(base, width, height);
     }
-    if (!layoutOnly) {
+    if (!layoutOnly && !frameOnly) {
+      await checkBacktest(base, 1440);
+      await checkBacktest(base, 390);
+    }
+    if (!layoutOnly && !frameOnly && !backtestOnly) {
+      await checkInlineComposer(base, 1440);
+      await checkInlineComposer(base, 390);
+      await checkMarkdownStream(base, 1440);
+      await checkMarkdownStream(base, 390);
       for (const width of [1440, 1280, 390]) await checkWidth(base, width);
       await checkNeoData(base);
       await checkTeam(base, 1440);
       await checkTeam(base, 390);
       await checkResearchTimeout(base);
       await checkSkillsAndConfiguration(base);
+    }
+    if (!layoutOnly && !backtestOnly) {
+      await checkMarketFrame(base, 1440);
+      await checkMarketFrame(base, 390);
     }
     assert.deepEqual(errors, [], 'no browser console errors');
     assert.deepEqual(external, [], 'the browser gate must be entirely offline');
