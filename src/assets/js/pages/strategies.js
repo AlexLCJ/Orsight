@@ -8,6 +8,7 @@
 
   var RULE_LIB = {
     buy: [
+      'MA5 上穿 MA20 买入（金叉）',
       '收盘价回踩 20 日均线（偏差 < 2%）',
       '收盘价突破 60 日新高',
       'MACD 金叉',
@@ -19,6 +20,7 @@
       '北向资金连续 5 日加仓'
     ],
     sell: [
+      'MA5 下穿 MA20 卖出（死叉）',
       '收盘价跌破 10 日均线',
       '收盘价跌破 20 日均线',
       '止盈 +20%',
@@ -34,6 +36,60 @@
 
   var FREQS = ['日', '周', '月', '手动'];
   var POOLS = ['全市场', '沪深300', '中证500', '中证800', '创业板', '科创板', '自选清单', '同行业'];
+  var UNSUPPORTED_RULE_TEXT = /MACD|RSI|KDJ|BOLL|布林|PE|PB|ROE|EPS|市盈率|市净率|市值|换手|成交额|成交量|放量|缩量|量比|止盈|止损|网格|轮动|仓位|北向|融资|选股|多只|股票池|全市场|行业|板块|指数|ETF|港股|美股|分钟|涨停|跌停|停牌/i;
+
+  function ruleText(rule) {
+    if (typeof rule === 'string') return rule;
+    return rule && typeof rule.text === 'string' ? rule.text : '';
+  }
+  function ruleTexts(strategy) {
+    return (Array.isArray(strategy.buy) ? strategy.buy : []).concat(Array.isArray(strategy.sell) ? strategy.sell : [])
+      .map(ruleText).filter(Boolean);
+  }
+  /* 只有同时满足“均线交叉语义 + 无范围外条件”的 Demo 策略才能带入真实参数。
+     其余规则明确提示未支持，不能用默认 MA 参数顶替。 */
+  function maCrossRule(strategy) {
+    var text = ruleTexts(strategy).join('；');
+    if (!text || UNSUPPORTED_RULE_TEXT.test(text)) return null;
+    var match = text.match(/MA\s*(\d{1,3})\s*[\/、,和]\s*(?:MA)?\s*(\d{1,3})/i) ||
+      text.match(/MA\s*(\d{1,3})[^；。]{0,18}?(?:上穿|金叉|下穿|死叉|交叉)[^；。]{0,18}?MA\s*(\d{1,3})/i) ||
+      text.match(/(\d{1,3})\s*日均线[^；。]{0,24}?(?:上穿|金叉|下穿|死叉|交叉)[^；。]{0,24}?(\d{1,3})\s*日均线/) ||
+      text.match(/(\d{1,3})\s*日均线\s*[\/、和]\s*(\d{1,3})\s*日均线/);
+    if (!match) return null;
+    var fast = Number(match[1]), slow = Number(match[2]);
+    if (!(fast >= 2 && fast <= 120 && slow >= 3 && slow <= 250 && fast < slow)) return null;
+    if (!/(金叉|死叉|上穿|下穿|交叉)/.test(text)) return null;
+    return { fast: fast, slow: slow };
+  }
+  function sendToBacktest(strategy, button) {
+    var rule = maCrossRule(strategy);
+    if (!rule) {
+      TA.ui.modal({
+        title: '当前未支持这个策略的真实回测', size: 'sm',
+        body: '<div class="notice warn"><span class="n-icon">' + TA.icon('alert') + '</span><div>' +
+          '这次只支持把<b>单只 A 股、日线、均线交叉</b>规则带入真实回测（例如 MA5 上穿 MA20 买入、下穿卖出）。' +
+          '这个策略还包含止盈止损、选股条件、估值或成交量等其他规则，暂不能直接换成真实参数；' +
+          '<b>不会用默认均线代替</b>，也没有创建回测。</div></div>' +
+          '<p class="text-sm muted mt12">你可以新建一个只包含均线交叉条件的策略，或在助手中用一句话描述规则。</p>',
+        foot: '<a class="btn btn-default" href="#/strategies/new">新建均线策略</a>' +
+          '<button class="btn btn-primary" onclick="TA.ui.close()">知道了</button>'
+      });
+      return;
+    }
+    if (button) button.disabled = true;
+    TA.services.call('strategy.draft.create', {
+      params: { fast: rule.fast, slow: rule.slow },
+      source: { kind: 'strategy', strategyId: strategy.id, strategyVersion: String(strategy.updated || ''),
+        strategyName: strategy.name }
+    }).then(function (draft) {
+      if (!draft || !/^sd_[0-9a-f]{12}$/.test(draft.draftId || '')) throw new Error('草案服务返回无效数据');
+      TA.router.go('/agent?draft=' + encodeURIComponent(draft.draftId));
+    }).catch(function (error) {
+      if (button) button.disabled = false;
+      var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+      TA.ui.toast({ title: '暂时无法送回测', desc: typeof detail.message === 'string' && detail.message ? detail.message : '请确认本机服务正在运行后重试。', type: 'error' });
+    });
+  }
 
   /* ==========================================================
      我的策略列表
@@ -106,7 +162,8 @@
           } else if (act === 'edit') {
             TA.router.go('/strategies/' + id);
           } else if (act === 'bt') {
-            TA.router.go('/backtest/new?strategy=' + id);
+            var strategy = list.filter(function (item) { return item.id === id; })[0];
+            if (strategy) sendToBacktest(strategy, t);
           } else if (act === 'copy') {
             TA.store.update('strategies', function (ls) {
               var src = ls.filter(function (s) { return s.id === id; })[0];
@@ -151,6 +208,9 @@
     var list = TA.store.strategies();
     var s = id ? list.filter(function (x) { return x.id === id; })[0] : null;
     editorState = s ? JSON.parse(JSON.stringify(s)) : blankStrategy();
+    // 旧 Demo 的规则项是 {text} 对象；统一为字符串，编辑器与送回测判断使用同一份规则。
+    if (editorState.buy) editorState.buy = editorState.buy.map(ruleText).filter(Boolean);
+    if (editorState.sell) editorState.sell = editorState.sell.map(ruleText).filter(Boolean);
     var isNew = !s;
 
     var html =
@@ -343,7 +403,7 @@
               (issues.length ? '' : '<button class="btn btn-primary" id="pcGo">去回测</button>'),
             onMount: function (node, close) {
               var b = node.querySelector('#pcGo');
-              if (b) b.addEventListener('click', function () { close(); save(function () { TA.router.go('/backtest/new?strategy=' + editorState.id); }); });
+              if (b) b.addEventListener('click', function () { close(); save(function () { sendToBacktest(editorState); }); });
             }
           });
         });
@@ -369,7 +429,7 @@
 
         root.querySelector('#saveStrategy').addEventListener('click', function () { save(); });
         root.querySelector('#toBacktest').addEventListener('click', function () {
-          save(function () { TA.router.go('/backtest/new?strategy=' + editorState.id); });
+          save(function () { sendToBacktest(editorState); });
         });
         root.querySelector('#toSim').addEventListener('click', function () {
           save(function () { TA.router.go('/trade'); });

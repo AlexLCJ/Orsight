@@ -97,6 +97,8 @@ python main.py --web-only
 
 **2026-10-27 回测首个真实纵向切片（未独立验收）：** 回测页不再用随机数生成收益。新建回测提交到本机 Python 服务，抓取腾讯财经前复权日线并保存不可变快照，用固定均线规则计算交易/净值/指标，结果与 `.ipynb` 一起写入 `.cache/backtests/<jobId>/`；「代码查看」打开该任务真实 Notebook。旧 `bt_1~bt_5` 仅作演示并持续标识。契约见 [ADR 0002](docs/adr/0002-backtest-notebook-artifact-contract.md)。
 
+**2026-10-29 开发进度：** 上述手工均线真实回测、Notebook/Lab，以及默认问答、服务端会话、市场、两类方法和四团队基础已开发；逐项打勾见 PRD 第 7.2 节“开发完成清单”，与验收清单分开。本包已接通“助手策略草案 → 用户确认 → 既有真实回测 → 原对话结果解释”：在助手里用一句话描述均线回测即可得到可编辑草案，补齐参数并确认后创建真实任务，结果与报告/代码入口回到原对话；刷新后可从服务端恢复草案与任务。实施范围见 [AI Solution 第 9.0 节](docs/AI%20Solution.md#90-下一功能包助手策略草案与真实回测交接)，开发自检与未验收项见[助手策略交接清单](docs/acceptance/strategy-draft-handoff-2026-10-29.md)。独立测试已通过上述主流程，重复草案卡问题已修复复测；范围及限制见[DSH 独立测试记录](docs/acceptance/strategy-draft-handoff-independent-2026-10-29.md)。真实模型解释质量尚未验证。更早的状态说明保留为历史，不再用“待验收”表示“待开发”。
+
 ## 真实回测与 JupyterLab
 
 **一次性准备 Notebook 环境**（macOS arm64 / CPython 3.12 使用 `requirements/lab.macos.lock.txt`）：

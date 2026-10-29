@@ -82,7 +82,11 @@
       },
       'agent.session.get': function (p) {
         if (!p || !/^[\w-]{1,64}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '会话编号不正确');
-        return http('agent/sessions/' + p.id).then(function (data) { return data && data.session; });
+        return http('agent/sessions/' + p.id).then(function (data) {
+          var session = data && data.session;
+          if (session && Array.isArray(data.drafts)) session.strategyDrafts = data.drafts;
+          return session;
+        });
       },
       'agent.session.delete': function (p) {
         if (!p || !/^[\w-]{1,64}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '会话编号不正确');
@@ -179,8 +183,25 @@
       'agent.run.get': notConnected('AGENT_NOT_CONNECTED', '研究任务接口尚未接入'),
       'agent.run.cancel': notConnected('AGENT_NOT_CONNECTED', '研究任务接口尚未接入'),
       'research.report.get': notConnected('AGENT_NOT_CONNECTED', '证据报告接口尚未接入'),
-      'strategy.draft.create': notConnected('AGENT_NOT_CONNECTED', '策略草案接口尚未接入'),
-      'strategy.draft.confirm': notConnected('AGENT_NOT_CONNECTED', '策略确认接口尚未接入'),
+      // 策略草案：结构化参数由本机服务保存；确认后才调用既有回测任务接口。
+      'strategy.draft.create': function (p) {
+        p = p || {};
+        return http('agent/strategy/drafts', { method: 'POST', body: p }).then(function (data) { return data && data.draft; });
+      },
+      'strategy.draft.get': function (p) {
+        if (!p || !/^sd_[0-9a-f]{12}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '策略草案编号不正确');
+        return http('agent/strategy/drafts/' + p.id).then(function (data) { return data && data.draft; });
+      },
+      'strategy.draft.list': function (p) {
+        if (!p || !/^[\w-]{1,64}$/.test(p.sessionId || '')) throw serviceError('INVALID_INPUT', '会话编号不正确');
+        return http('agent/strategy/drafts?sessionId=' + encodeURIComponent(p.sessionId))
+          .then(function (data) { return (data && data.drafts) || []; });
+      },
+      'strategy.draft.confirm': function (p) {
+        if (!p || !/^sd_[0-9a-f]{12}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '策略草案编号不正确');
+        return http('agent/strategy/drafts/' + p.id + '/confirm', { method: 'POST',
+          body: { version: p.version, params: p.params || {}, confirmed: p.confirmed === true }, timeout: 30000 });
+      },
       'backtest.job.create': function (p) {
         return http('backtest/jobs', { method: 'POST', body: p || {}, timeout: 30000 });
       },
@@ -350,6 +371,8 @@
       agentRunCancel: 'agent.run.cancel',
       researchReportGet: 'research.report.get',
       strategyDraftCreate: 'strategy.draft.create',
+      strategyDraftGet: 'strategy.draft.get',
+      strategyDraftList: 'strategy.draft.list',
       strategyDraftConfirm: 'strategy.draft.confirm',
       backtestJobCreate: 'backtest.job.create',
       backtestJobList: 'backtest.job.list',

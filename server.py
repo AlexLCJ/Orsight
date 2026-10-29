@@ -35,6 +35,7 @@ import backtest_engine
 import backtest_jobs
 import neodata_skill
 import research_runs
+import strategy_drafts
 
 
 ROOT = Path(__file__).resolve().parent
@@ -554,6 +555,8 @@ RESEARCH_PATH = "/api/agent/research/runs"
 RESEARCH_RUNS = research_runs.RunManager()
 SESSIONS = agent_sessions.SessionStore()
 SESSIONS_PATH = "/api/agent/sessions"
+DRAFTS_PATH = "/api/agent/strategy/drafts"
+DRAFTS = strategy_drafts.DraftStore(CACHE_DIR / "strategy_drafts")
 SKILL_IMPORT_PATH = "/api/agent/skills/import"
 IMPORTED_SKILLS_PATH = "/api/agent/skills/imported/"
 MAX_IMPORT_BODY = 1_500_000
@@ -946,6 +949,19 @@ def research_context_block(run_id):
         "，资料缺口：" + gaps if gaps else "", "\n\n".join(parts).replace("<<<REPORT_END>>>", ""))
 
 
+def backtest_context_block(job_id):
+    """Real backtest numbers/trades/log for a result follow-up; never model-generated."""
+    if not isinstance(job_id, str) or not backtest_jobs.JOB_ID.fullmatch(job_id):
+        raise backtest_jobs.JobError(400, "INVALID_INPUT", "回测任务编号不正确")
+    job, result = BACKTESTS.result(job_id)
+    log_text = ""
+    try:
+        log_text = (BACKTESTS.job_dir(job_id) / "run.log").read_text(encoding="utf-8")
+    except OSError:
+        pass
+    return job, strategy_drafts.backtest_context(job, result, log_text)
+
+
 class PiNotConnected(Exception):
     """无法连接 Pi 服务（未启动/端口不可达）→ 503 AGENT_NOT_CONNECTED。"""
 
@@ -1286,13 +1302,20 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, {"credential": neodata_skill.credential_status()})
         if path.path == "/api/agent/research/status":
             return self.send_json(200, {"research": research_runs.readiness()})
+        if path.path == DRAFTS_PATH or path.path.startswith(DRAFTS_PATH + "/"):
+            return self.strategy_draft_api(path.path, path.query)
         if path.path == SESSIONS_PATH:
             return self.send_json(200, {"sessions": SESSIONS.list()})
         if path.path.startswith(SESSIONS_PATH + "/"):
             try:
-                return self.send_json(200, {"session": SESSIONS.get(path.path[len(SESSIONS_PATH) + 1:])})
+                session = SESSIONS.get(path.path[len(SESSIONS_PATH) + 1:])
             except agent_sessions.SessionError as exc:
                 return self.send_json(exc.status, {"code": exc.code, "message": exc.message})
+            try:
+                drafts = DRAFTS.list(session["sessionId"])
+            except strategy_drafts.DraftError:
+                drafts = []
+            return self.send_json(200, {"session": session, "drafts": drafts})
         if path.path == "/api/agent/resolve":
             text = parse_qs(path.query).get("query", [""])[0].strip()
             if not 1 <= len(text) <= 60:
@@ -1508,6 +1531,135 @@ class Handler(SimpleHTTPRequestHandler):
         except research_runs.RunError as exc:
             return self.send_json(exc.status, {"code": exc.code, "message": exc.message})
 
+    # -- strategy draft -> existing real backtest -------------------------------------------
+    def _create_job_for_confirmation(self, params, client_request_id, confirmation):
+        """Called by the draft store under its lock; the job store stays the only task system."""
+        source = {
+            "kind": "assistant-draft",
+            "draftId": confirmation["draftId"],
+            "draftVersion": confirmation["version"],
+            "confirmationId": confirmation["confirmationId"],
+        }
+        if confirmation.get("sessionId"):
+            source["sessionId"] = confirmation["sessionId"]
+        origin = confirmation.get("source") or {}
+        if origin.get("kind") == "strategy":
+            for key in ("strategyId", "strategyVersion", "strategyName"):
+                if origin.get(key):
+                    source[key] = origin[key]
+        payload = dict(params)
+        payload["clientRequestId"] = client_request_id
+        payload["source"] = source
+        return BACKTESTS.create(payload)
+
+    def strategy_draft_api(self, path, query):
+        try:
+            if path == DRAFTS_PATH and self.command == "GET":
+                values = parse_qs(query, keep_blank_values=True)
+                session_id = values.get("sessionId", [""])[0]
+                return self.send_json(200, {"drafts": DRAFTS.list(session_id),
+                                            "rule": strategy_drafts.SUPPORTED_SCOPE})
+            if path == DRAFTS_PATH and self.command == "POST":
+                body = self.read_json(16384)
+                if not isinstance(body, dict):
+                    raise strategy_drafts.DraftError(400, "INVALID_INPUT", "策略草案请求需为对象")
+                session_id = body.get("sessionId")
+                if session_id is not None and not isinstance(session_id, str):
+                    raise strategy_drafts.DraftError(400, "INVALID_INPUT", "会话编号不正确")
+                draft = DRAFTS.create(session_id, body)
+                return self.send_json(201, {"draft": draft})
+            if path.startswith(DRAFTS_PATH + "/"):
+                parts = path[len(DRAFTS_PATH) + 1:].split("/")
+                draft_id = parts[0]
+                if len(parts) == 1 and self.command == "GET":
+                    return self.send_json(200, {"draft": DRAFTS.get(draft_id)})
+                if len(parts) == 2 and parts[1] == "confirm" and self.command == "POST":
+                    body = self.read_json(16384)
+                    result = DRAFTS.confirm(draft_id, body, self._create_job_for_confirmation)
+                    job = result.get("job")
+                    if result.get("reused"):
+                        try:
+                            job = BACKTESTS.get(result["jobId"])
+                        except backtest_jobs.JobError:
+                            job = None
+                    return self.send_json(200, {"draft": result["draft"], "job": job,
+                                                "reused": bool(result.get("reused"))})
+                raise strategy_drafts.DraftError(405, "METHOD_NOT_ALLOWED", "该策略草案接口不支持此请求方式")
+            raise strategy_drafts.DraftError(404, "NOT_FOUND", "接口不存在")
+        except strategy_drafts.DraftError as exc:
+            return self.send_json(exc.status, {"code": exc.code, "message": exc.message})
+        except backtest_jobs.JobError as exc:
+            return self.send_json(exc.status, {"code": exc.code, "message": exc.message})
+        except InvalidInput as exc:
+            return self.send_json(400, {"code": "INVALID_INPUT", "message": str(exc)})
+        except (OSError, ValueError):
+            return self.send_json(500, {"code": "SAVE_FAILED", "message": "策略草案保存失败，请检查 .cache 目录权限"})
+
+    def _strategy_turn(self, message, payload, session_id, client_id):
+        """Persist a structured draft reply; this path never calls the model."""
+        parsed = strategy_drafts.parse_message(message)
+        draft_id = payload.get("draftId")
+        open_draft = DRAFTS.latest_for_session(session_id)
+        if (not draft_id and open_draft and open_draft.get("jobId")
+                and not parsed["params"] and strategy_drafts.is_result_question(message)):
+            # "这次为什么亏损" is an explanation question about the real result, not a
+            # request to edit the draft; the normal Q&A path receives the job context.
+            return None
+        target, treat = None, False
+        if draft_id is not None:
+            if not isinstance(draft_id, str) or not strategy_drafts.DRAFT_ID.fullmatch(draft_id):
+                return self.agent_error(400, "INVALID_INPUT", "策略草案编号不正确")
+            try:
+                target = DRAFTS.get(draft_id)
+            except strategy_drafts.DraftError as exc:
+                return self.agent_error(exc.status, exc.code, exc.message)
+            owner = target.get("sessionId")
+            if owner and owner != session_id:
+                return self.agent_error(409, "DRAFT_SESSION_MISMATCH", "该策略草案属于另一个对话")
+            treat = True
+        elif open_draft and (parsed["params"] or parsed["unsupported"]
+                             or strategy_drafts.is_strategy_request(message)):
+            target = open_draft
+            treat = True
+        elif strategy_drafts.is_strategy_request(message):
+            treat = True
+        if not treat:
+            return None
+        try:
+            draft = DRAFTS.create(session_id, {
+                "message": message,
+                "draftId": target["draftId"] if target else None,
+                "source": {"kind": "chat", "sessionId": session_id},
+            })
+        except strategy_drafts.DraftError as exc:
+            return self.agent_error(exc.status, exc.code, exc.message)
+        reply = {
+            "sessionId": session_id,
+            "status": "complete",
+            "type": "report",
+            "report": {
+                "summary": draft["message"][:200],
+                "detail": draft["message"],
+                "sources": [{"title": "本机真实回测服务 · 策略草案（未调用模型）", "type": "service"}],
+            },
+            "model": "本机策略草案",
+            "strategyDraft": draft,
+            "skillsUsed": [],
+            "toolsUsed": [{"id": "strategy-draft", "name": "策略草案与真实回测交接", "status": "ok"}],
+        }
+        try:
+            SESSIONS.finish(session_id, client_id, message, reply,
+                            {"model": "本机策略草案", "draftId": draft["draftId"]})
+            reply["persisted"] = True
+        except (OSError, agent_sessions.SessionError):
+            reply["persisted"] = False
+        if 'application/x-ndjson' in self.headers.get('Accept', ''):
+            self.agent_stream_event('start', sessionId=session_id)
+            self.agent_stream_event('result', data=reply)
+        else:
+            self.send_json(200, reply)
+        return True
+
     def agent_message(self):
         """POST /api/agent/message — Pi 投研网关：转发本机 Pi 服务并回传校验后的报告。"""
         try:
@@ -1559,11 +1711,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, replay)
         try:
             return self._answer(message, selection, provider, model_name, session_id, reasoning_effort,
-                                client_id, context_run)
+                                client_id, context_run, payload)
         finally:
             SESSIONS.release(session_id, client_id)
 
-    def _answer(self, message, selection, provider, model_name, session_id, reasoning_effort, client_id, context_run):
+    def _answer(self, message, selection, provider, model_name, session_id, reasoning_effort, client_id,
+                context_run, payload=None):
+        payload = payload or {}
+        # Strategy intent is answered from the persisted draft, never from a model claim
+        # that a backtest already ran (and never by spending a model call).
+        strategy_reply = self._strategy_turn(message, payload, session_id, client_id)
+        if strategy_reply is not None:
+            return strategy_reply
         context_block = None
         if context_run:
             try:
@@ -1578,6 +1737,25 @@ class Handler(SimpleHTTPRequestHandler):
         if missing:
             return self.agent_error(409, "SKILL_UNAVAILABLE", "所选研究方法 Skill 文件不可用，请到能力市场检查；未调用模型")
         data_blocks, sources, skills_used, tools_used = [], [], [], []
+        backtest_id = payload.get("contextBacktestId")
+        if not backtest_id and strategy_drafts.is_result_question(message):
+            latest = DRAFTS.latest_for_session(session_id)
+            if latest and latest.get("jobId"):
+                backtest_id = latest["jobId"]
+        if backtest_id is not None:
+            try:
+                job, block = backtest_context_block(backtest_id)
+            except backtest_jobs.JobError as exc:
+                return self.agent_error(exc.status, exc.code, exc.message)
+            data_blocks.append({
+                "label": "本机真实回测任务 %s（%s ~ %s）" % (
+                    job.get("jobId"), (job.get("range") or {}).get("start"), (job.get("range") or {}).get("end")),
+                "retrievedAt": job.get("finishedAt") or job.get("createdAt") or "",
+                "text": block,
+            })
+            sources.append({"title": "本机真实回测 · %s（确定性引擎计算，非模型生成）" % job.get("jobId"),
+                            "type": "data"})
+            tools_used.append({"id": "backtest-result", "name": "本机真实回测结果", "status": "ok"})
         if neodata_skill.SKILL_ID in selection["skillIds"]:
             # Retrieve before the model call; any failure stops here instead of answering from memory.
             try:
@@ -1649,6 +1827,12 @@ class Handler(SimpleHTTPRequestHandler):
             if not self.same_origin():
                 return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台操作回测任务"})
             handled = self.backtest_api(path, urlparse(self.path).query)
+            if handled is not None:
+                return handled
+        if path == DRAFTS_PATH or path.startswith(DRAFTS_PATH + "/"):
+            if not self.same_origin():
+                return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台创建或确认策略草案"})
+            handled = self.strategy_draft_api(path, urlparse(self.path).query)
             if handled is not None:
                 return handled
         if path == RESEARCH_PATH or path.startswith(RESEARCH_PATH + "/"):

@@ -24,6 +24,7 @@ import threading
 ROOT = Path(__file__).resolve().parent
 SESSIONS_DIR = ROOT / ".cache" / "agent" / "sessions"
 SESSION_ID = re.compile(r"[\w-]{1,64}")
+DRAFT_ID = re.compile(r"^sd_[0-9a-f]{12}$")
 MESSAGE_ID = re.compile(r"[\w-]{8,64}")
 MAX_MESSAGES = 400
 MAX_REPLAYS = 60
@@ -150,6 +151,9 @@ class SessionStore:
     def finish(self, session_id, client_id, question, reply, meta=None):
         meta = meta or {}
         at = _now()
+        draft_id = meta.get("draftId")
+        if not isinstance(draft_id, str) or not DRAFT_ID.fullmatch(draft_id):
+            draft_id = None
         with self.lock:
             self.inflight.discard(client_id)
             data = self._load(session_id) or {"sessionId": session_id, "createdAt": at, "title": question[:60],
@@ -159,9 +163,15 @@ class SessionStore:
             report = reply.get("report") or {}
             data["messages"].append({"role": "user", "text": question, "at": at, "clientMessageId": client_id,
                                      "skills": meta.get("skills") or [], "contextRunId": meta.get("contextRunId")})
-            data["messages"].append({"role": "assistant", "text": report.get("detail") or report.get("summary") or "",
-                                     "at": at, "model": meta.get("model"), "sources": report.get("sources") or [],
-                                     "skillsUsed": reply.get("skillsUsed") or [], "toolsUsed": reply.get("toolsUsed") or []})
+            assistant = {"role": "assistant", "text": report.get("detail") or report.get("summary") or "",
+                         "at": at, "model": meta.get("model"), "sources": report.get("sources") or [],
+                         "skillsUsed": reply.get("skillsUsed") or [], "toolsUsed": reply.get("toolsUsed") or []}
+            if draft_id:
+                assistant["draftId"] = draft_id
+            data["messages"].append(assistant)
+            if draft_id:
+                drafts = [item for item in (data.get("strategyDrafts") or []) if isinstance(item, str)]
+                data["strategyDrafts"] = ([draft_id] + [item for item in drafts if item != draft_id])[:MAX_REPLAYS]
             data["messages"] = data["messages"][-MAX_MESSAGES:]
             if client_id:
                 replies = data.get("replies") if isinstance(data.get("replies"), dict) else {}
@@ -214,7 +224,8 @@ class SessionStore:
         data = self._load(session_id)
         if data is None:
             raise SessionError(404, "SESSION_NOT_FOUND", "未找到该对话记录")
-        return {key: data.get(key) for key in ("sessionId", "title", "createdAt", "updatedAt", "model", "messages")}
+        return {key: data.get(key) for key in ("sessionId", "title", "createdAt", "updatedAt", "model",
+                                               "messages", "strategyDrafts")}
 
     def delete(self, session_id):
         path = self._path(session_id)

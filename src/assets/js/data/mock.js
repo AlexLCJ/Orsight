@@ -460,6 +460,17 @@
         sell: [{ text: '反弹 +8% 卖出' }, { text: '持有超过 10 日强制卖出' }],
         position: { single: 10, total: 80, holdCount: 10 },
         updated: '2026-09-01', runs: 4
+      },
+      {
+        // 与真实回测 ma_cross_v1 一一对应的示例：可送回测带入 MA 快/慢线与策略版本。
+        // 未运行过，所以指标为 0；页面仍单独标明真实任务与 Demo 指标。
+        id: 'st_5', name: '均线金叉（MA5/20）', desc: 'MA5 上穿 MA20 买入，下穿卖出，单票不超过 15%',
+        tags: ['趋势跟踪', '模板'], status: 'off', freq: '日', pool: '自选',
+        ret: 0, annual: 0, drawdown: 0, sharpe: 0, winRate: 0,
+        buy: [{ text: 'MA5 上穿 MA20 买入（金叉）' }],
+        sell: [{ text: 'MA5 下穿 MA20 卖出（死叉）' }],
+        position: { single: 15, total: 90, holdCount: 1 },
+        updated: '2026-10-29', runs: 0
       }
     ];
   };

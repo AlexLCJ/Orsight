@@ -457,3 +457,57 @@ html[data-theme="dark"] .ag-stage {
 .ar-trace li em { color: var(--ag-subtle); font-style: normal; white-space: nowrap; }
 .ar-trace li.ar-trace-error span { color: var(--danger); }
 .ar-role-disabled { color: var(--ag-subtle); }
+
+/* 策略草案卡：助手提出草案 → 用户确认 → 既有真实回测任务 → 结果回到原对话。 */
+.sd-lead { margin: 0 0 10px; color: var(--ag-muted); font-size: 13px; line-height: 1.75; }
+.sd-disclaimer { margin: 8px 0 0; color: var(--ag-subtle); font-size: 11px; line-height: 1.7; }
+.sd-card { margin-top: 4px; padding: 14px 16px 12px; border: 1px solid var(--ag-line); border-radius: 11px; background: var(--ag-canvas); }
+.sd-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.sd-head b, .sd-head small { display: block; }
+.sd-head b { font-size: 13px; font-weight: 620; }
+.sd-head small { margin-top: 3px; color: var(--ag-subtle); font-size: 11px; line-height: 1.5; }
+.sd-badge { flex: 0 0 auto; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--ag-soft); color: var(--ag-muted); }
+.sd-badge.collecting { background: #fff6e5; color: #996a12; }
+.sd-badge.ready { background: #eaf2fe; color: #2367c6; }
+.sd-badge.confirmed, .sd-badge.succeeded { background: #e9f7ee; color: #1c7a42; }
+.sd-badge.unsupported, .sd-badge.invalid, .sd-badge.failed { background: #fdecec; color: #b32b2b; }
+.sd-badge.running, .sd-badge.queued { background: #fff6e5; color: #996a12; }
+html[data-theme="dark"] .sd-badge.collecting, html[data-theme="dark"] .sd-badge.running, html[data-theme="dark"] .sd-badge.queued { background: #3a3120; color: #e5bb6c; }
+html[data-theme="dark"] .sd-badge.ready { background: #1e2c42; color: #8ab6f8; }
+html[data-theme="dark"] .sd-badge.confirmed, html[data-theme="dark"] .sd-badge.succeeded { background: #1d3226; color: #7dc79a; }
+html[data-theme="dark"] .sd-badge.unsupported, html[data-theme="dark"] .sd-badge.invalid, html[data-theme="dark"] .sd-badge.failed { background: #3a2020; color: #ef8f8f; }
+.sd-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 9px 12px; margin-top: 12px; }
+.sd-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--ag-muted); }
+.sd-field input { height: 32px; padding: 0 9px; border: 1px solid var(--ag-line); border-radius: 7px; background: var(--ag-canvas); color: var(--ag-text); font-size: 12px; }
+.sd-field input:focus { border-color: var(--ag-accent); outline: none; }
+.sd-missing, .sd-invalid, .sd-warn { margin-top: 10px; padding: 9px 11px; border-radius: 8px; font-size: 12px; line-height: 1.7; }
+.sd-missing { border: 1px dashed var(--ag-line); color: var(--ag-muted); }
+.sd-missing span { display: inline-block; margin: 0 5px 2px 0; padding: 1px 7px; border-radius: 999px; background: var(--ag-soft); font-size: 11px; }
+.sd-missing small { display: block; margin-top: 3px; color: var(--ag-subtle); }
+.sd-invalid, .sd-warn { border: 1px solid #efc4c4; background: #fdf3f3; color: #8f2f2f; }
+html[data-theme="dark"] .sd-invalid, html[data-theme="dark"] .sd-warn { border-color: #5c3030; background: #2e1e1e; color: #f0a5a5; }
+.sd-invalid ul, .sd-warn ul { margin: 5px 0 0; padding-left: 18px; }
+.sd-warn p { margin: 6px 0 0; color: inherit; }
+.sd-defaults { margin: 8px 0 0; color: var(--ag-subtle); font-size: 11px; line-height: 1.6; }
+.sd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.sd-actions .btn { min-height: 32px; }
+.sd-muted { color: var(--ag-subtle); font-size: 11px; line-height: 1.6; }
+.sd-summary { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; padding: 9px 11px; border-radius: 8px; background: var(--ag-soft); font-size: 12px; color: var(--ag-muted); }
+.sd-summary b { color: var(--ag-text); font-weight: 600; }
+.sd-job { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ag-line); }
+.sd-job-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sd-job-head b { font-size: 12px; font-weight: 620; }
+.sd-job-note { margin: 6px 0 0; color: var(--ag-subtle); font-size: 11px; line-height: 1.6; }
+.sd-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; color: var(--ag-muted); font-size: 12px; }
+.sd-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 9px; margin-top: 10px; }
+.sd-metrics > div { padding: 8px 10px; border-radius: 8px; background: var(--ag-soft); }
+.sd-metrics span, .sd-metrics b { display: block; }
+.sd-metrics span { color: var(--ag-subtle); font-size: 11px; }
+.sd-metrics b { margin-top: 3px; font-size: 15px; font-weight: 620; }
+.sd-metrics b.up { color: var(--up); }
+.sd-metrics b.down { color: var(--down); }
+
+/* 同一草案被后续补充更新后，旧卡片只保留只读说明，避免同屏出现两份可编辑表单。 */
+.sd-history { margin-top: 8px; padding: 9px 11px; border: 1px solid var(--ag-line); border-left: 3px solid var(--ag-subtle); border-radius: 8px; background: var(--ag-soft); font-size: 12px; line-height: 1.7; }
+.sd-history b { display: block; color: var(--ag-muted); font-weight: 600; }
+.sd-history span { display: block; margin-top: 2px; color: var(--ag-subtle); }

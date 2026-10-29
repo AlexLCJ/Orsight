@@ -194,6 +194,19 @@
     else if (record.status === 'disconnected') out.push({ role: 'assistant', kind: 'unavailable', intent: record.intent, harnessId: record.harnessId });
     return out;
   }
+  // One draft can be updated by later turns in the same conversation. Only the last
+  // message for a draftId may render an operable card; earlier messages become a
+  // read-only note so a stale form never stays clickable next to the current one.
+  function latestDraftIndexes(messages) {
+    var latest = {};
+    (Array.isArray(messages) ? messages : []).forEach(function (message, index) {
+      if (message && message.kind === 'draft' && message.draft && typeof message.draft.draftId === 'string') {
+        latest[message.draft.draftId] = { index: index, version: message.draft.version };
+      }
+    });
+    return latest;
+  }
+
   function chosenHtml(capabilities, harnessId, modelName, executorName, skillNames) {
     capabilities = Array.isArray(capabilities) ? capabilities : [];
     return '<div class="ag-turn-tags"><span>' + TA.esc(executorName || HARNESS_LABEL[harnessId === 'tradingagents' ? 'tradingagents' : 'pi']) + '</span>' +
@@ -205,7 +218,7 @@
     }).join('') + '</div>';
   }
   var RECOVERABLE = { TIMEOUT: true, REQUEST_FAILED: true, AGENT_NOT_CONNECTED: true, DUPLICATE_IN_PROGRESS: true, AGENT_BAD_RESPONSE: true };
-  function assistantHtml(message, index) {
+  function assistantHtml(message, index, latestDrafts) {
     if (message.kind === 'stream' || message.kind === 'partial') {
       return '<div class="ag-answer-title">' + (message.kind === 'stream' ? '正在回答' : '未完成的回答') + '</div>' +
         '<div class="ag-answer-body ag-markdown' + (message.kind === 'stream' ? ' ag-stream-body' : '') + '"' +
@@ -240,6 +253,23 @@
       return '<div class="ag-answer-title">历史请求未完成</div><p>旧版记录没有保留具体失败原因。问题仍在本地记录中，可重新编辑后手动发送；重试可能产生模型用量。</p>';
     }
     if (message.kind === 'clarification') return '<div class="ag-answer-title">需要补充信息</div><p>' + TA.esc(message.text) + '</p>';
+    if (message.kind === 'draft') {
+      var draft = message.draft;
+      var lead = '<p class="sd-lead">' + TA.esc(message.text || (draft && draft.message) || '') + '</p>';
+      if (!draft || typeof draft.draftId !== 'string') {
+        return '<div class="ag-answer-title">策略草案</div>' + lead;
+      }
+      var newest = latestDrafts && latestDrafts[draft.draftId];
+      if (newest && newest.index !== index) {
+        return '<div class="ag-answer-title">策略草案</div>' + lead +
+          '<div class="sd-history" role="note"><b>这份草案已更新</b><span>已由下方草案 v' +
+          TA.esc(String(newest.version === undefined ? '' : newest.version)) +
+          ' 取代。参数、保存与确认请使用下方最新卡片；旧任务与旧结果仍保留。</span></div>';
+      }
+      return '<div class="ag-answer-title">策略草案</div>' + lead +
+        TA.strategyDraft.cardHtml(draft, index) +
+        '<p class="sd-disclaimer">参数、计算与结果都由本机服务保存；确认前不运行回测，也不产生模型费用。</p>';
+    }
     if (message.kind === 'report') return '<div class="ag-answer-title">模型回答</div>' + reportHtml(message.report, message);
     if (message.kind === 'research') return TA.agentResearch.cardHtml(message.run, index);
     if (message.kind === 'pending') return '<div class="ag-answer-title">请求已提交</div><p>服务已接收请求，等待研究任务返回。接入后可在这里显示步骤与证据。</p>';
@@ -254,12 +284,13 @@
       }).join('') + '</div></div>';
     var messages = recordMessages(record).slice();
     if (busy && (!messages.length || messages[messages.length - 1].kind !== 'stream')) messages.push({ role: 'assistant', kind: 'loading' });
+    var latestDrafts = latestDraftIndexes(messages);
     return '<div class="ag-conversation"><div class="ag-conversation-date">本地研究记录 · ' + TA.esc(record.createdAt) + '</div>' +
       messages.map(function (message, index) {
         if (message.role === 'user') return '<div class="ag-turn ag-turn-user"><div class="ag-user-message">' + TA.esc(message.text) +
           '</div>' + chosenHtml(message.capabilities, message.harnessId, message.modelName, message.executorName, message.skillNames) + '</div>';
         return '<div class="ag-turn ag-turn-assistant"><span class="ag-agent-avatar">研</span><div class="ag-agent-message">' +
-          (message.kind === 'loading' ? '<div class="ag-loading"><i></i><i></i><i></i></div>' : assistantHtml(message, index)) + '</div></div>';
+          (message.kind === 'loading' ? '<div class="ag-loading"><i></i><i></i><i></i></div>' : assistantHtml(message, index, latestDrafts)) + '</div></div>';
       }).join('') + '</div>';
   }
   function modelMenuHtml(selectedModel, effort, options) {
@@ -343,6 +374,7 @@
       var skillModes = {};
       var serverSessions = [];
       var followRun = null;
+      var followBacktest = null;
       var historyMedia = global.matchMedia('(max-width: 960px)');
       function isActive() { return root.isConnected && root.querySelector('#agStage') === stage; }
       function showNotice(info) {
@@ -461,7 +493,8 @@
         modeButton.classList.toggle('active', team);
         input.placeholder = team ? '输入公司名称或股票代码…' : '向投研助手提问，或描述你的投资想法…';
         root.querySelector('#agHarnessLabel').textContent = team ? '完整投研专家团 · TradingAgents 四团队'
-          : (deep ? executor.name + ' · 待接入' : (followRun ? '追问专家团报告' : (data ? '基础问答 · 先查 NeoData 金融数据' : '基础问答 · 模型回答')) +
+          : (deep ? executor.name + ' · 待接入' : (followBacktest ? '追问真实回测结果 · ' + followBacktest.id
+            : (followRun ? '追问专家团报告' : (data ? '基础问答 · 先查 NeoData 金融数据' : '基础问答 · 模型回答'))) +
             (methods.length ? ' · 方法：' + methods.map(function (m) { return m.name; }).join('、') : ''));
       }
       function researchMessages() {
@@ -496,6 +529,154 @@
             pollResearch();
           });
         }, 2500);
+      }
+      var draftTimer = null;
+      function draftMessages() {
+        if (!selected) return [];
+        var messages = recordMessages(selected);
+        var latest = latestDraftIndexes(messages);
+        return messages.filter(function (message, index) {
+          return message.kind === 'draft' && message.draft && message.draft.draftId &&
+            latest[message.draft.draftId] && latest[message.draft.draftId].index === index;
+        });
+      }
+      function readDraftParams(index) {
+        var card = feed.querySelector('[data-sd-card-root="' + index + '"]');
+        if (!card || typeof card.querySelectorAll !== 'function') return null;
+        var params = {};
+        Array.prototype.forEach.call(card.querySelectorAll('[data-sd-field]'), function (input) {
+          var key = input.getAttribute('data-sd-field');
+          if (key && input.value !== '') params[key] = input.value;
+        });
+        return params;
+      }
+      function draftAt(index) {
+        var message = selected && recordMessages(selected)[index];
+        return message && message.kind === 'draft' ? message : null;
+      }
+      function updateDraftCard(index, draft, job) {
+        var message = draftAt(index);
+        if (!message || !draft) return;
+        message.draft = draft;
+        message.text = draft.message || message.text;
+        if (job && job.jobId) message.draft.job = job;
+        saveRecord(selected);
+        renderFeed();
+        pollDrafts();
+      }
+      function pollDrafts() {
+        clearTimeout(draftTimer);
+        if (!selected) return;
+        var record = selected;
+        var pending = draftMessages().filter(function (m) {
+          return m.draft.jobId && (!m.draft.job || !TA.strategyDraft.isTerminal(m.draft.job));
+        });
+        if (!pending.length) return;
+        draftTimer = setTimeout(function () {
+          Promise.all(pending.map(function (m) {
+            return TA.services.call('backtest.job.get', { id: m.draft.jobId }).then(function (data) {
+              if (data && data.job && data.job.jobId === m.draft.jobId) m.draft.job = data.job;
+            }).catch(function () {});
+          })).then(function () {
+            if (!isActive() || selected !== record) return;
+            saveRecord(record);
+            renderFeed();
+            pollDrafts();
+          });
+        }, 1800);
+      }
+      function saveDraft(index, button) {
+        var message = draftAt(index), params = readDraftParams(index), record = selected;
+        if (!message || !params) return;
+        button.disabled = true;
+        TA.services.call('strategy.draft.create', {
+          draftId: message.draft.draftId, sessionId: selected.sessionId || null, params: params,
+          source: message.draft.source && message.draft.source.kind === 'strategy' ? message.draft.source : undefined
+        }).then(function (draft) {
+          if (!isActive() || selected !== record) return;
+          updateDraftCard(index, draft);
+          TA.ui.toast({ title: '草案已保存', desc: '修改参数后需要重新确认，旧任务与旧结果不会被覆盖。', type: 'success' });
+        }).catch(function (error) {
+          button.disabled = false;
+          var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+          showNotice({ title: '草案没有保存', text: typeof detail.message === 'string' && detail.message ? detail.message : '请确认本机服务正在运行。' });
+        });
+      }
+      function confirmDraft(index, button) {
+        var message = draftAt(index), params = readDraftParams(index);
+        if (!message || !params) return;
+        var p = message.draft.params || {}, code = params.code || p.code || '', start = params.start || p.start || '',
+          end = params.end || p.end || '', fast = params.fast || p.fast || '', slow = params.slow || p.slow || '';
+        TA.ui.confirm({
+          title: '确认并创建真实回测？',
+          message: '标的 ' + TA.esc(code) + '，区间 ' + TA.esc(start) + ' ~ ' + TA.esc(end) + '，MA' + TA.esc(fast) + '/' + TA.esc(slow) +
+            ' 交叉。<br><br>确认后会在本机用腾讯财经前复权日线真实计算，并保存任务、报告与 Notebook。' +
+            '取数失败或参数校验不通过会直接报错，不会回退演示数据。',
+          okText: '确认并创建'
+        }).then(function (ok) {
+          if (!ok || !isActive()) return;
+          button.disabled = true;
+          TA.services.call('strategy.draft.confirm', {
+            id: message.draft.draftId, version: message.draft.version, params: params, confirmed: true
+          }).then(function (data) {
+            if (!isActive()) return;
+            updateDraftCard(index, data && data.draft, data && data.job);
+            showNotice(null);
+            if (data && data.reused) TA.ui.toast({ title: '已复用同一确认任务', desc: '相同草案版本重复确认不会创建第二个回测任务。', type: 'info' });
+          }).catch(function (error) {
+            button.disabled = false;
+            var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+            showNotice({ title: '回测任务没有创建', text: typeof detail.message === 'string' && detail.message ? detail.message : '请检查本机服务后重试；当前没有创建任务。' });
+          });
+        });
+      }
+      function reopenDraft(index, button) {
+        var message = draftAt(index);
+        if (!message) return;
+        button.disabled = true;
+        TA.services.call('strategy.draft.create', {
+          draftId: message.draft.draftId, sessionId: selected.sessionId || null,
+          params: message.draft.params || {}, reopen: true
+        }).then(function (draft) {
+          if (!isActive()) return;
+          updateDraftCard(index, draft);
+        }).catch(function (error) {
+          button.disabled = false;
+          var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+          showNotice({ title: '暂时无法修改草案', text: typeof detail.message === 'string' && detail.message ? detail.message : '请稍后重试。' });
+        });
+      }
+      function loadDraftRecord(draftId) {
+        TA.services.call('strategy.draft.get', { id: draftId }).then(function (draft) {
+          if (!isActive() || !draft || !draft.draftId) return;
+          var existing = records().filter(function (item) { return item.draftId === draft.draftId; })[0];
+          if (existing) {
+            // Re-opening the same draft URL must not create a second local history entry.
+            existing.messages = recordMessages(existing).map(function (message) {
+              return message.kind === 'draft' && message.draft && message.draft.draftId === draft.draftId
+                ? Object.assign({}, message, { draft: draft, text: draft.message }) : message;
+            });
+            existing.updatedAtISO = new Date().toISOString();
+            saveRecord(existing);
+            selected = existing; composerParams = { draft: draft.draftId };
+            renderFeed(); renderHistory(); pollDrafts(); return;
+          }
+          var name = draft.source && draft.source.strategyName ? '「' + draft.source.strategyName + '」' : '';
+          var record = { id: TA.uid('draft'), question: '策略草案' + name, intent: '策略验证', status: 'complete',
+            createdAt: new Date().toLocaleString('zh-CN', { hour12: false }), createdAtISO: new Date().toISOString(),
+            sessionId: draft.sessionId || undefined, draftId: draft.draftId, fromStrategyDraft: !draft.sessionId,
+            executor: { type: 'agent', id: 'default-assistant', name: '投研智能助手' },
+            messages: [
+              { role: 'user', text: '把策略' + (name || '草案') + '送回测', capabilities: [], executorName: '投研智能助手' },
+              { role: 'assistant', kind: 'draft', draft: draft, text: draft.message }
+            ] };
+          saveRecord(record);
+          selected = record; composerParams = { draft: draft.draftId };
+          renderFeed(); renderHistory(); pollDrafts();
+        }).catch(function (error) {
+          var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+          showNotice({ title: '无法打开策略草案', text: typeof detail.message === 'string' && detail.message ? detail.message : '请确认本机服务正在运行。' });
+        });
       }
       function resolveAndResearch(question) {
         if (TA.agentResearch.validTicker(question)) { submitResearch(question); return; }
@@ -662,7 +843,10 @@
         var userMessage = { role: 'user', text: question, capabilities: [], harnessId: 'pi',
           executorName: executor.name, modelName: chosenModel ? chosenModel.label : '', clientMessageId: newClientId(),
           skillIds: skills.map(function (skill) { return skill.id; }), contextRunId: followRun ? followRun.id : undefined,
-          skillNames: skills.map(function (skill) { return skill.name; }).concat(followRun ? ['追问报告 · ' + followRun.label] : []) };
+          contextBacktestId: followBacktest ? followBacktest.id : undefined,
+          skillNames: skills.map(function (skill) { return skill.name; })
+            .concat(followRun ? ['追问报告 · ' + followRun.label] : [])
+            .concat(followBacktest ? ['追问回测 · ' + followBacktest.label] : []) };
         ensureRecord(question);
         selected.messages.push(userMessage);
         TA.agentContext.saveDraft(composerParams, '');
@@ -692,6 +876,11 @@
           harnessId: 'pi', mode: 'general'
         };
         if (userMessage.contextRunId) payload.contextRunId = userMessage.contextRunId;
+        if (userMessage.contextBacktestId) payload.contextBacktestId = userMessage.contextBacktestId;
+        // A draft created by 我的策略 is not attached to a conversation yet; send its id
+        // once so the service can attach this session. Chat-created drafts are found by
+        // the service from the parsed parameters instead of hijacking every message.
+        if (record.draftId && record.fromStrategyDraft) payload.draftId = record.draftId;
         var partial = null, framePending = false, finished = false;
         function onDelta(text) {
           if (finished || typeof text !== 'string' || !text) return;
@@ -720,7 +909,14 @@
         }
         TA.services.call('agent.message.send', payload, { onDelta: onDelta }).then(function (result) {
           if (result && result.sessionId) record.sessionId = result.sessionId;
-          if (result && typeof result.clarification === 'string' && result.clarification.trim()) {
+          if (record.fromStrategyDraft) record.fromStrategyDraft = false;
+          if (result && result.strategyDraft && result.strategyDraft.draftId) {
+            finishPartial(false);
+            record.status = 'complete';
+            record.draftId = result.strategyDraft.draftId;
+            record.messages.push({ role: 'assistant', kind: 'draft',
+              draft: result.strategyDraft, text: result.strategyDraft.message });
+          } else if (result && typeof result.clarification === 'string' && result.clarification.trim()) {
             finishPartial(false);
             record.status = 'clarification'; record.clarification = result.clarification;
             record.messages.push({ role: 'assistant', kind: 'clarification', text: result.clarification });
@@ -748,7 +944,7 @@
         }).finally(function () {
           if (!isActive()) return;
           busy = false; resizeInput();
-          if (selected && selected.id === record.id) { renderFeed(); renderHistory(); }
+          if (selected && selected.id === record.id) { renderFeed(); renderHistory(); pollDrafts(); }
         });
       }
       function loadSkills() {
@@ -769,6 +965,10 @@
       function loadServerRecord(sessionId) {
         TA.services.call('agent.session.get', { id: sessionId }).then(function (session) {
           if (!isActive() || !session || !Array.isArray(session.messages)) return;
+          var drafts = {};
+          (Array.isArray(session.strategyDrafts) ? session.strategyDrafts : []).forEach(function (draft) {
+            if (draft && /^sd_[0-9a-f]{12}$/.test(draft.draftId || '')) drafts[draft.draftId] = draft;
+          });
           var record = { id: 'srv-' + sessionId, sessionId: sessionId, question: session.title || '服务端对话', intent: '服务端记录',
             status: 'complete', createdAt: new Date(session.createdAt || Date.now()).toLocaleString('zh-CN', { hour12: false }),
             createdAtISO: session.createdAt, updatedAtISO: session.updatedAt,
@@ -776,13 +976,15 @@
           session.messages.forEach(function (m) {
             if (!m || typeof m.text !== 'string') return;
             if (m.role === 'user') record.messages.push({ role: 'user', text: m.text, capabilities: [], executorName: '投研智能助手' });
-            else if (m.role === 'assistant') record.messages.push({ role: 'assistant', kind: 'report',
+            else if (m.role === 'assistant' && drafts[m.draftId]) {
+              record.messages.push({ role: 'assistant', kind: 'draft', draft: drafts[m.draftId], text: m.text });
+            } else if (m.role === 'assistant') record.messages.push({ role: 'assistant', kind: 'report',
               report: { detail: m.text, sources: Array.isArray(m.sources) ? m.sources : [] }, skillsUsed: m.skillsUsed, toolsUsed: m.toolsUsed });
           });
           if (!record.messages.length) return;
           saveRecord(record);
           selected = record; composerParams = { run: record.id };
-          renderFeed(); renderHistory();
+          renderFeed(); renderHistory(); pollDrafts();
         }).catch(function () { showNotice({ title: '无法读取服务端对话', text: '该记录可能已被删除，请从历史列表重新选择。' }); });
       }
       add.addEventListener('click', function (event) {
@@ -813,7 +1015,7 @@
           pollResearch();
         }).catch(function () { button.disabled = false; });
       });
-      TA.on(stage, 'click', '[data-clear-followup]', function () { followRun = null; renderComposer(); });
+      TA.on(stage, 'click', '[data-clear-followup]', function () { followRun = null; followBacktest = null; renderComposer(); });
       TA.on(stage, 'click', '[data-followup-run]', function (event, button) {
         var id = button.getAttribute('data-followup-run');
         if (busy || !/^run-[0-9a-f]{16}$/.test(id || '')) return;
@@ -821,6 +1023,27 @@
         executor = { type: 'agent', id: 'default-assistant', name: '投研智能助手' };
         loadSkills(); renderComposer(); input.focus();
         showNotice({ title: '已切换为基于报告追问', text: '下一条问题会引用该专家团报告回答，不会重新运行研究；可在输入框的添加菜单中取消引用。' });
+      });
+      TA.on(stage, 'click', '[data-sd-save]', function (event, button) {
+        saveDraft(Number(button.getAttribute('data-sd-save')), button);
+      });
+      TA.on(stage, 'click', '[data-sd-confirm]', function (event, button) {
+        confirmDraft(Number(button.getAttribute('data-sd-confirm')), button);
+      });
+      TA.on(stage, 'click', '[data-sd-edit]', function (event, button) {
+        reopenDraft(Number(button.getAttribute('data-sd-edit')), button);
+      });
+      TA.on(stage, 'click', '[data-followup-backtest]', function (event, button) {
+        var id = button.getAttribute('data-followup-backtest');
+        if (busy || !/^bt_[0-9a-f]{12}$/.test(id || '')) return;
+        if (followBacktest && followBacktest.id === id) {
+          followBacktest = null; showNotice(null); renderComposer(); return;
+        }
+        followBacktest = { id: id, label: (button.getAttribute('data-followup-label') || id).slice(0, 30) };
+        followRun = null;
+        executor = { type: 'agent', id: 'default-assistant', name: '投研智能助手' };
+        loadSkills(); renderComposer(); input.focus();
+        showNotice({ title: '已引用这次真实回测', text: '下一条问题只解释该任务的参数、指标、交易与日志，不会重跑回测，也不会改写程序计算的数值；再点一次按钮可取消。' });
       });
       TA.on(stage, 'click', '[data-pick-ticker]', function (event, button) {
         var code = button.getAttribute('data-pick-ticker');
@@ -929,7 +1152,8 @@
         renderHistory();
       }).catch(function () {});
       if (!selected && typeof params.run === 'string' && /^srv-[\w-]{1,64}$/.test(params.run)) loadServerRecord(params.run.slice(4));
-      renderComposer(); resizeInput(); pollResearch();
+      if (!selected && typeof params.draft === 'string' && /^sd_[0-9a-f]{12}$/.test(params.draft)) loadDraftRecord(params.draft);
+      renderComposer(); resizeInput(); pollResearch(); pollDrafts();
     } };
   };
 

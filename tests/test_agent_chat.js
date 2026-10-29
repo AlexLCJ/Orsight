@@ -42,6 +42,8 @@ function harness(options = {}) {
   const modelRequests = [];
   const catalogRequests = [];
   const research = [];
+  const draftCalls = [];
+  const jobCalls = [];
   const timers = [];
   const confirms = [];
   const extra = [];
@@ -86,7 +88,19 @@ function harness(options = {}) {
     if (name === 'agent.session.list') return Promise.resolve(options.sessions || []);
     if (name === 'agent.session.get') {
       sessionGets.push(payload);
-      return options.session ? Promise.resolve(options.session) : Promise.reject(new Error('missing'));
+      const session = options.session;
+      if (!session) return Promise.reject(new Error('missing'));
+      return Promise.resolve(session.strategyDrafts
+        ? Object.assign({}, session, { strategyDrafts: session.strategyDrafts }) : session);
+    }
+    if (name === 'strategy.draft.get') {
+      return options.draft ? Promise.resolve(options.draft) : Promise.reject({ code: 'HTTP_404', detail: { message: 'missing' } });
+    }
+    if (name === 'strategy.draft.create' || name === 'strategy.draft.confirm') {
+      return new Promise((resolve, reject) => draftCalls.push({ name, payload, resolve, reject }));
+    }
+    if (name === 'backtest.job.get') {
+      return new Promise((resolve, reject) => jobCalls.push({ payload, resolve, reject }));
     }
     if (['agent.capability.match', 'agent.stock.resolve', 'market.entry.setEnabled'].includes(name)) {
       return new Promise((resolve, reject) => extra.push({ name, payload, resolve, reject }));
@@ -96,6 +110,7 @@ function harness(options = {}) {
   }};
   vm.runInContext(read('src/assets/js/core/agent-picker.js'), context);
   vm.runInContext(read('src/assets/js/pages/agent-research.js'), context);
+  vm.runInContext(read('src/assets/js/pages/strategy-draft.js'), context);
   vm.runInContext(read('src/assets/js/pages/agent.js'), context);
 
   function mount(params = {}) {
@@ -130,7 +145,8 @@ function harness(options = {}) {
       },
     };
   }
-  return { mount, stored, requests, modelRequests, catalogRequests, research, timers, confirms, extra, sessionGets, TA };
+  return { mount, stored, requests, modelRequests, catalogRequests, research, draftCalls, jobCalls, timers,
+    confirms, extra, sessionGets, TA };
 }
 
 function answer(detail, sources = [{ title: 'Mock model', type: 'model' }]) {
@@ -840,4 +856,261 @@ test('research cards show disabled analysts, data gaps and an escaped execution 
   assert.match(html, /工具 · get_news&lt;x&gt;/);
   assert.match(html, /data-followup-run/);
   assert.doesNotMatch(app.TA.agentResearch.cardHtml(teamRun('running', 3)), /data-followup-run/);
+});
+
+const DRAFT_ID = 'sd_0123456789ab';
+const JOB_ID = 'bt_abababababab';
+
+function draft(overrides = {}) {
+  return Object.assign({
+    draftId: DRAFT_ID, sessionId: 'review-session', status: 'ready', version: 1,
+    params: { code: '600519', start: '2022-07-01', end: '2023-12-29', fast: 5, slow: 20,
+      capital: 1000000, commissionBps: 3, stampDutyBps: 5, slippageBps: 2 },
+    paramsDigest: 'digest', missing: [], missingLabels: [], unsupported: [], issues: [],
+    defaults: ['capital'], defaultLabels: ['初始资金'], canConfirm: true,
+    rule: { id: 'ma_cross_v1', name: '均线交叉（MA 快/慢）', scope: '单只 A 股、日线、均线交叉' },
+    question: '用 600519 的 MA5/20 回测', source: { kind: 'chat' }, jobId: null, jobVersion: null,
+    confirmation: null, message: '已生成可编辑策略草案。'
+  }, overrides);
+}
+function cardInputs(values) {
+  return Object.keys(values).map(key => ({ getAttribute: () => key, value: String(values[key]) }));
+}
+
+test('a strategy draft card confirms into the existing real backtest and shows its result', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  view.send('用 600519 的 MA5/20 回测 2022-07-01 到 2023-12-29');
+  app.requests[0].resolve(Object.assign(answer('DRAFT_LEAD'), { model: '本机策略草案', strategyDraft: draft() }));
+  await flush();
+  assert.ok(view.feed().includes('data-sd-card'));
+  assert.ok(view.feed().includes('已生成可编辑策略草案'));
+  assert.ok(view.feed().includes('2022-07-01'));
+  assert.ok(view.feed().includes('确认并创建真实回测'));
+
+  const card = { querySelectorAll: () => cardInputs({ code: '600519', start: '2022-07-01', end: '2023-12-29',
+    fast: 5, slow: 20, capital: 1000000, commissionBps: 3, stampDutyBps: 5, slippageBps: 2 }) };
+  view.nodes['#agFeed'].querySelector = () => card;
+  view.root.delegated['[data-sd-confirm]']({}, { getAttribute: () => '1', disabled: false });
+  await flush();
+  assert.equal(app.confirms.length, 1);
+  assert.match(app.confirms[0].message, /600519/);
+  assert.equal(app.draftCalls.length, 1);
+  assert.equal(app.draftCalls[0].name, 'strategy.draft.confirm');
+  assert.equal(app.draftCalls[0].payload.confirmed, true);
+  assert.equal(app.draftCalls[0].payload.version, 1);
+  assert.equal(app.draftCalls[0].payload.params.fast, '5');
+
+  const job = { jobId: JOB_ID, state: 'running', code: '600519',
+    range: { start: '2022-07-01', end: '2023-12-29' }, params: { fast: 5, slow: 20 } };
+  app.draftCalls[0].resolve({ draft: draft({ status: 'confirmed', jobId: JOB_ID, jobVersion: 1,
+    confirmation: { confirmationId: 'cf_0123456789ab' } }), job, reused: false });
+  await flush(); await flush();
+  assert.ok(view.feed().includes('真实回测任务'));
+  assert.ok(view.feed().includes('运行中'));
+  assert.ok(view.feed().includes('页面会自动刷新'));
+  assert.ok(app.timers.length >= 1, 'a running job is polled for its real state');
+
+  app.timers.shift()();
+  await flush(); await flush(); await flush();
+  assert.equal(app.jobCalls.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(app.jobCalls[0].payload)), { id: JOB_ID });
+  app.jobCalls[0].resolve({ job: Object.assign({}, job, { state: 'succeeded',
+    summary: { totalReturn: -0.04, maxDrawdown: 0.12, benchmarkReturn: 0.03, tradeCount: 3,
+      winRate: 0.33, finalEquity: 960000 } }) });
+  await flush(); await flush(); await flush();
+  assert.ok(view.feed().includes('-4.00%'));
+  assert.ok(view.feed().includes('12.00%'));
+  assert.ok(view.feed().includes('#/backtest/report/' + JOB_ID));
+  assert.ok(view.feed().includes('#/backtest/code/' + JOB_ID));
+  assert.ok(view.feed().includes('基于这次结果追问'));
+  assert.equal(app.timers.length, 0, 'polling stops once the task is finished');
+});
+
+test('missing parameters and unsupported rules are explained in place without creating a task', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  view.send('用 600519 的均线回测');
+  app.requests[0].resolve(Object.assign(answer('请补充'),
+    { strategyDraft: draft({ status: 'collecting', version: 2, params: { code: '600519' },
+      missing: ['start', 'end', 'fast', 'slow'], missingLabels: ['开始日期', '结束日期', '快线周期', '慢线周期'],
+      canConfirm: false }) }));
+  await flush();
+  assert.ok(view.feed().includes('还需补充'));
+  assert.ok(view.feed().includes('开始日期'));
+  assert.match(view.feed(), /disabled title="补齐或修正参数后才能确认"/);
+  assert.equal(app.draftCalls.length, 0);
+});
+
+test('an unsupported rule is shown as unsupported, never silently replaced by default MA', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  view.send('用 MACD 金叉回测 600519');
+  app.requests[0].resolve(Object.assign(answer('当前不支持'),
+    { strategyDraft: draft({ status: 'unsupported', unsupported: ['MACD 指标'], canConfirm: false,
+      message: '当前真实回测只支持均线交叉；你的描述里有 MACD 指标。' }) }));
+  await flush();
+  assert.ok(view.feed().includes('这条规则不在当前真实回测范围'));
+  assert.ok(view.feed().includes('MACD 指标'));
+  assert.ok(view.feed().includes('没有把条件悄悄改成默认均线'));
+  assert.equal(app.draftCalls.length, 0);
+});
+
+test('confirmed draft cards and their jobs are restored from the server session after refresh', async () => {
+  const restored = draft({ sessionId: 'sess-srv', status: 'confirmed', version: 2,
+    jobId: JOB_ID, jobVersion: 2, confirmation: { confirmationId: 'cf_0123456789ab' } });
+  const app = harness({ session: { sessionId: 'sess-srv', title: '历史回测', createdAt: '2026-10-29T00:00:00Z',
+    messages: [{ role: 'user', text: '用 600519 的 MA5/20 回测' },
+      { role: 'assistant', text: '已确认这一版本。', draftId: DRAFT_ID }],
+    strategyDrafts: [restored] } });
+  const view = app.mount({ run: 'srv-sess-srv' });
+  await flush(); await flush();
+  assert.ok(view.feed().includes('data-sd-card'));
+  assert.ok(view.feed().includes('已确认'));
+  assert.ok(view.feed().includes(JOB_ID));
+  assert.ok(app.timers.length >= 1, 'a confirmed job without cached state keeps polling');
+  app.timers.shift()();
+  await flush(); await flush(); await flush();
+  assert.equal(app.jobCalls.length, 1);
+  app.jobCalls[0].resolve({ job: { jobId: JOB_ID, state: 'succeeded', code: '600519',
+    range: { start: '2022-07-01', end: '2023-12-29' }, params: {}, summary: { totalReturn: 0.12,
+      maxDrawdown: 0.05, benchmarkReturn: 0.04, tradeCount: 2, winRate: 0.5, finalEquity: 1120000 } } });
+  await flush(); await flush(); await flush();
+  assert.ok(view.feed().includes('12.00%'));
+  assert.ok(view.feed().includes('查看完整报告'));
+});
+
+test('a draft created by 我的策略 opens in the assistant and attaches its conversation', async () => {
+  const app = harness({ draft: draft({ sessionId: null, status: 'collecting', version: 1,
+    params: { fast: 5, slow: 20 }, missing: ['code', 'start', 'end'],
+    missingLabels: ['股票代码', '开始日期', '结束日期'], canConfirm: false,
+    source: { kind: 'strategy', strategyId: 'st_5', strategyName: '均线金叉（MA5/20）' } }) });
+  const view = app.mount({ draft: DRAFT_ID });
+  await flush(); await flush();
+  assert.ok(view.feed().includes('来自我的策略'));
+  assert.ok(view.feed().includes('均线金叉（MA5/20）'));
+
+  view.send('600519，2022-07-01 到 2023-12-29');
+  assert.equal(app.requests.length, 1);
+  assert.equal(app.requests[0].payload.draftId, DRAFT_ID);
+  app.requests[0].resolve(Object.assign(answer('已生成'),
+    { strategyDraft: draft({ status: 'ready', sessionId: 'review-session' }) }));
+  await flush();
+  view.send('再问一个普通问题');
+  assert.equal(app.requests.length, 2);
+  assert.equal(app.requests[1].payload.draftId, undefined,
+    'once the session owns the draft, messages do not need to resend its id');
+});
+
+function cardCount(html) { return (html.match(/data-sd-card-root=/g) || []).length; }
+
+test('a supplemented draft updates to one operable card while keeping the conversation order', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  view.send('帮我回测 600519');
+  app.requests[0].resolve(Object.assign(answer('缺参说明'), { strategyDraft: draft({
+    status: 'collecting', version: 1, params: { code: '600519' }, canConfirm: false,
+    missing: ['start', 'end', 'fast', 'slow'],
+    missingLabels: ['开始日期', '结束日期', '快线周期', '慢线周期'],
+    message: '还需要补充区间和均线周期。'
+  }) }));
+  await flush();
+  assert.equal(cardCount(view.feed()), 1);
+
+  view.send('2022-07-01 到 2023-12-29，MA5/20');
+  assert.equal(app.requests.length, 2);
+  app.requests[1].resolve(Object.assign(answer('已更新'), { strategyDraft: draft({
+    status: 'ready', version: 2,
+    message: '已生成可编辑策略草案：标的 600519，区间 2022-07-01 ~ 2023-12-29，MA5/20 交叉。'
+  }) }));
+  await flush();
+
+  const feed = view.feed();
+  assert.equal(cardCount(feed), 1, 'only the current version may stay operable');
+  assert.equal((feed.match(/data-sd-save=/g) || []).length, 1);
+  assert.equal((feed.match(/data-sd-field=/g) || []).length, 9, 'the old form must not remain editable');
+  assert.ok(feed.includes('已由下方草案 v2 取代'));
+  assert.ok(feed.includes('还需要补充区间和均线周期'), 'the earlier reply text stays in the conversation');
+  const noteAt = feed.indexOf('已由下方草案 v2 取代');
+  const supplementAt = feed.indexOf('2022-07-01 到 2023-12-29，MA5/20');
+  const cardAt = feed.indexOf('data-sd-card-root');
+  assert.ok(noteAt >= 0 && noteAt < supplementAt && supplementAt < cardAt,
+    'history note, supplement message and current card keep their order');
+
+  // Confirmation always binds the current version, not the superseded one.
+  const card = { querySelectorAll: () => cardInputs({ code: '600519', start: '2022-07-01', end: '2023-12-29',
+    fast: 5, slow: 20, capital: 1000000, commissionBps: 3, stampDutyBps: 5, slippageBps: 2 }) };
+  view.nodes['#agFeed'].querySelector = () => card;
+  view.root.delegated['[data-sd-confirm]']({}, { getAttribute: () => '3', disabled: false });
+  await flush();
+  assert.equal(app.draftCalls.length, 1);
+  assert.equal(app.draftCalls[0].name, 'strategy.draft.confirm');
+  assert.equal(app.draftCalls[0].payload.version, 2);
+});
+
+test('different draft ids in the same conversation keep their own cards', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  view.send('第一个草案');
+  app.requests[0].resolve(Object.assign(answer('A'), { strategyDraft: draft({
+    draftId: 'sd_0123456789ab', message: '草案 A' }) }));
+  await flush();
+  view.send('另一个策略');
+  app.requests[1].resolve(Object.assign(answer('B'), { strategyDraft: draft({
+    draftId: 'sd_abcdefabcdef', params: { code: '000001', start: '2021-01-01', end: '2023-12-29', fast: 10, slow: 30 },
+    message: '草案 B' }) }));
+  await flush();
+  const feed = view.feed();
+  assert.equal(cardCount(feed), 2, 'a different draft must not replace the earlier one');
+  assert.ok(feed.includes('data-sd-draft="sd_0123456789ab"'));
+  assert.ok(feed.includes('data-sd-draft="sd_abcdefabcdef"'));
+  assert.doesNotMatch(feed, /已由下方草案/);
+  assert.equal((feed.match(/data-sd-save=/g) || []).length, 2);
+});
+
+test('refreshing a server conversation keeps one current card and marks the earlier one as updated', async () => {
+  const app = harness({ session: { sessionId: 'sess-srv', title: '缺参补充', createdAt: '2026-10-29T00:00:00Z',
+    messages: [
+      { role: 'user', text: '帮我回测 600519' },
+      { role: 'assistant', text: '还需要补充区间和均线周期。', draftId: DRAFT_ID },
+      { role: 'user', text: '2022-07-01 到 2023-12-29，MA5/20' },
+      { role: 'assistant', text: '已生成可编辑策略草案。', draftId: DRAFT_ID }
+    ],
+    strategyDrafts: [draft({ sessionId: 'sess-srv', version: 2 })] } });
+  const view = app.mount({ run: 'srv-sess-srv' });
+  await flush(); await flush();
+  const feed = view.feed();
+  assert.equal(cardCount(feed), 1, 'refresh must not duplicate the operable card');
+  assert.equal((feed.match(/data-sd-field=/g) || []).length, 9);
+  assert.equal((feed.match(/data-sd-save=/g) || []).length, 1);
+  assert.ok(feed.includes('已由下方草案 v2 取代'));
+  assert.ok(feed.includes('还需要补充区间和均线周期'));
+  assert.ok(feed.includes('已生成可编辑策略草案'));
+  assert.ok(feed.indexOf('还需要补充区间和均线周期') < feed.indexOf('data-sd-card-root'));
+  assert.ok(feed.includes('value="2022-07-01"'), 'the current card shows the latest parameters');
+});
+
+test('a locally stored conversation with an old draft snapshot also renders only the current card', async () => {
+  const app = harness({ stored: { agentResearchRuns: [{
+    id: 'local-draft', question: '帮我回测 600519', status: 'complete', createdAt: '2026-10-29',
+    messages: [
+      { role: 'user', text: '帮我回测 600519' },
+      { role: 'assistant', kind: 'draft', text: '还需要补充参数。',
+        draft: draft({ status: 'collecting', version: 1, params: { code: '600519' }, canConfirm: false,
+          missing: ['start', 'end', 'fast', 'slow'], missingLabels: ['开始日期', '结束日期', '快线周期', '慢线周期'] }) },
+      { role: 'user', text: '2022-07-01 到 2023-12-29，MA5/20' },
+      { role: 'assistant', kind: 'draft', text: '已生成可编辑策略草案。', draft: draft({ version: 2 }) }
+    ]
+  }] } });
+  const view = app.mount({ run: 'local-draft' });
+  await flush();
+  const html = view.page.html;
+  assert.equal(cardCount(html), 1);
+  assert.equal((html.match(/data-sd-field=/g) || []).length, 9);
+  assert.ok(html.includes('已由下方草案 v2 取代'));
 });
