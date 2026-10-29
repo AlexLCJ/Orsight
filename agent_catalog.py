@@ -17,7 +17,7 @@ SETTINGS_FILE = Path(__file__).resolve().parent / ".cache" / "agent_capabilities
 EXECUTORS = {"neodata", "method"}
 KINDS = ("teams", "agents", "skills", "mcp", "tools")
 STATUSES = {
-    "unadapted": "待接入", "unconfigured": "未配置", "available": "可提交", "pending_review": "待审核",
+    "unadapted": "待接入", "unconfigured": "未配置", "available": "可使用", "pending_review": "待审核",
     "disabled": "已停用", "incompatible": "不兼容", "error": "服务未连接", "in_team": "随专家团运行",
 }
 FULL_TEAM = "full-research"

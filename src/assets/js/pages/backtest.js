@@ -31,7 +31,9 @@
   function getBacktest(id) {
     var list = TA.store.backtests();
     for (var i = 0; i < list.length; i++) { if (list[i].id === id) return list[i]; }
-    return TA.mock.backtest(id);
+    // Only the legacy bt_1~bt_5 demo ids may fall back to Mock data; a real job id
+    // must never be rendered with fabricated metrics.
+    return /^bt_[1-5]$/.test(String(id)) ? TA.mock.backtest(id) : null;
   }
 
   function dirClass(v) { return Number(v) > 0 ? 'up' : (Number(v) < 0 ? 'down' : 'flat'); }
@@ -60,128 +62,108 @@
   /* ==========================================================
      4.1 我的回测（列表）
      ========================================================== */
+  /* ==========================================================
+     4.1 我的回测（真实任务来自 Python 服务；旧 Demo 单独隔离）
+     ========================================================== */
+  var JOB_STATE = { queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败', cancelled: '已取消' };
+  function jobTag(state) {
+    if (state === 'succeeded') return '<span class="tag green">已完成</span>';
+    if (state === 'running') return '<span class="tag warn">运行中</span>';
+    if (state === 'queued') return '<span class="tag gray">排队中</span>';
+    if (state === 'cancelled') return '<span class="tag gray">已取消</span>';
+    return '<span class="tag red">失败</span>';
+  }
+  function rate(v, digits) { return (Number(v) * 100).toFixed(digits === undefined ? 2 : digits) + '%'; }
+  function money(v) { return '¥' + Number(v || 0).toLocaleString('zh-CN', { maximumFractionDigits: 0 }); }
+  function shortTime(value) { return String(value || '').replace('T', ' ').slice(0, 16); }
+
+  function jobRow(job) {
+    var summary = job.summary || null;
+    var total = summary ? '<span class="' + dirClass(summary.totalReturn) + '">' + rate(summary.totalReturn) + '</span>' : '—';
+    var params = job.params || {};
+    return '<tr>' +
+      '<td>' + jobTag(job.state) + '</td>' +
+      '<td><b>' + TA.esc(job.code || '') + '</b><div class="text-xs muted">' + TA.esc(params.strategy || 'ma_cross_v1') +
+        ' · MA' + TA.esc(String(params.fast)) + '/' + TA.esc(String(params.slow)) + '</div></td>' +
+      '<td class="text-sm">' + TA.esc((job.range || {}).start || '') + ' ~ ' + TA.esc((job.range || {}).end || '') + '</td>' +
+      '<td class="num">' + total + '</td>' +
+      '<td class="num">' + (summary ? rate(summary.maxDrawdown) : '—') + '</td>' +
+      '<td class="num">' + (summary ? summary.tradeCount : '—') + '</td>' +
+      '<td class="text-xs muted">' + TA.esc(shortTime(job.createdAt)) + '</td>' +
+      '<td class="num"><a href="#/backtest/report/' + job.jobId + '">报告</a> · <a href="#/backtest/code/' + job.jobId + '">代码</a></td>' +
+    '</tr>';
+  }
+
+  function demoRow(b) {
+    var metrics = b.metrics || {};
+    return '<tr>' +
+      '<td><span class="tag gray">演示</span></td>' +
+      '<td><b>' + TA.esc(b.name) + '</b><div class="text-xs muted">合成数据 · 非真实回测</div></td>' +
+      '<td class="text-sm">' + TA.esc(b.range || '') + '</td>' +
+      '<td class="num">' + pct(metrics.total) + '</td>' +
+      '<td class="num">' + (metrics.mdd === undefined ? '—' : metrics.mdd.toFixed(1) + '%') + '</td>' +
+      '<td class="num">' + ((b.trades && b.trades.length) || 0) + '</td>' +
+      '<td class="text-xs muted">' + TA.esc(b.created || '') + '</td>' +
+      '<td class="num"><a href="#/backtest/report/' + b.id + '">演示报告</a></td>' +
+    '</tr>';
+  }
+
+  function jobTable(rows, emptyText) {
+    if (!rows.length) return '<div class="tbl-empty">' + TA.esc(emptyText) + '</div>';
+    return '<div class="table-wrap"><table class="tbl"><thead><tr>' +
+      '<th>状态</th><th>标的 / 规则</th><th>区间</th><th>总收益</th><th>最大回撤</th><th>交易</th><th>创建</th><th>操作</th>' +
+      '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
+  }
+
   P.backtestList = function () {
-    var list = TA.store.backtests();
-    // 初始化运行中进度
-    list.forEach(function (b) {
-      if (b.status === 'running' && runningProgress[b.id] === undefined) {
-        runningProgress[b.id] = Math.random() * 40 + 20;
-      }
-    });
-
-    var html =
-      '<div class="crumbs"><a href="#/backtest">回测</a><span class="sep">/</span><span>我的回测</span></div>' +
-      '<div class="page-head"><div class="ph-left">' +
-        '<div class="page-title">我的回测</div>' +
-        '<div class="page-sub">把想法变成「带可信度体检」的历史验证 · 运行中的任务会自动推进</div>' +
-      '</div><div class="page-actions">' +
-        '<button class="btn btn-default" id="goCompare">' + TA.icon('gitBranch') + '策略对比</button>' +
-        '<button class="btn btn-primary" id="goNew">' + TA.icon('plus') + '新建回测</button>' +
-      '</div></div>';
-
-    if (!list.length) {
-      html += TA.ui.empty({
-        icon: 'barChart', title: '还没有回测记录',
-        desc: '选择一个策略，配置股票池与时间区间，几分钟就能看到它在历史上的表现。',
-        action: '<button class="btn btn-primary" id="emptyNew">创建第一个回测</button>'
-      });
-      return {
-        html: html,
-        mount: function (root) {
-          TA.on(root, 'click', '#goNew,#emptyNew', function () { TA.router.go('/backtest/new'); });
-          TA.on(root, 'click', '#goCompare', function () { TA.router.go('/backtest/compare'); });
-        }
-      };
-    }
-
-    html += '<div class="table-wrap"><table class="tbl"><thead><tr>' +
-      '<th>名称</th><th>状态</th><th>策略</th><th>区间</th><th class="num">总收益</th>' +
-      '<th class="num">年化</th><th class="num">最大回撤</th><th class="num">夏普</th>' +
-      '<th>创建时间</th><th></th>' +
-      '</tr></thead><tbody>' +
-      list.map(rowHtml).join('') +
-      '</tbody></table></div>';
-
-    html += '<div class="notice mt16"><span class="n-icon">' + TA.icon('info') + '</span>' +
-      '<div>回测结果来自历史数据，<b>不代表未来收益</b>。正式参考前，务必先看「可信度体检」——它专门提示「这个结果可能只是运气」。</div></div>';
-
+    var demos = TA.mock.backtests();
     return {
-      html: html,
+      html:
+        '<div class="crumbs"><a href="#/backtest">回测</a></div>' +
+        '<div class="page-head"><div class="ph-left">' +
+          '<div class="page-title">我的回测</div>' +
+          '<div class="page-sub">真实任务由本机 Python 服务计算；页面只展示服务端保存的结果</div>' +
+        '</div><div class="page-actions">' +
+          '<a class="btn btn-default" href="#/backtest/compare">策略对比</a>' +
+          '<a class="btn btn-primary" href="#/backtest/new" id="goNew">' + TA.icon('plus') + '新建回测</a>' +
+        '</div></div>' +
+        '<div class="card mb16"><div class="card-head"><span class="ct">真实回测任务</span>' +
+          '<span class="ch-hint">数据源：腾讯财经前复权日线 · 失败不会回退演示数据</span></div>' +
+          '<div class="card-body flush" id="btJobsHost"><div class="tbl-empty">正在读取本机回测任务…</div></div></div>' +
+        '<div class="card"><div class="card-head"><span class="ct">演示数据 · 合成</span>' +
+          '<span class="ch-hint">旧版界面示例，非真实计算，不能与真实报告混用</span></div>' +
+          '<div class="card-body flush">' + jobTable(demos.map(demoRow), '暂无演示数据') + '</div></div>',
       mount: function (root) {
-        function tick() {
-          var changed = false;
-          var ls = TA.store.backtests();
-          ls.forEach(function (b) {
-            if (b.status !== 'running') return;
-            if (runningProgress[b.id] === undefined) runningProgress[b.id] = Math.random() * 40 + 20;
-            runningProgress[b.id] = Math.min(100, runningProgress[b.id] + (Math.random() * 12 + 5));
-            var bar = TA.$('#prog_' + b.id);
-            if (bar) { bar.style.width = runningProgress[b.id].toFixed(0) + '%'; }
-            var txt = TA.$('#progtxt_' + b.id);
-            if (txt) { txt.textContent = runningProgress[b.id].toFixed(0) + '%'; }
-            if (runningProgress[b.id] >= 100) {
-              b.status = 'done';
-              delete runningProgress[b.id];
-              changed = true;
-              TA.ui.toast({ title: '回测完成：' + b.name, type: 'success' });
-            }
-          });
-          if (changed) { TA.store.saveBacktests(ls); TA.router.reload(); }
+        var host = root.querySelector('#btJobsHost');
+        var disposed = function () { return !root.isConnected || !host || !host.isConnected; };
+        var timer = null;
+        function stop() { if (timer) { clearTimeout(timer); timer = null; } }
+        function render(jobs) {
+          if (disposed()) return;
+          host.innerHTML = jobTable(jobs.map(jobRow), '还没有真实回测任务。点右上角“新建回测”提交第一项。');
+          var running = jobs.some(function (job) { return job.state === 'queued' || job.state === 'running'; });
+          stop();
+          if (running) timer = setTimeout(load, 1500);
         }
-
-        TA.on(root, 'click', '[data-act]', function (e, t) {
-          var id = t.getAttribute('data-id'), act = t.getAttribute('data-act');
-          if (act === 'report') { TA.router.go('/backtest/report/' + id); }
-          else if (act === 'code') { TA.router.go('/backtest/code/' + encodeURIComponent(id)); }
-          else if (act === 'compare') { TA.router.go('/backtest/compare?ids=' + id); }
-          else if (act === 'del') {
-            TA.ui.confirm({
-              title: '删除回测', danger: true, okText: '删除',
-              message: '删除后该回测报告与可信度体检将不可恢复。'
-            }).then(function (ok) {
-              if (!ok) return;
-              TA.store.saveBacktests(TA.store.backtests().filter(function (x) { return x.id !== id; }));
-              TA.router.reload();
-              TA.ui.toast({ title: '已删除', type: 'success' });
-            });
-          }
-        });
-
-        TA.on(root, 'click', '#goNew', function () { TA.router.go('/backtest/new'); });
-        TA.on(root, 'click', '#goCompare', function () { TA.router.go('/backtest/compare'); });
-
-        if (!listTimer) { listTimer = setInterval(tick, 800); }
+        function failure(error) {
+          if (disposed()) return;
+          stop();
+          host.innerHTML = '<div class="notice danger" style="margin:12px"><span class="n-icon">' + TA.icon('alert') +
+            '</span><div>本机回测服务不可用：' + TA.esc(error.message || '未知错误') +
+            ' <button class="btn btn-ghost btn-sm" id="btRetry">重试</button></div></div>';
+          var retry = root.querySelector('#btRetry');
+          if (retry) retry.addEventListener('click', load);
+        }
+        function load() {
+          stop();
+          if (disposed()) return;
+          TA.services.call('backtest.job.list', { limit: 50 }).then(function (data) {
+            render((data && data.jobs) || []);
+          }).catch(failure);
+        }
+        load();
       }
     };
-
-    function rowHtml(b) {
-      var m = b.metrics || {};
-      var st = '<div class="row gap8">' + statusTag(b.status) +
-        (b.status === 'running'
-          ? '<span class="text-xs muted" id="progtxt_' + b.id + '">' + (runningProgress[b.id] || 0).toFixed(0) + '%</span>'
-          : '') + '</div>';
-      if (b.status === 'running') {
-        st += '<div class="progress sm mt8"><div class="bar warn" id="prog_' + b.id + '" style="width:' + (runningProgress[b.id] || 0) + '%"></div></div>';
-      }
-      return '<tr data-id="' + b.id + '">' +
-        '<td><div class="bold text-sm">' + TA.esc(b.name) + '</div>' +
-          (b.strategyName ? '<div class="text-xs muted-2 mt4">' + TA.esc(b.strategyName) + '</div>' : '') + '</td>' +
-        '<td>' + st + '</td>' +
-        '<td class="muted">' + TA.esc(b.pool || '—') + '</td>' +
-        '<td class="muted mono text-xs">' + TA.esc(b.range || '—') + '</td>' +
-        '<td class="num ' + dirClass(m.total) + '">' + pct(m.total) + '</td>' +
-        '<td class="num ' + dirClass(m.annual) + '">' + pct(m.annual) + '</td>' +
-        '<td class="num down">' + (m.mdd != null ? m.mdd.toFixed(1) + '%' : '—') + '</td>' +
-        '<td class="num ' + dirClass(m.sharpe) + '">' + (m.sharpe != null ? m.sharpe.toFixed(2) : '—') + '</td>' +
-        '<td class="muted text-xs">' + TA.esc(b.created || '—') + '</td>' +
-        '<td><div class="row-actions bt-row-actions">' +
-          '<button class="btn btn-default btn-sm" data-act="code" data-id="' + b.id + '">代码查看</button>' +
-          '<button class="btn btn-soft btn-sm" data-act="report" data-id="' + b.id + '">报告</button>' +
-          '<button class="btn btn-ghost btn-sm" data-act="compare" data-id="' + b.id + '">对比</button>' +
-          '<button class="btn btn-ghost btn-sm btn-icon" data-act="del" data-id="' + b.id + '">' + TA.svg('trash') + '</button>' +
-        '</div></td>' +
-      '</tr>';
-    }
   };
 
   /* ==========================================================
@@ -190,481 +172,463 @@
   var FEE_DEFAULT = { commission: 2.5, stamp: 1, slippage: 0.1 };   // 万分之 / 千分之 / %
   var newState = null;
 
+  /* ==========================================================
+     4.2 新建回测（真实任务，有限 schema：单标的日线均线交叉）
+     ========================================================== */
+  var MA_RULE = 'ma_cross_v1';
+
+  function newClientId() {
+    return 'btq-' + Date.now().toString(36) + '-' + Math.random().toString(16).slice(2, 10);
+  }
+
+  function queueBody() {
+    return '<div class="bt-queue">' +
+      '<div class="tl-item" id="btQ1"><div class="tl-t">已创建任务</div><div class="tl-d" id="btQ1d">等待服务确认…</div></div>' +
+      '<div class="tl-item" id="btQ2"><div class="tl-t">取数与计算</div><div class="tl-d" id="btQ2d">腾讯财经前复权日线 → 本地确定性引擎</div></div>' +
+      '<div class="tl-item" id="btQ3"><div class="tl-t">保存结果与 Notebook</div><div class="tl-d" id="btQ3d">结果、净值、交易与日志写入本机</div></div>' +
+      '<div class="notice" id="btQNotice" hidden></div>' +
+      '<div class="row gap8" style="justify-content:flex-end;margin-top:12px">' +
+        '<button class="btn btn-default" id="btQCancel">取消任务</button>' +
+        '<button class="btn btn-default" id="btQClose">关闭</button></div></div>';
+  }
+
   P.backtestNew = function () {
-    var q = parseHashQuery();
-    var strategies = TA.store.strategies();
-    var POOLS = ['全市场', '沪深300', '中证500', '中证800', '创业板', '自选清单'];
-    newState = {
-      strategyId: (q.strategy && findStrat(strategies, q.strategy)) ? q.strategy : (strategies[0] && strategies[0].id),
-      pool: '沪深300',
-      dateStart: rangeFromYears(3).start,
-      dateEnd: rangeFromYears(3).end,
-      capital: 1000000,
-      freq: '日',
-      hold: 10,
-      fee: { commission: FEE_DEFAULT.commission, stamp: FEE_DEFAULT.stamp, slippage: FEE_DEFAULT.slippage }
-    };
-
-    var stratOpts = strategies.map(function (s) {
-      return '<option value="' + s.id + '"' + (s.id === newState.strategyId ? ' selected' : '') + '>' + TA.esc(s.name) + '</option>';
-    }).join('') + '<option value="__new">从选股条件新建…</option>';
-
-    var poolOpts = POOLS.map(function (p) {
-      return '<option' + (p === newState.pool ? ' selected' : '') + '>' + p + '</option>';
-    }).join('');
-
+    var today = new Date(), from = new Date();
+    from.setFullYear(today.getFullYear() - 2);
     var html =
       '<div class="crumbs"><a href="#/backtest">回测</a><span class="sep">/</span><span>新建回测</span></div>' +
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">新建回测</div>' +
-        '<div class="page-sub">选策略、选股票池、设区间，全程点选 · 不用写代码</div>' +
-      '</div><div class="page-actions">' +
-        '<a class="btn btn-default" href="#/backtest">取消</a>' +
-      '</div></div>';
-
-    html += '<div class="editor-layout">' +
-      '<div>' +
-        '<div class="card mb16"><div class="card-head"><span class="ct">基本配置</span></div><div class="card-body">' +
+        '<div class="page-sub">首版只支持一个固定规则：单只 A 股日线均线交叉，参数可调，代码不可任意执行</div>' +
+      '</div><div class="page-actions"><a class="btn btn-default" href="#/backtest">取消</a></div></div>' +
+      '<div class="editor-layout"><div>' +
+        '<div class="card mb16"><div class="card-head"><span class="ct">标的与区间</span></div><div class="card-body">' +
           '<div class="row gap12 wrap">' +
-            '<div style="flex:2;min-width:220px"><div class="field-label">策略来源 <span class="req">*</span></div>' +
-              '<select class="select" id="strategySrc">' + stratOpts + '</select></div>' +
-            '<div style="flex:1;min-width:160px"><div class="field-label">股票池 <span class="req">*</span></div>' +
-              '<select class="select" id="pool">' + poolOpts + '</select></div>' +
-          '</div>' +
-
-          '<div class="field" id="fDate"><div class="field-label">回测区间 <span class="req">*</span></div>' +
-            '<div class="row gap8 wrap">' +
-              '<input class="input" id="dateStart" type="date" value="' + newState.dateStart + '" style="width:160px">' +
-              '<span class="text-muted">~</span>' +
-              '<input class="input" id="dateEnd" type="date" value="' + newState.dateEnd + '" style="width:160px">' +
-              '<span class="chip-wrap" style="margin-left:4px">' +
-                '<span class="chip" data-range="1">近 1 年</span>' +
-                '<span class="chip" data-range="3">近 3 年</span>' +
-                '<span class="chip" data-range="5">近 5 年</span>' +
-              '</span>' +
-            '</div>' +
-            '<div class="field-error">请填写完整的起止日期，且结束日期需晚于开始日期</div></div>' +
-
-          '<div class="row gap12 wrap" style="margin-top:4px">' +
-            '<div style="flex:1;min-width:220px"><div class="field-label" id="fCapital">初始资金 <span class="req">*</span></div>' +
-              '<div class="input-affix prefix"><span class="affix">¥</span>' +
-                '<input class="input" id="capital" type="number" min="10000" step="10000" value="' + newState.capital + '"></div>' +
-              '<div class="field-error">请输入大于 0 的初始资金</div></div>' +
-            '<div style="flex:1;min-width:160px"><div class="field-label">调仓频率</div>' +
-              '<div class="segmented" id="freqSeg">' +
-                ['日', '周', '月'].map(function (f) {
-                  return '<button class="' + (f === newState.freq ? 'active' : '') + '" data-f="' + f + '">' + f + '</button>';
-                }).join('') + '</div></div>' +
-            '<div style="flex:1;min-width:160px"><div class="field-label">最大持仓数</div>' +
-              '<div class="stepper" id="holdStep">' +
-                '<button data-step="-1">' + TA.svg('minus') + '</button>' +
-                '<input id="holdCount" value="' + newState.hold + '" readonly>' +
-                '<button data-step="1">' + TA.svg('plus') + '</button></div>' +
-              '<div class="field-hint">范围 1 ~ 50 只</div></div>' +
-          '</div>' +
-        '</div></div>' +
-
-        '<div class="card mb16"><div class="card-head"><span class="ct">手续费与滑点</span>' +
-          '<span class="spacer"></span>' +
-          '<button class="btn btn-ghost btn-sm" id="advToggle">' + TA.icon('sliders') + '高级设置</button>' +
-          '</div><div class="card-body">' +
-          '<div class="row gap12 wrap" style="margin-bottom:10px">' +
-            '<span class="tag gray">佣金 万' + FEE_DEFAULT.commission + '</span>' +
-            '<span class="tag gray">印花税 千' + FEE_DEFAULT.stamp + '</span>' +
-            '<span class="tag gray">滑点 ' + FEE_DEFAULT.slippage + '%</span>' +
-          '</div>' +
-          '<div id="advBox" style="display:none">' +
-            '<div class="row gap12 wrap">' +
-              '<div style="flex:1;min-width:140px"><div class="field-label">佣金（万分之）</div>' +
-                '<input class="input" id="commission" type="number" step="0.1" value="' + FEE_DEFAULT.commission + '"></div>' +
-              '<div style="flex:1;min-width:140px"><div class="field-label">印花税（千分之）</div>' +
-                '<input class="input" id="stamp" type="number" step="0.1" value="' + FEE_DEFAULT.stamp + '"></div>' +
-              '<div style="flex:1;min-width:140px"><div class="field-label">滑点（%）</div>' +
-                '<input class="input" id="slippage" type="number" step="0.01" value="' + FEE_DEFAULT.slippage + '"></div>' +
-            '</div>' +
-            '<button class="btn btn-soft btn-sm mt12" id="resetFee">' + TA.icon('refresh') + '恢复默认</button>' +
-          '</div>' +
-        '</div></div>' +
-
-        '<div class="notice"><span class="n-icon">' + TA.icon('info') + '</span>' +
-          '<div>本回测为<b>本地模拟引擎</b>演示，撮合与手续费均为估算，<b>不构成投资建议</b>。</div></div>' +
-
-        '<div class="sticky-actions">' +
-          '<span class="muted text-sm">' + TA.icon('clock') + ' 预计消耗 3 分钟算力</span>' +
-          '<span class="spacer"></span>' +
-          '<button class="btn btn-primary" id="startBtn">' + TA.icon('play') + '开始回测</button>' +
-        '</div>' +
+            '<div style="flex:1;min-width:200px"><div class="field-label">股票代码 <span class="req">*</span></div>' +
+              '<input class="input" id="btCode" inputmode="numeric" maxlength="6" value="600519" placeholder="例如 600519">' +
+              '<div class="field-error">请输入六位沪深京 A 股代码</div></div>' +
+            '<div style="flex:2;min-width:260px" class="field" id="fDate"><div class="field-label">回测区间 <span class="req">*</span></div>' +
+              '<div class="row gap8 wrap"><input class="input" id="dateStart" type="date" value="' + fmt.date(from) + '" style="width:160px">' +
+              '<span class="text-muted">~</span><input class="input" id="dateEnd" type="date" value="' + fmt.date(today) + '" style="width:160px">' +
+              '<span class="chip-wrap"><span class="chip" data-range="1">近 1 年</span><span class="chip" data-range="3">近 3 年</span></span></div>' +
+              '<div class="field-error">请填写完整日期，且结束日期晚于开始日期</div></div>' +
+          '</div></div></div>' +
+        '<div class="card mb16"><div class="card-head"><span class="ct">规则与资金</span>' +
+          '<span class="ch-hint">信号收盘确认，下一交易日开盘成交；整手 100 股</span></div><div class="card-body">' +
+          '<div class="row gap12 wrap">' +
+            '<div style="flex:1;min-width:140px"><div class="field-label">快线 MA</div><input class="input" id="fast" type="number" min="2" max="120" value="5"></div>' +
+            '<div style="flex:1;min-width:140px"><div class="field-label">慢线 MA</div><input class="input" id="slow" type="number" min="3" max="250" value="20"></div>' +
+            '<div style="flex:1;min-width:180px"><div class="field-label">初始资金 <span class="req">*</span></div>' +
+              '<div class="input-affix prefix"><span class="affix">¥</span><input class="input" id="capital" type="number" min="1000" step="1000" value="1000000"></div>' +
+              '<div class="field-error">初始资金至少 1,000 元</div></div>' +
+          '</div></div></div>' +
+        '<div class="card mb16"><div class="card-head"><span class="ct">费用与滑点</span></div><div class="card-body">' +
+          '<div class="row gap12 wrap">' +
+            '<div style="flex:1;min-width:140px"><div class="field-label">佣金（bp，每边最低 5 元）</div><input class="input" id="commissionBps" type="number" min="0" max="100" step="0.5" value="3"></div>' +
+            '<div style="flex:1;min-width:140px"><div class="field-label">印花税（bp，仅卖出）</div><input class="input" id="stampDutyBps" type="number" min="0" max="100" step="0.5" value="5"></div>' +
+            '<div style="flex:1;min-width:140px"><div class="field-label">滑点（bp，双边）</div><input class="input" id="slippageBps" type="number" min="0" max="100" step="0.5" value="2"></div>' +
+          '</div></div></div>' +
+        '<div class="card mb16"><div class="card-head"><span class="ct">数据范围</span>' +
+          '<span class="ch-hint">只使用日线快照里真实存在的字段；不在列表里的字段不要引用</span></div>' +
+          '<div class="card-body" id="btDataScope"><div class="muted text-sm">正在读取数据范围…</div></div></div>' +
+        '<div class="notice"><span class="n-icon">' + TA.icon('info') + '</span><div>' +
+          '数据来自腾讯财经<b>前复权日线</b>；取数或校验失败会直接标记任务失败，<b>不会</b>回退演示数据。' +
+          '未建模涨跌停、停牌与除权除息；结果不构成投资建议。</div></div>' +
+        '<div class="sticky-actions"><span class="muted text-sm">' + TA.icon('clock') + ' 本机计算，通常几秒完成</span>' +
+          '<span class="spacer"></span><button class="btn btn-primary" id="startBtn">' + TA.icon('play') + '开始回测</button></div>' +
       '</div>' +
-
-      '<div class="preview-panel">' +
-        '<div class="pp-head"><div class="ct">配置摘要</div>' +
-          '<div class="text-xs muted mt8" id="btSummary">—</div></div>' +
+      '<div class="preview-panel"><div class="pp-head"><div class="ct">配置摘要</div><div class="text-xs muted mt8" id="btSummary">—</div></div>' +
         '<div class="pp-body" id="btSummaryBody"></div>' +
         '<div class="card-foot col" style="align-items:stretch;gap:8px">' +
           '<button class="btn btn-primary btn-block" id="startBtn2">' + TA.icon('play') + '开始回测</button>' +
           '<button class="btn btn-default btn-block" id="resetAll">' + TA.icon('refresh') + '重置配置</button>' +
-        '</div>' +
-      '</div>' +
-    '</div>';
+        '</div></div></div>';
 
     return {
       html: html,
       mount: function (root) {
-        function stratName() {
-          var id = TA.$('#strategySrc').value;
-          if (id === '__new') return '从选股条件新建';
-          var s = findStrat(TA.store.strategies(), id);
-          return s ? s.name : '—';
-        }
-        function updateSummary() {
-          newState.pool = TA.$('#pool').value;
-          newState.capital = parseFloat(TA.$('#capital').value) || 0;
-          newState.dateStart = TA.$('#dateStart').value;
-          newState.dateEnd = TA.$('#dateEnd').value;
-          var fee = newState.fee;
-          TA.$('#btSummary').innerHTML = '共 ' + (newState.hold) + ' 只持仓 · ' + newState.freq + '调仓';
-          TA.$('#btSummaryBody').innerHTML =
-            '<div class="kv"><span class="k">策略</span><span class="v bold">' + TA.esc(stratName()) + '</span></div>' +
-            '<div class="kv"><span class="k">股票池</span><span class="v">' + TA.esc(newState.pool) + '</span></div>' +
-            '<div class="kv"><span class="k">区间</span><span class="v mono text-xs">' + TA.esc(newState.dateStart + ' ~ ' + newState.dateEnd) + '</span></div>' +
-            '<div class="kv"><span class="k">初始资金</span><span class="v">' + fmt.money(newState.capital) + '</span></div>' +
-            '<div class="kv"><span class="k">调仓</span><span class="v">' + newState.freq + ' · 最多 ' + newState.hold + ' 只</span></div>' +
-            '<div class="kv"><span class="k">费用</span><span class="v text-xs muted">佣万' + fee.commission + ' / 印千' + fee.stamp + ' / 滑' + fee.slippage + '%</span></div>';
+        function $(id) { return root.querySelector('#' + id); }
+        function field(id) { return root.querySelector('#' + id); }
+        function number(id, fallback) { var v = Number(field(id).value); return isFinite(v) ? v : fallback; }
+
+        function payload() {
+          return {
+            clientRequestId: newClientId(),
+            code: String(field('btCode').value || '').trim(),
+            start: field('dateStart').value,
+            end: field('dateEnd').value,
+            capital: number('capital', 1000000),
+            fast: number('fast', 5),
+            slow: number('slow', 20),
+            commissionBps: number('commissionBps', 3),
+            stampDutyBps: number('stampDutyBps', 5),
+            slippageBps: number('slippageBps', 2)
+          };
         }
 
-        TA.$('#strategySrc').addEventListener('change', function () {
-          newState.strategyId = this.value;
-          if (this.value === '__new') { TA.ui.toast({ title: '选股条件新建为占位能力', desc: '当前版本未接入选股引擎，将使用示例策略继续', type: 'info' }); }
-          updateSummary();
-        });
-        TA.$('#pool').addEventListener('change', updateSummary);
-        TA.$('#capital').addEventListener('input', updateSummary);
-        TA.$('#dateStart').addEventListener('change', updateSummary);
-        TA.$('#dateEnd').addEventListener('change', updateSummary);
-
-        TA.on(root, 'click', '#freqSeg button', function (e, t) {
-          newState.freq = t.getAttribute('data-f');
-          root.querySelectorAll('#freqSeg button').forEach(function (b) { b.classList.toggle('active', b === t); });
-          updateSummary();
-        });
-
-        TA.on(root, 'click', '#holdStep button', function (e, t) {
-          var d = parseInt(t.getAttribute('data-step'), 10);
-          newState.hold = TA.clamp(newState.hold + d, 1, 50);
-          TA.$('#holdCount').value = newState.hold;
-          updateSummary();
-        });
-
-        TA.on(root, 'click', '.chip[data-range]', function (e, t) {
-          var n = parseInt(t.getAttribute('data-range'), 10);
-          var r = rangeFromYears(n);
-          TA.$('#dateStart').value = r.start;
-          TA.$('#dateEnd').value = r.end;
-          updateSummary();
-        });
-
-        TA.$('#advToggle').addEventListener('click', function () {
-          var box = TA.$('#advBox');
-          box.style.display = box.style.display === 'none' ? 'block' : 'none';
-        });
-        function readFee() {
-          newState.fee.commission = parseFloat(TA.$('#commission').value) || 0;
-          newState.fee.stamp = parseFloat(TA.$('#stamp').value) || 0;
-          newState.fee.slippage = parseFloat(TA.$('#slippage').value) || 0;
+        function summary() {
+          var p = payload();
+          $('btSummary').textContent = p.code + ' · ' + p.start + ' ~ ' + p.end;
+          $('btSummaryBody').innerHTML =
+            '<div class="pp-row"><span>规则</span><b>MA' + TA.esc(String(p.fast)) + ' / MA' + TA.esc(String(p.slow)) + ' 交叉</b></div>' +
+            '<div class="pp-row"><span>成交</span><b>次日开盘 · 整手</b></div>' +
+            '<div class="pp-row"><span>资金</span><b>' + money(p.capital) + '</b></div>' +
+            '<div class="pp-row"><span>费用</span><b>' + p.commissionBps + ' / ' + p.stampDutyBps + ' / ' + p.slippageBps + ' bp</b></div>' +
+            '<div class="pp-row"><span>数据</span><b>腾讯前复权日线</b></div>';
         }
-        ['commission', 'stamp', 'slippage'].forEach(function (idk) {
-          TA.$('#' + idk).addEventListener('input', function () { readFee(); updateSummary(); });
-        });
-        TA.$('#resetFee').addEventListener('click', function () {
-          TA.$('#commission').value = FEE_DEFAULT.commission;
-          TA.$('#stamp').value = FEE_DEFAULT.stamp;
-          TA.$('#slippage').value = FEE_DEFAULT.slippage;
-          readFee(); updateSummary();
-          TA.ui.toast({ title: '已恢复默认费用', type: 'success' });
-        });
 
-        TA.$('#resetAll').addEventListener('click', function () {
-          TA.router.reload();
-        });
-
-        function validate() {
+        function validate(p) {
           root.querySelectorAll('.field.invalid').forEach(function (f) { f.classList.remove('invalid'); });
-          var ok = true, firstBad = null;
-          var start = TA.$('#dateStart').value, end = TA.$('#dateEnd').value;
-          var cap = parseFloat(TA.$('#capital').value);
-          if (!start || !end || new Date(end) <= new Date(start)) {
-            TA.$('#fDate').classList.add('invalid'); ok = false; firstBad = firstBad || '#fDate';
-          }
-          if (!cap || cap <= 0) {
-            TA.$('#fCapital').classList.add('invalid'); ok = false; firstBad = firstBad || '#fCapital';
-          }
-          if (!ok) { TA.ui.toast({ title: '请完善必填项', desc: '带 * 的为必填，已标红', type: 'error' }); }
+          var ok = true;
+          if (!/^\d{6}$/.test(p.code)) { $('btCode').closest('.card-body').querySelectorAll('.field-error').forEach(function (e) { e.style.display = ''; }); ok = false; }
+          if (!p.start || !p.end || new Date(p.end) <= new Date(p.start)) { $('fDate').classList.add('invalid'); ok = false; }
+          if (!(p.capital >= 1000)) { $('capital').closest('div').classList.add('invalid'); ok = false; }
+          if (!(p.fast >= 2 && p.slow > p.fast)) { ok = false; TA.ui.toast({ title: '快线需小于慢线', desc: '例如 5 / 20', type: 'error' }); }
+          if (!/^\d{6}$/.test(p.code)) TA.ui.toast({ title: '请输入六位 A 股代码', type: 'error' });
+          else if (!ok && p.start && p.end) TA.ui.toast({ title: '请检查回测区间与资金', type: 'error' });
           return ok;
         }
 
-        function start() {
-          if (!validate()) return;
-          readFee();
-          var cfg = {
-            name: stratName() + ' · 回测',
-            strategyName: stratName(),
-            strategyId: TA.$('#strategySrc').value,
-            pool: TA.$('#pool').value,
-            dateStart: TA.$('#dateStart').value,
-            dateEnd: TA.$('#dateEnd').value,
-            capital: parseFloat(TA.$('#capital').value),
-            freq: newState.freq,
-            hold: newState.hold
-          };
-          runQueue(cfg, function (bt) {
-            TA.store.saveBacktests(TA.store.backtests().concat([bt]));
-            TA.ui.close();
-            TA.router.go('/backtest/report/' + bt.id);
+        function setBusy(busy) {
+          ['startBtn', 'startBtn2'].forEach(function (id) { var b = $(id); if (b) b.disabled = busy; });
+        }
+
+        function openQueue(jobId) {
+          TA.ui.modal({
+            title: '回测任务', sub: jobId, size: 'sm', maskClose: false, body: queueBody(),
+            onMount: function (node, close) {
+              var stopped = false, timer = null;
+              function step(id, state, text) {
+                var item = node.querySelector(id);
+                if (!item) return;
+                item.classList.toggle('done', state === 'done');
+                item.classList.toggle('active', state === 'active');
+                var detail = item.querySelector('.tl-d');
+                if (text) detail.textContent = text;
+              }
+              function stop() { stopped = true; if (timer) clearTimeout(timer); }
+              function fail(job) {
+                stop();
+                var notice = node.querySelector('#btQNotice');
+                notice.hidden = false;
+                notice.className = 'notice danger';
+                notice.innerHTML = '<span class="n-icon">' + TA.icon('alert') + '</span><div>' +
+                  TA.esc(((job.error || {}).message) || '回测失败') + '（' + TA.esc(((job.error || {}).code) || 'ERROR') + '）<br>' +
+                  '<a href="#/backtest">返回列表</a> 可查看运行日志。</div>';
+                setBusy(false);
+              }
+              function paint(job) {
+                step('#btQ1', 'done', '已创建 ' + shortTime(job.createdAt));
+                if (job.state === 'queued') { step('#btQ2', 'active', '排队中…'); return; }
+                step('#btQ2', job.state === 'running' ? 'active' : 'done', job.state === 'running' ? '正在取数并计算…' : '已完成');
+                if (job.state === 'succeeded') step('#btQ3', 'active', '正在保存结果与 Notebook…');
+                else step('#btQ3', job.state === 'failed' ? 'active' : 'idle', job.state === 'succeeded' ? '' : '等待计算完成');
+              }
+              function tick() {
+                if (stopped || !node.isConnected) return;
+                TA.services.call('backtest.job.get', { id: jobId }).then(function (data) {
+                  if (stopped || !node.isConnected) return;
+                  var job = data.job;
+                  paint(job);
+                  if (job.state === 'succeeded') {
+                    stop();
+                    close();
+                    TA.router.go('/backtest/report/' + jobId);
+                    return;
+                  }
+                  if (job.state === 'failed' || job.state === 'cancelled') return fail(job);
+                  timer = setTimeout(tick, 1200);
+                }).catch(function (error) { fail({ error: { message: error.message, code: error.code } }); });
+              }
+              node.querySelector('#btQClose').addEventListener('click', function () { stop(); close(); });
+              node.querySelector('#btQCancel').addEventListener('click', function () {
+                TA.services.call('backtest.job.cancel', { id: jobId }).then(function () { stop(); close(); TA.router.reload(); })
+                  .catch(function (error) { TA.ui.toast({ title: '取消失败：' + error.message, type: 'error' }); });
+              });
+              tick();
+            }
           });
         }
 
-        TA.$('#startBtn').addEventListener('click', start);
-        TA.$('#startBtn2').addEventListener('click', start);
+        function submit() {
+          var p = payload();
+          if (!validate(p)) return;
+          setBusy(true);
+          TA.services.call('backtest.job.create', p).then(function (data) {
+            if (!data || !data.job || !data.job.jobId) throw new Error('回测服务返回无效任务');
+            openQueue(data.job.jobId);
+          }).catch(function (error) {
+            setBusy(false);
+            TA.ui.toast({ title: '无法创建回测', desc: (error.detail && error.detail.message) || error.message, type: 'error' });
+          });
+        }
 
-        updateSummary();
+        ['btCode', 'dateStart', 'dateEnd', 'capital', 'fast', 'slow', 'commissionBps', 'stampDutyBps', 'slippageBps']
+          .forEach(function (id) { field(id).addEventListener('input', summary); });
+        root.querySelectorAll('.chip[data-range]').forEach(function (chip) {
+          chip.addEventListener('click', function () {
+            var years = Number(chip.getAttribute('data-range'));
+            var end = new Date(), begin = new Date();
+            begin.setFullYear(end.getFullYear() - years);
+            field('dateStart').value = fmt.date(begin);
+            field('dateEnd').value = fmt.date(end);
+            summary();
+          });
+        });
+        // Render the machine-readable data scope so users see what can and cannot be
+        // computed before they submit a strategy.
+        TA.services.call('backtest.status').then(function (data) {
+          var box = root.querySelector('#btDataScope');
+          var contract = data && data.contract;
+          if (!box || !contract || !contract.fields) return;
+          var fields = contract.fields.map(function (field) {
+            return '<li><b>' + TA.esc(field.label) + '</b> · ' + TA.esc(field.unit) +
+              (field.adjustment && field.adjustment !== '—' ? ' · ' + TA.esc(field.adjustment) : '') +
+              (field.used ? ' · <span class="tag green">本次使用</span>' : '') + '</li>';
+          }).join('');
+          var excluded = (contract.excluded || []).map(function (item) {
+            return '<li>' + TA.esc(item.category) + '：' + TA.esc(item.examples) + '</li>';
+          }).join('');
+          box.innerHTML = '<div class="row gap12 wrap">' +
+            '<div style="flex:1;min-width:260px"><b class="text-sm">可用字段</b><ul class="muted text-sm">' + fields + '</ul></div>' +
+            '<div style="flex:1;min-width:260px"><b class="text-sm">不在数据范围（不要引用）</b><ul class="muted text-sm">' + excluded + '</ul></div>' +
+            '</div>';
+        }).catch(function () {
+          var box = root.querySelector('#btDataScope');
+          if (box) box.innerHTML = '<div class="muted text-sm">数据范围读取失败；本回测仍只使用日线开高低收与成交量。</div>';
+        });
+        $('startBtn').addEventListener('click', submit);
+        $('startBtn2').addEventListener('click', submit);
+        $('resetAll').addEventListener('click', function () { TA.router.reload(); });
+        summary();
       }
     };
-
-    function findStrat(arr, id) {
-      for (var i = 0; i < arr.length; i++) { if (arr[i].id === id) return arr[i]; }
-      return null;
-    }
   };
-
-  function runQueue(cfg, cb) {
-    var body =
-      '<div class="bt-queue">' +
-        '<div class="tl-item" id="q1"><div class="tl-t">提交任务</div><div class="tl-d">已加入回测队列</div></div>' +
-        '<div class="tl-item" id="q2"><div class="tl-t">排队中…</div>' +
-          '<div class="tl-d" id="qwait">预计等待 2 秒</div>' +
-          '<div class="progress sm mt8"><div class="bar" id="qbar" style="width:0%"></div></div></div>' +
-        '<div class="tl-item" id="q3"><div class="tl-t">生成报告</div>' +
-          '<div class="tl-d">策略 vs 基准 · 含可信度体检</div></div>' +
-      '</div>';
-    TA.ui.modal({ title: '回测任务队列', sub: cfg.name, body: body, size: 'sm', maskClose: false });
-
-    TA.$('#q1').classList.add('done');
-    setTimeout(function () { TA.$('#q2').classList.add('active'); }, 400);
-
-    var p = 0, bar = TA.$('#qbar');
-    var iv = setInterval(function () {
-      p = Math.min(100, p + (Math.random() * 20 + 12));
-      bar.style.width = p + '%';
-      if (p >= 100) {
-        clearInterval(iv);
-        TA.$('#q2').classList.remove('active'); TA.$('#q2').classList.add('done');
-        TA.$('#q3').classList.add('done');
-        var bt = makeBacktest(cfg);
-        setTimeout(function () { cb(bt); }, 360);
-      }
-    }, 240);
-  }
-
-  function makeBacktest(cfg) {
-    var list = TA.mock.backtests();
-    var tpl = list[0];
-    var bt = JSON.parse(JSON.stringify(tpl));
-    var seed = Math.floor(Math.random() * 90000) + 1000;
-    bt.id = 'bt_' + seed;
-    bt.name = cfg.name;
-    bt.status = 'done';
-    bt.created = fmt.datetime(new Date());
-    bt.strategyName = cfg.strategyName;
-    bt.strategyId = cfg.strategyId;
-    bt.pool = cfg.pool;
-    bt.init = cfg.capital;
-    bt.freq = cfg.freq;
-    bt.holdCount = cfg.hold;
-    bt.range = cfg.dateStart + ' ~ ' + cfg.dateEnd;
-    bt.credibility = TA.mock.credibility(seed);
-    return bt;
-  }
 
   /* ==========================================================
      4.3 回测报告
      ========================================================== */
-  P.backtestReport = function (params) {
-    var id = params.id;
-    var bt = getBacktest(id);
-    if (!bt) {
-      return { html: '<div class="crumbs"><a href="#/backtest">回测</a></div>' +
-        '<div class="notice danger mt16"><span class="n-icon">' + TA.icon('alert') + '</span><div>未找到该回测（' + TA.esc(id) + '）。</div></div>' };
-    }
-    var m = bt.metrics || {};
-    var running = bt.status === 'running';
-    var reportCred = bt.credibility || TA.mock.credibility(1);
-    var reportRiskCount = reportCred.items.filter(function (x) { return x.score < 60; }).length;
-    var reportVerdict = reportCred.level === 'low'
-      ? '历史表现不等于有效策略：当前可信度偏低，建议先修改规则。'
-      : (reportCred.level === 'high'
-        ? '历史表现与稳健性都较好，仍建议先进入模拟跟踪。'
-        : '历史表现不错，但可信度一般，建议延长样本外验证。');
+  /* ==========================================================
+     4.3 回测报告：真实任务读取后端结果；旧 bt_1~bt_5 明确标为演示
+     ========================================================== */
+  function metricTile(label, value, cls) {
+    return '<div style="flex:1;min-width:120px"><div class="text-xs muted">' + TA.esc(label) +
+      '</div><div style="font-size:20px;font-weight:600;margin-top:4px" class="' + (cls || '') + '">' + TA.esc(value) + '</div></div>';
+  }
 
-    var html =
-      '<div class="crumbs"><a href="#/backtest">回测</a><span class="sep">/</span><span>' + TA.esc(bt.name) + '</span></div>' +
-      '<div class="page-head"><div class="ph-left">' +
-        '<div class="page-title">' + TA.esc(bt.name) + '</div>' +
-        '<div class="page-sub">' + TA.esc(bt.pool) + ' · ' + TA.esc(bt.freq) + '调仓 · ' + TA.esc(bt.range) +
-          ' · 初始 ' + fmt.money(bt.init) + (running ? ' · <span class="tag warn">运行中</span>' : '') + '</div>' +
-      '</div><div class="page-actions">' +
-        '<button class="btn btn-soft" id="credBtn">' + TA.icon('shield') + '可信度体检</button>' +
-        '<button class="btn btn-default" id="toSim">' + TA.icon('wallet') + '加入模拟跟踪</button>' +
-        '<button class="btn btn-primary" id="exportBtn">' + TA.icon('download') + '导出报告</button>' +
-      '</div></div>';
+  function reportHead(title, sub) {
+    return '<div class="crumbs"><a href="#/backtest">回测</a><span class="sep">/</span><span>' + TA.esc(title) + '</span></div>' +
+      '<div class="page-head"><div class="ph-left"><div class="page-title">' + TA.esc(title) + '</div>' +
+      '<div class="page-sub">' + TA.esc(sub) + '</div></div><div class="page-actions" id="btReportActions">' +
+      '<a class="btn btn-default" href="#/backtest">返回列表</a></div></div>';
+  }
 
-    html += '<a class="bt-report-verdict ' + reportCred.level + '" href="#/backtest/credibility/' + id + '">' +
-      '<span class="bt-rv-icon">' + TA.icon('shield', 'lg') + '</span>' +
-      '<span class="bt-rv-main"><span class="text-xs muted">本次验证结论</span><b>' + reportVerdict + '</b>' +
-        '<small>可信度综合 ' + reportCred.total + ' / 100' +
-          (reportRiskCount ? ' · ' + reportRiskCount + ' 项需要重点检查' : ' · 暂无明显异常项') + '</small></span>' +
-      '<span class="bt-rv-metric"><small>最大回撤</small><b class="down">' + (m.mdd != null ? m.mdd.toFixed(1) + '%' : '—') + '</b></span>' +
-      '<span class="bt-rv-score"><small>' + credText(reportCred.level) + '可信度</small><b>' + reportCred.total + '</b></span>' +
-      '<span class="bt-rv-link">查看完整体检' + TA.icon('chevronRight') + '</span></a>';
+  function notFoundReport(id) {
+    return { html: '<div class="crumbs"><a href="#/backtest">回测</a></div>' +
+      '<div class="notice danger mt16"><span class="n-icon">' + TA.icon('alert') + '</span><div>未找到该回测（' + TA.esc(id) + '）。</div></div>' };
+  }
 
-    html += '<div class="stat-grid g6">' +
-      TA.table.stat('总收益', pct(m.total), '相对基准 ' + (m.alpha != null ? pct(m.alpha) : '—'), dirClass(m.total)) +
-      TA.table.stat('年化', pct(m.annual), '', dirClass(m.annual)) +
-      TA.table.stat('最大回撤', (m.mdd != null ? m.mdd.toFixed(1) + '%' : '—'), '', 'down') +
-      TA.table.stat('夏普', (m.sharpe != null ? m.sharpe.toFixed(2) : '—'), '', dirClass(m.sharpe)) +
-      TA.table.stat('胜率', (m.winRate != null ? m.winRate.toFixed(1) + '%' : '—'), '', dirClass(m.winRate - 50)) +
-      TA.table.stat('换手率', (m.turnover != null ? m.turnover + '%' : '—'), '超额 ' + (m.alpha != null ? pct(m.alpha) : '—'), dirClass(m.alpha)) +
-    '</div>';
+  function demoReport(id) {
+    var b = getBacktest(id);
+    if (!b) return notFoundReport(id);
+    var metrics = b.metrics || {};
+    return { html: reportHead('演示报告', b.name) +
+      '<div class="notice"><span class="n-icon">' + TA.icon('info') + '</span><div><b>这是合成数据演示，不是真实回测。</b>' +
+        '它使用随机生成的 Mock 指标，仅用于界面展示，不能与真实任务比较或作为投资依据。</div></div>' +
+      '<div class="card mb16"><div class="card-body"><div class="row gap12 wrap">' +
+        metricTile('总收益', pct(metrics.total), dirClass(metrics.total)) +
+        metricTile('最大回撤', (metrics.mdd === undefined ? '—' : metrics.mdd.toFixed(1) + '%')) +
+        metricTile('夏普', metrics.sharpe === undefined ? '—' : Number(metrics.sharpe).toFixed(2)) +
+        metricTile('交易笔数', String((b.trades || []).length)) +
+      '</div></div></div>' +
+      '<div class="card"><div class="card-body"><p class="muted">演示 Notebook 使用合成价格，可在 Lab 中查看；它不对应任何真实任务。</p>' +
+        '<a class="btn btn-default" href="#/backtest/code/' + b.id + '">打开演示 Notebook</a></div></div>' };
+  }
 
-    if (running) {
-      html += '<div class="notice warn mt16"><span class="n-icon">' + TA.icon('clock') + '</span>' +
-        '<div>该回测仍在运行中，下方为已产出的中间结果预览。</div></div>';
-    }
+  function sourceLine(job) {
+    var source = (job && job.source) || {};
+    if (!/^sd_[0-9a-f]{12}$/.test(source.draftId || '')) return '';
+    var version = source.draftVersion ? ' v' + TA.esc(String(source.draftVersion)) : '';
+    var session = /^[\w-]{1,64}$/.test(source.sessionId || '') ? source.sessionId : '';
+    var back = session ? ' · <a href="#/agent?run=' + encodeURIComponent('srv-' + session) + '">回到原对话追问</a>' : '';
+    var strategy = source.strategyId
+      ? ' · 原策略「' + TA.esc(String(source.strategyName || source.strategyId)) + '」' +
+        (source.strategyVersion ? '（版本 ' + TA.esc(String(source.strategyVersion)) + '）' : '')
+      : '';
+    return '<div class="text-xs muted mt8">来源：投研智能助手策略草案' + version + strategy + ' · 确认编号 ' +
+      TA.esc(String(source.confirmationId || '')) + back + '</div>';
+  }
 
-    html += '<div class="card mt16"><div class="card-head"><span class="ct">收益曲线</span>' +
-      '<span class="ch-hint">策略净值 vs 基准（沪深300）</span>' +
-      '<span class="spacer"></span><span class="legend"><i class="lg-dot brand"></i>策略<i class="lg-dot muted2"></i>基准</span></div>' +
-      '<div class="card-body"><div id="eqChart" style="height:280px"></div></div></div>';
-
-    html += '<div class="card mt16"><div class="card-head"><span class="ct">明细分析</span></div>' +
-      '<div class="card-body" style="padding-top:0">' +
-      '<div class="tabs" id="rpTabs" style="margin-top:14px">' +
-        '<div class="tab active" data-t="year">年度收益</div>' +
-        '<div class="tab" data-t="month">月度收益</div>' +
-        '<div class="tab" data-t="hold">持仓明细</div>' +
-        '<div class="tab" data-t="trade">交易明细</div>' +
-        '<div class="tab" data-t="industry">行业分布</div>' +
-        '<div class="tab" data-t="contrib">个股贡献榜</div>' +
-      '</div>' +
-      '<div id="rpTabBody"></div>' +
-      '</div></div>';
-
-    html += '<div class="notice mt16"><span class="n-icon">' + TA.icon('info') + '</span>' +
-      '<div><b>不构成投资建议。</b>以上为历史回测模拟结果，存在样本偏差与过拟合风险；' +
-      '实盘收益可能与回测差异较大。数据来源为本地模拟引擎，未接入真实行情与成交。</div></div>';
-
+  function realReport(id) {
     return {
-      html: html,
+      html: reportHead('回测报告', id) + '<div id="btReportBody"><div class="card"><div class="card-body">正在读取回测结果…</div></div></div>',
       mount: function (root) {
-        TA.charts.line(root.querySelector('#eqChart'), {
-          height: 280,
-          series: [
-            { name: '策略', data: bt.equity, color: 'var(--brand)', area: true },
-            { name: '基准', data: bt.benchmark, color: 'var(--muted-2)', dash: true }
-          ],
-          labels: bt.labels, formatY: function (v) { return (v).toFixed(2); }
-        });
+        var body = root.querySelector('#btReportBody');
+        var actions = root.querySelector('#btReportActions');
+        var timer = null, stopped = false;
+        function stop() { stopped = true; if (timer) { clearTimeout(timer); timer = null; } }
+        function alive() { return !stopped && root.isConnected && body && body.isConnected; }
 
-        function renderTab(key) {
-          var body = root.querySelector('#rpTabBody');
-          if (key === 'year') {
-            body.innerHTML = '<div id="yearChart" style="height:240px;margin-top:8px"></div>';
-            TA.charts.bars(body.querySelector('#yearChart'), {
-              values: bt.yearly.map(function (x) { return x.v; }),
-              labels: bt.yearly.map(function (x) { return x.year; }),
-              height: 240, colors: bt.yearly.map(function (x) { return x.v >= 0 ? 'var(--up)' : 'var(--down)'; })
-            });
-          } else if (key === 'month') {
-            body.innerHTML = '<div id="monthChart" style="height:240px;margin-top:8px"></div>';
-            TA.charts.bars(body.querySelector('#monthChart'), {
-              values: bt.monthly.map(function (x) { return x.v; }),
-              labels: bt.monthly.map(function (x) { return x.m; }),
-              height: 240, colors: bt.monthly.map(function (x) { return x.v >= 0 ? 'var(--up)' : 'var(--down)'; })
-            });
-          } else if (key === 'hold') {
-            body.innerHTML = '<div id="holdTable"></div>';
-            TA.table.render(body.querySelector('#holdTable'), {
-              rowKey: 'code', rows: bt.holdings, pageSize: 8,
-              columns: [
-                { key: 'name', title: '名称 / 代码', html: function (r) { return '<div class="cell-name"><span class="nm">' + TA.esc(r.name) + '</span><span class="cd">' + r.code + '</span></div>'; } },
-                { key: 'weight', title: '权重', align: 'right', format: function (r) { return r.weight + '%'; } },
-                { key: 'pnl', title: '贡献', align: 'right', html: function (r) { return '<span class="' + dirClass(r.pnl) + '">' + fmt.sign(r.pnl, 1) + '%</span>'; } }
-              ],
-              onRowClick: function (r) { TA.router.go('/stock/' + r.code); }
-            });
-          } else if (key === 'trade') {
-            body.innerHTML = '<div id="tradeTable"></div>';
-            TA.table.render(body.querySelector('#tradeTable'), {
-              rowKey: 'code', rows: bt.trades, pageSize: 10,
-              columns: [
-                { key: 'name', title: '名称 / 代码', html: function (r) { return '<div class="cell-name"><span class="nm">' + TA.esc(r.name) + '</span><span class="cd">' + r.code + '</span></div>'; } },
-                { key: 'buyDate', title: '买入日期', sortable: true },
-                { key: 'buyPrice', title: '买入价', align: 'right', sortable: true, format: function (r) { return fmt.num(r.buyPrice); } },
-                { key: 'sellDate', title: '卖出日期', sortable: true },
-                { key: 'sellPrice', title: '卖出价', align: 'right', sortable: true, format: function (r) { return fmt.num(r.sellPrice); } },
-                { key: 'holdDays', title: '持仓天数', align: 'right', sortable: true },
-                { key: 'pnl', title: '盈亏', align: 'right', sortable: true, html: function (r) { return '<span class="' + dirClass(r.pnl) + '">' + fmt.sign(r.pnl, 1) + '%</span>'; } }
-              ],
-              onRowClick: function (r) { TA.router.go('/stock/' + r.code); }
-            });
-          } else if (key === 'industry') {
-            body.innerHTML = '<div class="row gap16 wrap"><div style="flex:1;min-width:240px"><div id="indChart" style="height:240px"></div></div>' +
-              '<div style="flex:1;min-width:200px" id="indLegend"></div></div>';
-            TA.charts.donut(body.querySelector('#indChart'), {
-              height: 240,
-              items: bt.industry.map(function (x, i) {
-                return { name: x.name, value: x.value, color: TA.charts.colors.palette[i % TA.charts.colors.palette.length] };
-              }),
-              center: { value: bt.industry.length + '', label: '个行业' }
-            });
-            body.querySelector('#indLegend').innerHTML = '<div class="text-sm bold mb8">行业分布</div>' +
-              bt.industry.map(function (x, i) {
-                return '<div class="row between text-sm" style="padding:4px 0"><span><i class="lg-dot" style="background:' + TA.charts.colors.palette[i % TA.charts.colors.palette.length] + '"></i>' + TA.esc(x.name) + '</span><span class="muted">' + x.value + '%</span></div>';
-              }).join('');
-          } else if (key === 'contrib') {
-            body.innerHTML = '<div id="contribChart" style="height:260px;margin-top:8px"></div>';
-            var sorted = bt.holdings.slice().sort(function (a, b) { return b.pnl - a.pnl; }).slice(0, 10);
-            TA.charts.bars(body.querySelector('#contribChart'), {
-              values: sorted.map(function (x) { return x.pnl; }),
-              labels: sorted.map(function (x) { return x.name; }),
-              height: 260, colors: sorted.map(function (x) { return x.pnl >= 0 ? 'var(--up)' : 'var(--down)'; })
-            });
-          }
+        function failureCard(title, detail, retry) {
+          body.innerHTML = '<div class="notice danger"><span class="n-icon">' + TA.icon('alert') + '</span><div><b>' + TA.esc(title) + '</b><br>' +
+            TA.esc(detail || '') + (retry ? ' <button class="btn btn-ghost btn-sm" id="btReportRetry">重试</button>' : '') + '</div></div>';
+          var button = root.querySelector('#btReportRetry');
+          if (button) button.addEventListener('click', load);
         }
 
-        renderTab('year');
+        function waiting(job) {
+          body.innerHTML = '<div class="card"><div class="card-body"><div class="row gap12"><span class="spinner"></span>' +
+            '<div><b>' + TA.esc(JOB_STATE[job.state] || job.state) + '</b><div class="muted text-sm mt8">任务由本机服务执行；完成后自动刷新。</div>' +
+            '<div class="text-xs muted mt8">' + TA.esc(job.jobId) + ' · ' + TA.esc(job.code || '') + '</div></div></div>' +
+            '<div class="mt16"><button class="btn btn-default btn-sm" id="btCancelJob">取消任务</button></div></div></div>';
+          var cancel = root.querySelector('#btCancelJob');
+          if (cancel) cancel.addEventListener('click', function () {
+            TA.services.call('backtest.job.cancel', { id: id }).then(function () { TA.router.reload(); })
+              .catch(function (error) { TA.ui.toast({ title: '取消失败：' + error.message, type: 'error' }); });
+          });
+          timer = setTimeout(load, 1500);
+        }
 
-        TA.on(root, 'click', '#rpTabs .tab', function (e, t) {
-          root.querySelectorAll('#rpTabs .tab').forEach(function (x) { x.classList.toggle('active', x === t); });
-          renderTab(t.getAttribute('data-t'));
-        });
+        function failureJob(job) {
+          // The job is terminal: clear any pending poll, then keep the page alive so the
+          // run log (loaded below) can still render.
+          if (timer) { clearTimeout(timer); timer = null; }
+          var error = job.error || {};
+          failureCard('回测失败' + (error.code ? '（' + error.code + '）' : ''), error.message || '没有可用结果', false);
+          TA.services.call('backtest.job.log', { id: id }).then(function (data) {
+            if (!alive() || !data || !data.log) return;
+            body.innerHTML += '<div class="card mt16"><div class="card-head"><span class="ct">运行日志</span></div>' +
+              '<div class="card-body"><pre id="btLog" style="white-space:pre-wrap;font-size:12px;max-height:320px;overflow:auto;margin:0">' +
+              TA.esc(String(data.log).slice(-8000)) + '</pre></div></div>';
+          }).catch(function () {});
+        }
 
-        TA.on(root, 'click', '#credBtn', function () { TA.router.go('/backtest/credibility/' + id); });
-        TA.on(root, 'click', '#toSim', function () { TA.router.go('/trade'); });
-        TA.on(root, 'click', '#exportBtn', function () {
-          var cols = [
-            { title: '代码', key: 'code' },
-            { title: '名称', key: 'name' },
-            { title: '买入日期', key: 'buyDate' },
-            { title: '买入价', key: 'buyPrice', format: function (r) { return fmt.num(r.buyPrice); } },
-            { title: '卖出日期', key: 'sellDate' },
-            { title: '卖出价', key: 'sellPrice', format: function (r) { return fmt.num(r.sellPrice); } },
-            { title: '持仓天数', key: 'holdDays' },
-            { title: '盈亏(%)', key: 'pnl', csv: function (r) { return r.pnl + '%'; } }
-          ];
-          TA.table.exportCsv(bt.trades, cols, '回测报告-' + bt.name);
-        });
+        function render(job, result) {
+          var metrics = result.metrics || {};
+          var data = job.data || {};
+          var notebook = job.notebook || {};
+          var modified = notebook.modified === true || (notebook.workingSha256 && notebook.originalSha256 &&
+            notebook.workingSha256 !== notebook.originalSha256);
+          actions.innerHTML = '<a class="btn btn-default" href="#/backtest/code/' + id + '">代码查看</a>' +
+            '<button class="btn btn-default" id="btDownload">下载 Notebook</button>' +
+            '<button class="btn btn-default" id="btSaveVersion">另存新版本</button>' +
+            '<a class="btn btn-primary" href="#/backtest/new">新建回测</a>';
+          body.innerHTML =
+            '<div class="card mb16"><div class="card-head"><span class="ct">本次运行</span>' +
+              '<span class="ch-hint">' + (modified ? '工作副本已修改，结果仍对应原始版本' : '原始版本') + '</span></div>' +
+              '<div class="card-body"><div class="row gap12 wrap">' +
+                metricTile('标的', String(job.code || '')) +
+                metricTile('区间', (job.range.start || '') + ' ~ ' + (job.range.end || '')) +
+                metricTile('规则', 'MA' + (job.params.fast || '') + '/' + (job.params.slow || '')) +
+                metricTile('费用', (job.params.commissionBps || 0) + '/' + (job.params.stampDutyBps || 0) + '/' + (job.params.slippageBps || 0) + 'bp') +
+              '</div><div class="text-xs muted mt8">使用字段：' + TA.esc((data.fields || ['date', 'open', 'close']).join(' / ')) + '</div>' +
+              '<div class="text-xs muted mt12">数据：' + TA.esc(data.source || '') + ' · ' + TA.esc(data.adjustment || '') +
+                ' · 起始 ' + TA.esc((data.returned || {}).first || '') + ' · 截止 ' + TA.esc(data.asOf || '') +
+                ' · 抓取 ' + TA.esc(shortTime(data.retrievedAt)) +
+                ' · ' + TA.esc(String(data.barCount || '')) + ' 条（区间内 ' + TA.esc(String((data.returned || {}).inRangeBars || '')) + '）</div>' +
+              '<div class="text-xs muted mt8">数据 hash ' + TA.esc(String(data.hash || '').slice(0, 16)) +
+                ' · 结果 hash ' + TA.esc(String(result.resultHash || '').slice(0, 16)) +
+                ' · 引擎 ' + TA.esc((job.versions || {}).engine || '') + '</div>' +
+              sourceLine(job) + '</div></div>' +
+            '<div class="card mb16"><div class="card-head"><span class="ct">核心指标</span>' +
+              '<span class="ch-hint">不含样本外检验，不构成投资建议</span></div><div class="card-body">' +
+              '<div class="row gap12 wrap">' +
+                metricTile('总收益', rate(metrics.totalReturn), dirClass(metrics.totalReturn)) +
+                metricTile('年化', rate(metrics.annualizedReturn), dirClass(metrics.annualizedReturn)) +
+                metricTile('最大回撤', rate(metrics.maxDrawdown)) +
+                metricTile('基准（买入持有）', rate(metrics.benchmarkReturn), dirClass(metrics.benchmarkReturn)) +
+                metricTile('交易笔数', String(metrics.tradeCount)) +
+                metricTile('胜率', rate(metrics.winRate, 1)) +
+                metricTile('持仓天数', String(metrics.exposureDays)) +
+                metricTile('期末权益', money(metrics.finalEquity)) +
+              '</div></div></div>' +
+            '<div class="card mb16"><div class="card-head"><span class="ct">净值曲线</span>' +
+              '<span class="ch-hint">策略（蓝） / 买入持有基准（灰）</span></div>' +
+              '<div class="card-body"><div id="btEquityChart" style="height:300px"></div></div></div>' +
+            '<div class="card mb16"><div class="card-head"><span class="ct">成交明细</span>' +
+              '<span class="ch-hint">共 ' + (result.trades || []).length + ' 笔</span></div><div class="card-body flush">' +
+              (result.trades && result.trades.length ? '<div class="table-wrap"><table class="tbl"><thead><tr>' +
+                '<th>买入日</th><th>买入价</th><th>卖出日</th><th>卖出价</th><th>股数</th><th>持有</th><th>盈亏</th><th>收益率</th>' +
+                '</tr></thead><tbody>' + result.trades.slice(0, 300).map(function (trade) {
+                  return '<tr><td>' + TA.esc(trade.entryDate) + '</td><td class="num">' + Number(trade.entryPrice).toFixed(2) +
+                    '</td><td>' + TA.esc(trade.exitDate) + '</td><td class="num">' + Number(trade.exitPrice).toFixed(2) +
+                    '</td><td class="num">' + trade.shares + '</td><td class="num">' + trade.holdDays + '</td>' +
+                    '<td class="num ' + dirClass(trade.pnl) + '">' + money(trade.pnl) + '</td>' +
+                    '<td class="num ' + dirClass(trade.returnPct) + '">' + rate(trade.returnPct) + '</td></tr>';
+                }).join('') + '</tbody></table></div>' : '<div class="tbl-empty">区间内没有完成一笔交易</div>') +
+              (result.openPosition ? '<div class="card-body"><b>期末仍持仓：</b>' + TA.esc(result.openPosition.entryDate) +
+                ' · ' + Number(result.openPosition.entryPrice).toFixed(2) + ' × ' + result.openPosition.shares + ' 股</div>' : '') +
+              '</div></div>' +
+            (result.notes && result.notes.length ? '<div class="notice warn mb16"><span class="n-icon">' + TA.icon('alert') +
+              '</span><div>' + result.notes.map(function (line) { return TA.esc(line); }).join('<br>') + '</div></div>' : '') +
+            '<div class="card mb16"><div class="card-head"><span class="ct">已知限制</span></div><div class="card-body"><ul class="muted text-sm">' +
+              (result.limits || []).map(function (line) { return '<li>' + TA.esc(line) + '</li>'; }).join('') + '</ul></div></div>' +
+            '<div class="card"><div class="card-head"><span class="ct">运行日志</span></div><div class="card-body"><pre id="btLog" style="white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;margin:0">读取中…</pre></div></div>';
+
+          var chart = root.querySelector('#btEquityChart');
+          if (chart && TA.charts && result.equity && result.equity.length) {
+            var palette = TA.charts.colors.palette;
+            TA.charts.line(chart, {
+              height: 300,
+              labels: result.equity.map(function (point) { return point.date; }),
+              series: [
+                { name: '策略', data: result.equity.map(function (point) { return point.equity; }), color: palette[0] },
+                { name: '基准', data: result.equity.map(function (point) { return point.benchmark; }), color: palette[3] }
+              ],
+              formatY: function (value) { return (value / 10000).toFixed(1) + '万'; }
+            });
+          }
+          var download = root.querySelector('#btDownload');
+          if (download) download.addEventListener('click', function () {
+            TA.services.call('backtest.notebook.download', { id: id }).then(function (data) {
+              if (data && data.url) window.location.href = data.url;
+            }).catch(function (error) { TA.ui.toast({ title: '下载失败：' + error.message, type: 'error' }); });
+          });
+          var saveVersion = root.querySelector('#btSaveVersion');
+          if (saveVersion) saveVersion.addEventListener('click', function () {
+            TA.services.call('backtest.notebook.version', { id: id, note: '用户另存' }).then(function () {
+              TA.ui.toast({ title: '已另存新版本', desc: '原始 Notebook 与结果未被覆盖', type: 'success' });
+              TA.router.reload();
+            }).catch(function (error) { TA.ui.toast({ title: '保存失败：' + error.message, type: 'error' }); });
+          });
+          TA.services.call('backtest.job.log', { id: id }).then(function (data) {
+            var log = root.querySelector('#btLog');
+            if (log && data && typeof data.log === 'string') log.textContent = data.log.slice(-8000);
+          }).catch(function () {});
+        }
+
+        function load() {
+          if (alive()) timer = null;
+          if (stopped || !root.isConnected) return;
+          TA.services.call('backtest.experiment.get', { id: id }).then(function (data) {
+            if (!alive()) return;
+            if (!data || !data.result || !data.job) throw new Error('回测结果格式不正确');
+            stop();
+            render(data.job, data.result);
+          }).catch(function (error) {
+            if (!alive()) return;
+            if (error.code === 'HTTP_409') {
+              return TA.services.call('backtest.job.get', { id: id }).then(function (data) {
+                if (!alive()) return;
+                var job = data.job;
+                if (job.state === 'queued' || job.state === 'running') return waiting(job);
+                if (job.state === 'failed' || job.state === 'cancelled') return failureJob(job);
+                failureCard('暂时没有结果', '任务状态为 ' + job.state, true);
+              });
+            }
+            failureCard('无法读取回测结果', (error.detail && error.detail.message) || error.message, true);
+          });
+        }
+        load();
       }
     };
+  }
+
+  P.backtestReport = function (params) {
+    var id = String((params && params.id) || '');
+    if (/^bt_[0-9a-f]{12}$/.test(id)) return realReport(id);
+    if (/^bt_[1-5]$/.test(id)) return demoReport(id);
+    return notFoundReport(id);
   };
 
   /* ==========================================================
@@ -674,8 +638,11 @@
     var id = params.id;
     var bt = getBacktest(id);
     if (!bt) {
+      var real = /^bt_[0-9a-f]{12}$/.test(String(id));
       return { html: '<div class="crumbs"><a href="#/backtest">回测</a></div>' +
-        '<div class="notice danger mt16"><span class="n-icon">' + TA.icon('alert') + '</span><div>未找到该回测（' + TA.esc(id) + '）。</div></div>' };
+        '<div class="notice ' + (real ? '' : 'danger') + ' mt16"><span class="n-icon">' + TA.icon('info') + '</span><div>' +
+        (real ? '可信度体检尚未接入真实回测任务。请回到<a href="#/backtest/report/' + TA.esc(id) + '">回测报告</a>查看数据来源、样本区间与已知限制。'
+          : '未找到该回测（' + TA.esc(id) + '）。') + '</div></div>' };
     }
     var cred = bt.credibility || TA.mock.credibility(1);
     var total = cred.total, level = cred.level;
@@ -896,10 +863,13 @@
   /* 原生 JupyterLab 启动入口：这里只展示连接状态，编辑器由 Lab 提供。 */
   P.backtestCode = function (params) {
     var id = params.id;
+    var demo = /^bt_[1-5]$/.test(String(id));
     var record = TA.store.backtests().filter(function (item) { return item.id === id; })[0];
     return {
       html: '<div class="bt-lab-entry" id="btLabWorkspace"><header class="bt-lab-head"><div><a href="#/backtest">' + TA.icon('arrowLeft', 'sm') +
-        '返回我的回测</a><h1>代码查看</h1><p>' + TA.esc(record ? record.name : id) + '</p></div><div class="bt-lab-tools"><span class="bt-lab-label">JUPYTERLAB · NOTEBOOK</span><a class="btn btn-default btn-sm" id="btLabStandalone" target="_blank" rel="noopener" hidden>独立窗口打开</a></div></header>' +
+        '返回我的回测</a><h1>代码查看</h1><p>' + TA.esc(record ? record.name : id) + '</p></div><div class="bt-lab-tools"><span class="bt-lab-label">JUPYTERLAB · NOTEBOOK</span>' +
+        (demo ? '<span class="tag gray">演示 · 合成数据</span>' : '') +
+        '<a class="btn btn-default btn-sm" id="btLabStandalone" target="_blank" rel="noopener" hidden>独立窗口打开</a></div></header>' +
         '<section class="bt-lab-connection" aria-labelledby="btLabTitle"><div class="bt-lab-mark" aria-hidden="true">' + TA.icon('fileText', 'lg') + '</div>' +
         '<h2 id="btLabTitle">正在打开 JupyterLab</h2><p id="btLabStatus" role="status">正在查找这次回测对应的 Notebook…</p>' +
         '<div class="bt-lab-meta"><span>回测 ID<strong>' + TA.esc(id) + '</strong></span><span>编辑器<strong>原生 JupyterLab</strong></span>' +
@@ -917,7 +887,13 @@
           retry.disabled = true;
           root.querySelector('#btLabTitle').textContent = '正在打开 JupyterLab';
           root.querySelector('#btLabStatus').textContent = '正在查找这次回测对应的 Notebook…';
-          TA.services.call('backtest.lab.open', { backtestId: id }).then(function (result) {
+          if (!demo) TA.services.call('backtest.job.get', { id: id }).then(function (data) {
+            if (!data || !data.job || !workspace.isConnected) return;
+            var job = data.job;
+            root.querySelector('.bt-lab-head p').textContent =
+              (job.code || id) + ' · ' + ((job.range || {}).start || '') + ' ~ ' + ((job.range || {}).end || '');
+          }).catch(function () {});
+        TA.services.call('backtest.lab.open', { backtestId: id }).then(function (result) {
             if (!workspace.isConnected || version !== requestVersion) return;
             if (!result || result.status !== 'ready' || result.backtestId !== id || !result.launchUrl) {
               throw new Error(result && result.message || '这次回测尚未关联可用的 Notebook');
@@ -937,10 +913,14 @@
             standalone.hidden = false;
           }).catch(function (error) {
             if (!workspace.isConnected || version !== requestVersion) return;
-            root.querySelector('#btLabTitle').textContent = 'JupyterLab 尚未就绪';
-            root.querySelector('#btLabStatus').textContent = error.code === 'HTTP_404'
-              ? 'JupyterLab 连接接口尚未接入，当前演示回测暂无实际执行的 Notebook。'
-              : error.message || '连接失败，请稍后重试';
+            root.querySelector('#btLabTitle').textContent = error.code === 'HTTP_501' ? '项目 Lab 环境未就绪' : 'JupyterLab 尚未就绪';
+            var hint = (error.detail && error.detail.hint) ||
+              '先运行一次 `python setup_env.py lab`，再重新启动 `python main.py`；启动不会自动联网安装。';
+            root.querySelector('#btLabStatus').textContent = error.code === 'HTTP_501'
+              ? hint
+              : (error.code === 'HTTP_404'
+                ? '这次回测还没有生成 Notebook（任务可能未完成或已失败）。'
+                : (error.message || '连接失败，请稍后重试'));
             retry.disabled = false;
           });
         }

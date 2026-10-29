@@ -60,7 +60,7 @@
         var item = roles[r[0]] || {}, state = ROLE[item.status] ? item.status : 'pending';
         var label = '<span class="ar-role-name">' + r[1] + '</span><span class="ar-role-state ar-role-' + state + '">' + ROLE[state] + '</span>';
         return state === 'done' && text(item.report)
-          ? '<details class="ar-role" data-role="' + r[0] + '"><summary>' + label + '</summary><div class="ag-answer-body">' + TA.esc(item.report) + '</div></details>'
+          ? '<details class="ar-role" data-role="' + r[0] + '"><summary>' + label + '</summary><div class="ag-answer-body ag-markdown">' + TA.markdown.render(item.report) + '</div></details>'
           : '<div class="ar-role ar-role-row">' + label + '</div>';
       }).join('') + '</div>';
     }).join('');

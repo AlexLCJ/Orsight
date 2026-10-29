@@ -7,8 +7,10 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 import sys
+import time
 
 import agent_catalog
+import backtest_jobs
 import neodata_skill
 import research_runs
 import server
@@ -26,14 +28,27 @@ class BrowserRunManager(research_runs.RunManager):
         return super().create(provider, model_name, ticker, trade_date, **kwargs)
 
 
-def mock_answer(provider, model, message, session_id, reasoning_effort="", history=None):
+def mock_answer(provider, model, message, session_id, reasoning_effort="", history=None, on_delta=None):
     CALLS.append({"executor": "default-assistant", "model": model, "prompt": message[:300]})
     if "FAIL_PLEASE" in message:
         raise server.PiResponseError(502, "PROVIDER_UNAVAILABLE", "fixture failure")
+    detail = "MOCK_BROWSER_ANSWER: automated test fixture, not real investment research."
+    if 'STREAM_MARKDOWN_CHECK' in message or 'STREAM_FAIL_CHECK' in message:
+        chunks = ['# 流式标题\n\n**关键结论**正在逐步显示。\n\n',
+                  '- 第一条\n- 第二条\n\n> 引用说明\n\n',
+                  '```python\nprint("你好")\n```\n\n| 指标 | 值 |\n| --- | --- |\n| PE | 12 |\n\n',
+                  '[安全链接](https://example.com) [危险链接](javascript:alert%281%29)\n\n<img src=x onerror=alert(1)>\n\n最后一段。']
+        detail = ''.join(chunks)
+        if on_delta:
+            for index, chunk in enumerate(chunks):
+                on_delta(chunk)
+                time.sleep(1.2 if index == 0 else .2)
+                if 'STREAM_FAIL_CHECK' in message:
+                    raise server.PiResponseError(502, 'PROVIDER_UNAVAILABLE', 'fixture interrupted')
     return {"sessionId": session_id, "status": "complete", "type": "report",
             "model": provider["id"] + ":" + model,
             "report": {"summary": "Browser test fixture only",
-                       "detail": "MOCK_BROWSER_ANSWER: automated test fixture, not real investment research.",
+                       "detail": detail,
                        "sources": [{"title": "Local browser test fixture", "type": "model"}]}}
 
 
@@ -68,6 +83,29 @@ class FixtureHandler(server.Handler):
         return super().do_GET()
 
 
+def fixture_backtest_bars(code, start, end):
+    """Offline daily bars so the browser gate never touches the real quote API."""
+    if code == "000000":
+        raise backtest_jobs.DataError("DATA_UNAVAILABLE", "fixture: 该代码没有可用日线")
+    import datetime as dt
+    bars, price, day, index = [], 120.0, dt.date.fromisoformat(start) - dt.timedelta(days=80), 0
+    while True:
+        if day.weekday() < 5:
+            if index < 30:
+                price -= 0.6
+            elif index < 60:
+                price += 1.1
+            else:
+                price -= 1.3
+            bars.append({"date": day.isoformat(), "open": round(price * 0.997, 2), "close": round(price, 2),
+                         "high": round(price * 1.01, 2), "low": round(price * 0.99, 2), "volume": 9000.0})
+            index += 1
+        day += dt.timedelta(days=1)
+        if day.isoformat() > end and index > 90:
+            break
+    return [bar for bar in bars if bar["date"] <= end]
+
+
 def main():
     directory = Path(os.environ["TA_BROWSER_FIXTURE_DIR"]).resolve()
     if not directory.is_relative_to(server.ROOT / ".cache") or not directory.is_dir():
@@ -89,6 +127,7 @@ def main():
         runs_dir=directory / "runs",
         command=[sys.executable, "-u", str(server.ROOT / "tests" / "fake_research_worker.py")])
     server.agent_runtime_ready = lambda: True
+    server.BACKTESTS = backtest_jobs.Store(directory / "backtests", fetcher=fixture_backtest_bars)
     server.forward_agent_message = mock_answer
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
     httpd.daemon_threads = True
