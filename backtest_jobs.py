@@ -25,6 +25,10 @@ SCHEMA_VERSION = 1
 JOB_ID = re.compile(r"^bt_[0-9a-f]{12}$")
 CLIENT_ID = re.compile(r"^[A-Za-z0-9._:-]{8,64}$")
 TERMINAL = {"succeeded", "failed", "cancelled"}
+# Optional provenance recorded next to the closed backtest parameter schema. This is
+# metadata only: it never changes the deterministic calculation or the result digest.
+SOURCE_KEYS = {"kind", "draftId", "draftVersion", "confirmationId", "sessionId",
+               "strategyId", "strategyVersion", "strategyName"}
 KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?"
 SOURCE = "腾讯财经（前复权日线）"
 SOURCE_URL = "https://gu.qq.com/"
@@ -162,6 +166,7 @@ def public_job(manifest, request, result=None):
         "startedAt": manifest.get("startedAt"), "finishedAt": manifest.get("finishedAt"),
         "code": request.get("code"), "range": {"start": request.get("start"), "end": request.get("end")},
         "params": request.get("params") or {},
+        "source": request.get("source") or None,
         "versions": manifest.get("versions") or {},
         "notebook": manifest.get("notebook") or None,
         "data": manifest.get("data") or None,
@@ -172,6 +177,30 @@ def public_job(manifest, request, result=None):
     if result and manifest.get("state") == "succeeded":
         job["summary"] = result.get("metrics")
     return job
+
+
+def clean_source(raw):
+    """Validate the optional provenance recorded for a job created from a draft."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise JobError(400, "INVALID_INPUT", "任务来源格式不正确")
+    unknown = sorted(set(raw) - SOURCE_KEYS)
+    if unknown:
+        raise JobError(400, "INVALID_INPUT", "任务来源包含不支持的字段：%s" % "、".join(unknown))
+    source = {}
+    for key, value in raw.items():
+        if value is None or value == "":
+            continue
+        if key == "draftVersion":
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise JobError(400, "INVALID_INPUT", "草案版本不正确")
+            source[key] = value
+        else:
+            if not isinstance(value, str) or len(value) > 120:
+                raise JobError(400, "INVALID_INPUT", "任务来源字段「%s」不正确" % key)
+            source[key] = value
+    return source or None
 
 
 def _cell(kind, source):
@@ -450,8 +479,10 @@ class Store:
         client_id = payload.get("clientRequestId")
         if client_id is not None and (not isinstance(client_id, str) or not CLIENT_ID.fullmatch(client_id)):
             raise JobError(400, "INVALID_INPUT", "clientRequestId 需为 8～64 位字母数字")
+        source = clean_source(payload.get("source"))
         try:
-            params = backtest_engine.normalize_params(payload)
+            params = backtest_engine.normalize_params(
+                {key: value for key, value in payload.items() if key != "source"})
         except backtest_engine.BacktestInputError as exc:
             raise JobError(400, exc.code, exc.message) from exc
         request_digest = backtest_engine.digest(params)
@@ -472,6 +503,7 @@ class Store:
         created = self.now()
         request = {"schemaVersion": SCHEMA_VERSION, "jobId": job_id, "clientRequestId": client_id or "",
                    "requestDigest": request_digest, "createdAt": created, "params": params,
+                   "source": source,
                    "code": params["code"], "start": params["start"], "end": params["end"],
                    "fast": params["fast"], "slow": params["slow"], "capital": params["capital"],
                    "commissionBps": params["commissionBps"], "stampDutyBps": params["stampDutyBps"],

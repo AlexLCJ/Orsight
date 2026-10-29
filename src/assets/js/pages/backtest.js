@@ -445,6 +445,20 @@
         '<a class="btn btn-default" href="#/backtest/code/' + b.id + '">打开演示 Notebook</a></div></div>' };
   }
 
+  function sourceLine(job) {
+    var source = (job && job.source) || {};
+    if (!/^sd_[0-9a-f]{12}$/.test(source.draftId || '')) return '';
+    var version = source.draftVersion ? ' v' + TA.esc(String(source.draftVersion)) : '';
+    var session = /^[\w-]{1,64}$/.test(source.sessionId || '') ? source.sessionId : '';
+    var back = session ? ' · <a href="#/agent?run=' + encodeURIComponent('srv-' + session) + '">回到原对话追问</a>' : '';
+    var strategy = source.strategyId
+      ? ' · 原策略「' + TA.esc(String(source.strategyName || source.strategyId)) + '」' +
+        (source.strategyVersion ? '（版本 ' + TA.esc(String(source.strategyVersion)) + '）' : '')
+      : '';
+    return '<div class="text-xs muted mt8">来源：投研智能助手策略草案' + version + strategy + ' · 确认编号 ' +
+      TA.esc(String(source.confirmationId || '')) + back + '</div>';
+  }
+
   function realReport(id) {
     return {
       html: reportHead('回测报告', id) + '<div id="btReportBody"><div class="card"><div class="card-body">正在读取回测结果…</div></div></div>',
@@ -514,7 +528,8 @@
                 ' · ' + TA.esc(String(data.barCount || '')) + ' 条（区间内 ' + TA.esc(String((data.returned || {}).inRangeBars || '')) + '）</div>' +
               '<div class="text-xs muted mt8">数据 hash ' + TA.esc(String(data.hash || '').slice(0, 16)) +
                 ' · 结果 hash ' + TA.esc(String(result.resultHash || '').slice(0, 16)) +
-                ' · 引擎 ' + TA.esc((job.versions || {}).engine || '') + '</div></div></div>' +
+                ' · 引擎 ' + TA.esc((job.versions || {}).engine || '') + '</div>' +
+              sourceLine(job) + '</div></div>' +
             '<div class="card mb16"><div class="card-head"><span class="ct">核心指标</span>' +
               '<span class="ch-hint">不含样本外检验，不构成投资建议</span></div><div class="card-body">' +
               '<div class="row gap12 wrap">' +

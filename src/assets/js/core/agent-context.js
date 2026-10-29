@@ -2,12 +2,13 @@
 (function (global) {
   'use strict';
   var TA = global.TA;
-  var SAFE_RETURN = /^\/agent(?:\?(?:run|strategy)=[a-zA-Z0-9_.%~-]{1,240})?$/;
+  var SAFE_RETURN = /^\/agent(?:\?(?:run|strategy|draft)=[a-zA-Z0-9_.%~-]{1,240})?$/;
   var ID = /^[a-z][a-z0-9-]{0,63}$/;
 
   function pathFor(params) {
     params = params || {};
     if (typeof params.run === 'string' && params.run.length <= 120) return '/agent?run=' + encodeURIComponent(params.run);
+    if (typeof params.draft === 'string' && params.draft.length <= 120) return '/agent?draft=' + encodeURIComponent(params.draft);
     if (typeof params.strategy === 'string' && params.strategy.length <= 120) return '/agent?strategy=' + encodeURIComponent(params.strategy);
     return '/agent';
   }
