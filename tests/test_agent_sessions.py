@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import agent_sessions
+from backend.assistant import sessions as agent_sessions
 
 
 def reply(text):

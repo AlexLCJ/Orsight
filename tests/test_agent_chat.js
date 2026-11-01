@@ -869,6 +869,9 @@ function draft(overrides = {}) {
     paramsDigest: 'digest', missing: [], missingLabels: [], unsupported: [], issues: [],
     defaults: ['capital'], defaultLabels: ['初始资金'], canConfirm: true,
     rule: { id: 'ma_cross_v1', name: '均线交叉（MA 快/慢）', scope: '单只 A 股、日线、均线交叉' },
+    benchmark: null,
+    benchmarkOptions: [{ id: 'csi300', name: '沪深300', adjustment: '价格指数（不复权）',
+      note: '价格指数涨跌，不含分红与费用。' }],
     question: '用 600519 的 MA5/20 回测', source: { kind: 'chat' }, jobId: null, jobVersion: null,
     confirmation: null, message: '已生成可编辑策略草案。'
   }, overrides);
@@ -1032,7 +1035,7 @@ test('a supplemented draft updates to one operable card while keeping the conver
   const feed = view.feed();
   assert.equal(cardCount(feed), 1, 'only the current version may stay operable');
   assert.equal((feed.match(/data-sd-save=/g) || []).length, 1);
-  assert.equal((feed.match(/data-sd-field=/g) || []).length, 9, 'the old form must not remain editable');
+  assert.equal((feed.match(/data-sd-field=/g) || []).length, 10, 'the old form must not remain editable');
   assert.ok(feed.includes('已由下方草案 v2 取代'));
   assert.ok(feed.includes('还需要补充区间和均线周期'), 'the earlier reply text stays in the conversation');
   const noteAt = feed.indexOf('已由下方草案 v2 取代');
@@ -1086,7 +1089,7 @@ test('refreshing a server conversation keeps one current card and marks the earl
   await flush(); await flush();
   const feed = view.feed();
   assert.equal(cardCount(feed), 1, 'refresh must not duplicate the operable card');
-  assert.equal((feed.match(/data-sd-field=/g) || []).length, 9);
+  assert.equal((feed.match(/data-sd-field=/g) || []).length, 10);
   assert.equal((feed.match(/data-sd-save=/g) || []).length, 1);
   assert.ok(feed.includes('已由下方草案 v2 取代'));
   assert.ok(feed.includes('还需要补充区间和均线周期'));
@@ -1111,6 +1114,34 @@ test('a locally stored conversation with an old draft snapshot also renders only
   await flush();
   const html = view.page.html;
   assert.equal(cardCount(html), 1);
-  assert.equal((html.match(/data-sd-field=/g) || []).length, 9);
+  assert.equal((html.match(/data-sd-field=/g) || []).length, 10);
   assert.ok(html.includes('已由下方草案 v2 取代'));
+});
+
+
+test('the draft card selects and confirms the 沪深300 index benchmark', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  view.send('用 600519 的 MA5/20 回测 2022-07-01 到 2023-12-29，对比沪深300');
+  app.requests[0].resolve(Object.assign(answer('已生成'), { strategyDraft: draft({
+    params: { code: '600519', start: '2022-07-01', end: '2023-12-29', fast: 5, slow: 20,
+      capital: 1000000, commissionBps: 3, stampDutyBps: 5, slippageBps: 2, benchmark: 'csi300' },
+    benchmark: { id: 'csi300', name: '沪深300', adjustment: '价格指数（不复权）' }
+  }) }));
+  await flush();
+  assert.ok(view.feed().includes('沪深300'));
+  assert.match(view.feed(), /data-sd-field="benchmark"/);
+  assert.match(view.feed(), /<option value="csi300" selected>沪深300<\/option>/);
+
+  const card = { querySelectorAll: () => cardInputs({
+    code: '600519', start: '2022-07-01', end: '2023-12-29', fast: 5, slow: 20,
+    capital: 1000000, commissionBps: 3, stampDutyBps: 5, slippageBps: 2, benchmark: 'csi300'
+  }) };
+  view.nodes['#agFeed'].querySelector = () => card;
+  view.root.delegated['[data-sd-confirm]']({}, { getAttribute: () => '1', disabled: false });
+  await flush();
+  assert.equal(app.confirms.length, 1);
+  assert.match(app.confirms[0].message, /指数基准 沪深300/);
+  assert.equal(app.draftCalls[0].payload.params.benchmark, 'csi300');
 });

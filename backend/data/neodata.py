@@ -10,7 +10,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
-from pathlib import Path
 import re
 import threading
 import time
@@ -18,7 +17,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
-ROOT = Path(__file__).resolve().parent
+from backend.paths import ROOT
+
 SKILL_ID = "neodata-financial-search"
 SKILL_DIR = ROOT / "agent" / "skills" / SKILL_ID
 CREDENTIAL_FILE = ROOT / ".cache" / "neodata_credential.json"

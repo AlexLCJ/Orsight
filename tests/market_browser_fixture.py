@@ -9,11 +9,11 @@ from unittest.mock import patch
 import sys
 import time
 
-import agent_catalog
-import backtest_jobs
-import neodata_skill
-import research_runs
-import server
+from backend import server
+from backend.assistant import catalog as agent_catalog
+from backend.backtest import jobs as backtest_jobs
+from backend.data import neodata as neodata_skill
+from backend.research import runs as research_runs
 
 
 CALLS = []

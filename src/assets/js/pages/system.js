@@ -122,7 +122,7 @@
           } else {
             body.innerHTML =
               '<div class="text-sm" style="line-height:2.1">' +
-                '<b>TradingAssistant</b> · 前端交互原型 v0.1<br>' +
+                '<b>Orsight 观序</b><br>AI Research. Informed Decisions.<br>看见规律，判断有据。<br>' +
                 '<span class="muted">完整投资 Web 工作台，以自然语言投研助手为重点；当前展示前端 Demo。</span></div>' +
               '<div class="notice danger mt16"><span class="n-icon">' + TA.icon('alert') + '</span>' +
                 '<div><b>重要声明</b>：本产品所有内容（含 AI 投研输出、回测结果）均<b>不构成投资建议</b>；' +

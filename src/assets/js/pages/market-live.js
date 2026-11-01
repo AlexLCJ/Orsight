@@ -119,7 +119,7 @@
     return {
       html: '<div class="page-head"><div class="ph-left"><div class="page-title">' + title + '</div></div></div>' +
         '<div class="notice danger"><span class="n-icon">' + TA.icon('alert') + '</span><div><b>真实行情暂不可用</b><br>' +
-        TA.esc(state.error || '无法连接本地行情服务。请运行 python3 server.py 后打开 http://127.0.0.1:8765/') +
+        TA.esc(state.error || '无法连接本地行情服务。请运行 python main.py（或 python3 -m backend.server）后打开 http://127.0.0.1:8765/') +
         '<br>页面不会改用模拟行情。</div></div>' +
         '<button class="btn btn-default mt16" id="retryMarket">重试</button>',
       mount: function (root) {

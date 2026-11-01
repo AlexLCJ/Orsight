@@ -20,8 +20,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import server
-import agent_catalog
+from backend import server
+from backend.assistant import catalog as agent_catalog
 
 FAKE_KEY = "sk-FAKE-GATEWAY-KEY-0001"
 FAKE_KEY_2 = "sk-FAKE-GATEWAY-KEY-0002"

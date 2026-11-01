@@ -144,7 +144,7 @@ def install(trade_date, use_neodata):
     recent = dt.date.fromisoformat(trade_date) >= dt.date.today() - dt.timedelta(days=7)
     if not (use_neodata and recent):
         return []
-    import neodata_skill as neodata
+    from backend.data import neodata
 
     period = lambda freq: "年度" if str(freq).lower().startswith("annual") else "季度"
     questions = {

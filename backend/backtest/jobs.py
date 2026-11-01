@@ -19,7 +19,9 @@ from pathlib import Path
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-import backtest_engine
+from backend.backtest import engine as backtest_engine
+from backend.data import benchmarks
+from backend.paths import ROOT
 
 SCHEMA_VERSION = 1
 JOB_ID = re.compile(r"^bt_[0-9a-f]{12}$")
@@ -66,14 +68,16 @@ def tencent_symbol(code):
     return "sz" + code
 
 
-def _fetch_window(code, start, end, timeout=20):
-    """One Tencent window: forward-adjusted daily bars, at most 640 rows ending at ``end``.
+def _fetch_window(code, start, end, timeout=20, symbol=None, qfq=True):
+    """One Tencent window: daily bars ending at ``end``.
 
-    Same endpoint and field order as ta_cn_data.py (date, open, close, high, low,
-    volume). No synthetic fallback: failures become DATA_UNAVAILABLE.
+    Stocks use the forward-adjusted ``fqkline`` endpoint; benchmark indexes pass their
+    explicit provider symbol (for example ``sh000300``) and ``qfq=False``. Same field
+    order as ta_cn_data.py (date, open, close, high, low, volume). No synthetic
+    fallback: failures become DATA_UNAVAILABLE.
     """
-    symbol = tencent_symbol(code)
-    param = "%s,day,%s,%s,2000,qfq" % (symbol, start, end)
+    symbol = symbol or tencent_symbol(code)
+    param = "%s,day,%s,%s,2000,%s" % (symbol, start, end, "qfq" if qfq else "")
     request = Request(KLINE_URL + "param=" + quote(param, safe=","),
                       headers={"User-Agent": "Mozilla/5.0 TradingAssistant"})
     try:
@@ -159,6 +163,18 @@ def _read_json(path, default=None):
         return default
 
 
+def experiment_versions(manifest):
+    """Original run plus any imported user-edited Notebook results."""
+    experiments = manifest.get("experiments")
+    if isinstance(experiments, list) and experiments:
+        return experiments
+    if manifest.get("state") != "succeeded":
+        return []
+    return [{"version": "v1", "label": "原始版本", "customCode": False,
+             "resultHash": manifest.get("resultHash"),
+             "createdAt": manifest.get("finishedAt") or manifest.get("createdAt")}]
+
+
 def public_job(manifest, request, result=None):
     job = {
         "jobId": manifest["jobId"], "state": manifest["state"], "demo": False,
@@ -169,7 +185,9 @@ def public_job(manifest, request, result=None):
         "source": request.get("source") or None,
         "versions": manifest.get("versions") or {},
         "notebook": manifest.get("notebook") or None,
+        "experiments": experiment_versions(manifest),
         "data": manifest.get("data") or None,
+        "benchmark": manifest.get("benchmark") or None,
         "resultHash": manifest.get("resultHash"),
         "error": manifest.get("error") or None,
         "cancelRequestedAt": manifest.get("cancelRequestedAt"),
@@ -211,8 +229,8 @@ def _cell(kind, source):
     return cell
 
 
-def build_notebook(job_id, job_dir, request, snapshot, expected_hash, engine_sha256):
-    """Editable notebook that re-runs the exact same engine on the fixed snapshot."""
+def build_notebook(job_id, job_dir, request, snapshot, expected_hash, engine_sha256, benchmark=None):
+    """Editable notebook that re-runs the exact same engine and snapshots."""
     intro = """# 回测 Notebook · {job}
 
 - 标的：`{code}`　区间：`{start} ~ {end}`
@@ -220,16 +238,24 @@ def build_notebook(job_id, job_dir, request, snapshot, expected_hash, engine_sha
 - 资金：{capital:,.0f} 元；佣金 {commission}bp（每边最低 5 元）、印花税 {stamp}bp（仅卖出）、滑点 {slip}bp
 - 数据：{source}　前复权　截止 {asOf}　抓取 {retrieved}
 - 数据快照 hash：`{data_hash}`
-- 原始结果 hash：`{result_hash}`
+- 原始结果 hash：`{result_hash}`{benchmark_lines}
 
 本 Notebook 由后端按本次 `request.json` 与固定数据快照生成，调用与后端**相同**的
-`backtest_engine.py`。运行后会重算并校验结果 hash；修改代码不会改动后端已保存的结果，
+`backend/backtest/engine.py`。运行后会重算并校验结果 hash；修改代码不会改动后端已保存的结果，
 “另存新版本”会保留你的修改。""".format(
         job=job_id, code=request["code"], start=request["start"], end=request["end"],
         fast=request["fast"], slow=request["slow"], capital=request["capital"],
         commission=request["commissionBps"], stamp=request["stampDutyBps"], slip=request["slippageBps"],
         source=snapshot["source"], asOf=snapshot["asOf"], retrieved=snapshot["retrievedAt"],
-        data_hash=snapshot["hash"], result_hash=expected_hash)
+        data_hash=snapshot["hash"], result_hash=expected_hash,
+        benchmark_lines=(("\n- 指数基准：{name}（{adjustment}）　来源：{source}　截止 {as_of}\n"
+                          "- 指数快照 hash：`{hash}`　共同比较区间：{first} ~ {last}").format(
+            name=benchmark["name"], adjustment=benchmark["adjustment"], source=benchmark["source"],
+            as_of=benchmark["asOf"], hash=benchmark["hash"],
+            first=(benchmark.get("comparison") or benchmark["returned"])["start"]
+            if benchmark.get("comparison") else benchmark["returned"]["first"],
+            last=(benchmark.get("comparison") or benchmark["returned"])["end"]
+            if benchmark.get("comparison") else benchmark["returned"]["last"]) if benchmark else ""))
 
     setup = '''import json, sys
 from pathlib import Path
@@ -237,6 +263,7 @@ from pathlib import Path
 JOB_ID = "{job_id}"
 EXPECTED_RESULT_HASH = "{expected_hash}"
 DATA_HASH = "{data_hash}"
+BENCHMARK_HASH = "{benchmark_hash}"
 JOB_DIR = Path.cwd()
 if not (JOB_DIR / "request.json").is_file():
     JOB_DIR = Path(r"{job_dir}")
@@ -244,40 +271,63 @@ if not (JOB_DIR / "request.json").is_file():
 
 def find_repo(start):
     for path in [start, *start.parents]:
-        if (path / "backtest_engine.py").is_file():
+        if (path / "backend" / "backtest" / "engine.py").is_file():
             return path
     return None
 
 
 REPO = find_repo(JOB_DIR) or Path(r"{repo_dir}")
-if not (REPO / "backtest_engine.py").is_file():
+if not (REPO / "backend" / "backtest" / "engine.py").is_file():
     raise SystemExit("找不到 TradingAssistant 仓库；请从项目目录启动本 Notebook")
 sys.path.insert(0, str(REPO))
-import backtest_engine  # noqa: E402
+from backend.backtest import engine as backtest_engine  # noqa: E402
 
 request = json.loads((JOB_DIR / "request.json").read_text(encoding="utf-8"))
 snapshot = json.loads((JOB_DIR / "data" / "daily.json").read_text(encoding="utf-8"))
 assert snapshot["hash"] == DATA_HASH, "数据快照与生成时不一致"
+benchmark = None
+benchmark_path = JOB_DIR / "data" / "benchmark.json"
+if benchmark_path.is_file():
+    benchmark = json.loads(benchmark_path.read_text(encoding="utf-8"))
+    assert benchmark["hash"] == BENCHMARK_HASH, "指数快照与生成时不一致"
 result = backtest_engine.run(snapshot["bars"], request["params"],
-                             data_hash=snapshot["hash"], request_digest=request["requestDigest"])
+                             data_hash=snapshot["hash"], request_digest=request["requestDigest"],
+                             benchmark=benchmark)
 print("job:", JOB_ID)
-for key in ("totalReturn", "annualizedReturn", "maxDrawdown", "benchmarkReturn", "tradeCount", "tradingDays"):
-    print(key, "=", result["metrics"][key])
-'''.format(job_id=job_id, expected_hash=expected_hash, data_hash=snapshot["hash"], job_dir=job_dir, repo_dir=Path(__file__).resolve().parent)
+for key in ("totalReturn", "annualizedReturn", "maxDrawdown", "benchmarkReturn", "indexReturn",
+            "returnDifferencePct", "tradeCount", "tradingDays"):
+    if key in result["metrics"]:
+        print(key, "=", result["metrics"][key])
+'''.format(job_id=job_id, expected_hash=expected_hash, data_hash=snapshot["hash"],
+             benchmark_hash=(benchmark or {}).get("hash", ""), job_dir=job_dir, repo_dir=ROOT)
 
     verify = '''import datetime
 
-actual = result["resultHash"]
+actual = result.get("resultHash") if isinstance(result, dict) else None
+matches = actual == EXPECTED_RESULT_HASH
+ran_at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+payload = {
+    "jobId": JOB_ID, "resultHash": actual, "matches": matches,
+    "engine": result.get("engine") if isinstance(result, dict) else None,
+    "dataHash": snapshot["hash"], "ranAt": ran_at,
+}
+if benchmark is not None:
+    payload["benchmarkHash"] = benchmark["hash"]
+(JOB_DIR / "notebook_run.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2),
+                                           encoding="utf-8")
+# Always capture the full run result so the product can import a user-edited run as a
+# new experiment version. A changed result is still saved here before the hash check
+# raises; the original backend result.json is never touched.
+(JOB_DIR / "notebook_result.json").write_text(json.dumps({
+    "schemaVersion": 1, "jobId": JOB_ID, "ranAt": ran_at,
+    "dataHash": snapshot["hash"],
+    "benchmarkHash": benchmark["hash"] if benchmark is not None else None,
+    "matchesOriginal": matches, "result": result,
+}, ensure_ascii=False, indent=2), encoding="utf-8")
 print("expected:", EXPECTED_RESULT_HASH)
 print("actual:  ", actual)
-if actual != EXPECTED_RESULT_HASH:
-    raise AssertionError("Notebook 结果与后端保存的结果不一致；请确认使用同一份数据快照与代码版本")
-
-(JOB_DIR / "notebook_run.json").write_text(json.dumps({
-    "jobId": JOB_ID, "resultHash": actual, "matches": True,
-    "engine": result["engine"], "dataHash": snapshot["hash"],
-    "ranAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-}, ensure_ascii=False, indent=2), encoding="utf-8")
+if not matches:
+    raise AssertionError("Notebook 结果与后端保存的原始结果不一致；已保存本次结果，可在报告页导入为新的实验版本")
 print("一致性校验通过，已将本次运行写入 notebook_run.json")
 '''
 
@@ -285,7 +335,12 @@ print("一致性校验通过，已将本次运行写入 notebook_run.json")
 
 values = [point["equity"] for point in result["equity"]]
 bench = [point["benchmark"] for point in result["equity"]]
-low, high = min(values + bench), max(values + bench)
+index = [point.get("index") for point in result["equity"]]
+series = [("策略净值", values, "#2675d9", "2"), ("同标的买入持有", bench, "#9aa4b2", "1.5")]
+if index and all(value is not None for value in index):
+    series.append(("指数基准", index, "#e0a23b", "1.5"))
+all_values = [value for _, values_, _, _ in series for value in values_]
+low, high = min(all_values), max(all_values)
 span = max(high - low, 1e-9)
 
 
@@ -295,12 +350,13 @@ def points(series):
         for i, value in enumerate(series))
 
 
+text = " / ".join(name for name, _, _, _ in series)
+lines = "".join(
+    '<polyline points="' + points(values_) + '" fill="none" stroke="' + color + '" stroke-width="' + width + '"/>'
+    for _, values_, color, width in series)
 display(SVG(
     '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="250">'
-    '<text x="20" y="18" font-size="12">策略净值（蓝） / 买入持有基准（灰）</text>'
-    '<polyline points="' + points(bench) + '" fill="none" stroke="#9aa4b2" stroke-width="1.5"/>'
-    '<polyline points="' + points(values) + '" fill="none" stroke="#2675d9" stroke-width="2"/>'
-    '</svg>'))
+    '<text x="20" y="18" font-size="12">' + text + '</text>' + lines + '</svg>'))
 '''
 
     trades = '''if result["trades"]:
@@ -322,7 +378,9 @@ if result["openPosition"]:
                 "tradingassistant": {"jobId": job_id, "schemaVersion": SCHEMA_VERSION,
                                      "requestDigest": request["requestDigest"], "dataHash": snapshot["hash"],
                                      "expectedResultHash": expected_hash, "engine": backtest_engine.ENGINE,
-                                     "engineSha256": engine_sha256, "demo": False},
+                                     "engineSha256": engine_sha256, "demo": False,
+                                     "benchmark": ({"id": benchmark["id"], "hash": benchmark["hash"]}
+                                                   if benchmark else None)},
             },
             "cells": [_cell("markdown", intro), _cell("code", setup), _cell("code", verify),
                       _cell("code", chart), _cell("code", trades)]}
@@ -338,10 +396,11 @@ def engine_sha256():
 class Store:
     """Filesystem job store under .cache/backtests/<jobId>/."""
 
-    def __init__(self, root, fetcher=fetch_daily, runner=None, now=_now):
+    def __init__(self, root, fetcher=fetch_daily, runner=None, now=_now, benchmark_fetcher=None):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.fetcher = fetcher
+        self.benchmark_fetcher = benchmark_fetcher or benchmarks.fetch_daily
         self.now = now
         self._lock = threading.Lock()
         self._runner = runner
@@ -407,14 +466,26 @@ class Store:
         items.sort(key=lambda job: job.get("createdAt") or "", reverse=True)
         return items[:max(1, min(int(limit or 50), 200))]
 
-    def result(self, job_id):
+    def result(self, job_id, version=None):
         directory, manifest, request = self._load(job_id)
         if manifest.get("state") != "succeeded":
             raise JobError(409, "JOB_NOT_SUCCEEDED", "任务尚未成功完成，暂无回测结果")
-        payload = _read_json(directory / "result.json")
-        if not payload:
-            raise JobError(409, "JOB_NOT_SUCCEEDED", "结果文件缺失")
-        return self._live_notebook(directory, public_job(manifest, request, payload)), payload
+        selected = "v1" if version in (None, "", "original") else str(version)
+        if selected != "v1":
+            experiment = next((item for item in experiment_versions(manifest)
+                               if item.get("version") == selected), None)
+            if not experiment:
+                raise JobError(404, "EXPERIMENT_NOT_FOUND", "没有这个实验版本")
+            payload = _read_json(directory / experiment["result"])
+            if not payload:
+                raise JobError(409, "JOB_NOT_SUCCEEDED", "该实验版本结果文件缺失")
+        else:
+            payload = _read_json(directory / "result.json")
+            if not payload:
+                raise JobError(409, "JOB_NOT_SUCCEEDED", "结果文件缺失")
+        job = public_job(manifest, request, payload)
+        job["selectedVersion"] = selected
+        return self._live_notebook(directory, job), payload
 
     def notebook_path(self, job_id, version="original"):
         directory, manifest, _request = self._load(job_id)
@@ -453,10 +524,119 @@ class Store:
         self._log(directory, "保存 Notebook 新版本 %s" % version)
         return public_job(manifest, request)
 
-    def lab_descriptor(self, job_id):
+    def import_experiment(self, job_id):
+        """Import the current working Notebook's captured run as a new experiment version.
+
+        The user runs the edited Notebook in Lab; execution stays in Jupyter, this method
+        only freezes the current Notebook and its captured result under versions/vN.
+        """
+        directory, manifest, request = self._load(job_id)
+        if manifest.get("state") != "succeeded":
+            raise JobError(409, "JOB_NOT_SUCCEEDED", "任务尚未成功完成，不能保存实验版本")
+        working = directory / "strategy.ipynb"
+        if not working.is_file() or not manifest.get("notebook"):
+            raise JobError(404, "NOTEBOOK_NOT_FOUND", "这次回测暂无 Notebook")
+        run = _read_json(directory / "notebook_result.json")
+        if not run:
+            raise JobError(409, "NOTEBOOK_RUN_NOT_FOUND",
+                           "没有找到本次 Notebook 运行结果：请先在 Lab 打开该任务 Notebook，"
+                           "运行含结果计算的单元格后再保存；旧任务需要重新创建后生成的 Notebook")
+        if run.get("jobId") != job_id:
+            raise JobError(400, "INVALID_RUN_RESULT", "Notebook 运行结果不属于这个任务")
+        result = run.get("result")
+        required_metrics = ("totalReturn", "annualizedReturn", "maxDrawdown", "benchmarkReturn",
+                            "tradeCount", "winRate", "exposureDays", "finalEquity")
+        if (not isinstance(result, dict) or not isinstance(result.get("metrics"), dict)
+                or not isinstance(result.get("equity"), list) or not isinstance(result.get("trades"), list)
+                or not result["equity"] or not all(isinstance(result["metrics"].get(key), (int, float))
+                                                  for key in required_metrics)):
+            raise JobError(400, "INVALID_RUN_RESULT",
+                           "Notebook 结果缺少指标/净值/成交结构；请保留产品 Notebook 的结果结构")
+        data_hash = (manifest.get("data") or {}).get("hash")
+        if run.get("dataHash") != data_hash:
+            raise JobError(409, "DATA_HASH_MISMATCH",
+                           "Notebook 运行使用的数据快照与本任务不一致，请从本任务目录重新运行")
+        benchmark = manifest.get("benchmark") or None
+        if benchmark and run.get("benchmarkHash") != benchmark.get("hash"):
+            raise JobError(409, "BENCHMARK_HASH_MISMATCH",
+                           "Notebook 运行使用的指数快照与本任务不一致，请从本任务目录重新运行")
+        data = working.read_bytes()
+        notebook_sha = _sha256_bytes(data)
+        original_sha = (manifest.get("notebook") or {}).get("originalSha256")
+        matches_original = run.get("matchesOriginal")
+        if notebook_sha == original_sha and matches_original is True:
+            raise JobError(409, "NOTEBOOK_UNCHANGED",
+                           "当前 Notebook 与原始版本一致；请先修改代码并在 Lab 运行，再保存为新实验版本")
+        if not isinstance(result.get("resultHash"), str) or not result["resultHash"]:
+            result["resultHash"] = backtest_engine.digest(result)
+
+        with self._lock:
+            manifest = self._manifest(directory)
+            experiments = experiment_versions(manifest)
+            for existing in experiments:
+                if (existing.get("notebookSha256") == notebook_sha
+                        and existing.get("sourceRanAt") == run.get("ranAt")):
+                    version = existing["version"]
+                    job = public_job(manifest, request, result)
+                    job["selectedVersion"] = version
+                    return self._live_notebook(directory, job), existing
+            versions = (manifest.get("notebook") or {}).get("versions") or []
+            version = "v%d" % (len(versions) + 1)
+            target = directory / "versions" / version
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "strategy.ipynb").write_bytes(data)
+            _write_json(target / "result.json", result)
+            entry = {"version": version, "label": "自定义代码 " + version, "customCode": True,
+                     "result": "versions/%s/result.json" % version,
+                     "resultHash": result["resultHash"], "notebookSha256": notebook_sha,
+                     "dataHash": data_hash,
+                     "benchmarkHash": (benchmark or {}).get("hash"),
+                     "matchesOriginal": matches_original is True,
+                     "sourceRanAt": run.get("ranAt"), "importedAt": self.now()}
+            _write_json(target / "run.json", dict(entry, jobId=job_id))
+            notebook_entry = {"version": version, "sha256": notebook_sha, "savedAt": self.now(),
+                              "note": "自定义代码运行结果", "experiment": True}
+            manifest.setdefault("notebook", {}).setdefault("versions", []).append(notebook_entry)
+            experiments.append(entry)
+            manifest["experiments"] = experiments
+            manifest["updatedAt"] = self.now()
+            _write_json(directory / "manifest.json", manifest)
+        self._log(directory, "导入 Notebook 运行结果为实验版本 %s（%s）" % (version, result["resultHash"][:12]))
+        job = public_job(manifest, request, result)
+        job["selectedVersion"] = version
+        return self._live_notebook(directory, job), entry
+
+    def lab_descriptor(self, job_id, version="original"):
         directory, manifest, _request = self._load(job_id)
         notebook = manifest.get("notebook") or {}
-        if not notebook or not (directory / "strategy.ipynb").is_file():
+        if not notebook:
+            return None
+        selected = str(version or "original")
+        experiment = None
+        if selected not in ("original", "", "v1", "working", "current"):
+            if not re.fullmatch(r"v[0-9]{1,3}", selected):
+                raise JobError(400, "INVALID_INPUT", "Notebook 版本不正确")
+            experiment = next((item for item in experiment_versions(manifest)
+                               if item.get("version") == selected), None)
+            if not experiment:
+                raise JobError(404, "EXPERIMENT_NOT_FOUND", "没有这个实验版本")
+            path = directory / "versions" / selected / "strategy.ipynb"
+            if not path.is_file():
+                raise JobError(404, "NOTEBOOK_NOT_FOUND", "该实验版本的 Notebook 不存在")
+            data = path.read_bytes()
+            sha = _sha256_bytes(data)
+            return {
+                "status": "ready", "backtestId": job_id, "demo": False,
+                "launchUrl": "/jupyter/lab/tree/%s/versions/%s/strategy.ipynb" % (quote(job_id), selected),
+                "notebook": {"path": "%s/versions/%s/strategy.ipynb" % (job_id, selected), "format": "ipynb",
+                             "version": selected, "sha256": sha, "workingSha256": sha,
+                             "modified": False, "expectedResultHash": experiment.get("resultHash")},
+                "dataHash": (manifest.get("data") or {}).get("hash"),
+                "benchmarkHash": (manifest.get("benchmark") or {}).get("hash"),
+                "resultHash": experiment.get("resultHash"),
+                "environmentId": (manifest.get("versions") or {}).get("environment"),
+            }
+        if not (directory / "strategy.ipynb").is_file():
             return None
         working = (directory / "strategy.ipynb").read_bytes()
         return {
@@ -469,6 +649,7 @@ class Store:
                          "modified": _sha256_bytes(working) != notebook.get("originalSha256"),
                          "expectedResultHash": notebook.get("expectedResultHash")},
             "dataHash": (manifest.get("data") or {}).get("hash"),
+            "benchmarkHash": (manifest.get("benchmark") or {}).get("hash"),
             "resultHash": manifest.get("resultHash"),
             "environmentId": (manifest.get("versions") or {}).get("environment"),
         }
@@ -507,7 +688,8 @@ class Store:
                    "code": params["code"], "start": params["start"], "end": params["end"],
                    "fast": params["fast"], "slow": params["slow"], "capital": params["capital"],
                    "commissionBps": params["commissionBps"], "stampDutyBps": params["stampDutyBps"],
-                   "slippageBps": params["slippageBps"], "strategy": params["strategy"]}
+                   "slippageBps": params["slippageBps"], "strategy": params["strategy"],
+                   "benchmark": params.get("benchmark")}
         manifest = {
             "schemaVersion": SCHEMA_VERSION, "jobId": job_id, "clientRequestId": client_id or "",
             "requestDigest": request_digest, "state": "queued", "createdAt": created, "updatedAt": created,
@@ -597,24 +779,58 @@ class Store:
             _write_json(directory / "data" / "snapshot.json", meta)
             self._log(directory, "快照完成：%d 条，区间内 %d 条，hash %s" % (len(bars), len(in_range), snapshot["hash"][:12]))
 
+            benchmark_snapshot = benchmark_meta = index_bars = None
+            if params.get("benchmark"):
+                try:
+                    option = benchmarks.get(params["benchmark"])
+                except benchmarks.BenchmarkError as exc:
+                    return self._fail(directory, exc.code, exc.message)
+                self._log(directory, "开始取指数基准：%s %s ~ %s" % (option["name"], params["start"], params["end"]))
+                try:
+                    index_bars = self.benchmark_fetcher(option["id"], params["start"], params["end"])
+                except (DataError, benchmarks.BenchmarkError) as exc:
+                    return self._fail(directory, exc.code, exc.message)
+                except Exception as exc:  # network adapters must not become fake values
+                    return self._fail(directory, "DATA_UNAVAILABLE",
+                                      "指数基准读取失败（%s）" % type(exc).__name__)
+                if self._cancelled(directory):
+                    return self._update(directory, state="cancelled", finishedAt=self.now())
+                benchmark_snapshot = benchmarks.snapshot_document(
+                    option, index_bars, self.now(), params["start"], params["end"])
+                _write_json(directory / "data" / "benchmark.json", benchmark_snapshot)
+                benchmark_meta = {key: value for key, value in benchmark_snapshot.items()
+                                  if key != "bars"}
+                self._log(directory, "指数基准快照完成：%d 条，hash %s" % (
+                    len(index_bars), benchmark_snapshot["hash"][:12]))
+
             try:
-                result = backtest_engine.run(bars, params, data_hash=snapshot["hash"],
-                                             request_digest=request["requestDigest"])
+                result = backtest_engine.run(
+                    bars, params, data_hash=snapshot["hash"],
+                    request_digest=request["requestDigest"],
+                    benchmark=benchmark_snapshot)
             except backtest_engine.BacktestInputError as exc:
                 return self._fail(directory, exc.code, exc.message)
             if self._cancelled(directory):
                 return self._update(directory, state="cancelled", finishedAt=self.now())
+            if benchmark_meta and result.get("comparison"):
+                benchmark_meta["comparison"] = result["comparison"]
 
             _write_json(directory / "result.json", result)
-            self._write_csv(directory / "equity.csv", ("date", "equity", "benchmark"),
-                            [(point["date"], point["equity"], point["benchmark"]) for point in result["equity"]])
+            if "index" in result:
+                self._write_csv(directory / "equity.csv", ("date", "equity", "benchmark", "index"),
+                                [(point["date"], point["equity"], point["benchmark"], point.get("index"))
+                                 for point in result["equity"]])
+            else:
+                self._write_csv(directory / "equity.csv", ("date", "equity", "benchmark"),
+                                [(point["date"], point["equity"], point["benchmark"]) for point in result["equity"]])
             self._write_csv(directory / "trades.csv",
                             ("entryDate", "entryPrice", "exitDate", "exitPrice", "shares", "holdDays", "pnl", "returnPct"),
                             [[trade[key] for key in ("entryDate", "entryPrice", "exitDate", "exitPrice",
                                                      "shares", "holdDays", "pnl", "returnPct")]
                              for trade in result["trades"]])
 
-            notebook = build_notebook(job_id, directory, request, meta, result["resultHash"], engine_sha256())
+            notebook = build_notebook(job_id, directory, request, meta, result["resultHash"],
+                                      engine_sha256(), benchmark=benchmark_meta)
             text = json.dumps(notebook, ensure_ascii=False, indent=1)
             original = directory / "original" / "strategy.ipynb"
             original.parent.mkdir(parents=True, exist_ok=True)
@@ -622,9 +838,12 @@ class Store:
             working = directory / "strategy.ipynb"
             if not working.exists():
                 working.write_text(text, encoding="utf-8")
+            versions = {**manifest["versions"], "dataHash": snapshot["hash"]}
+            if benchmark_meta:
+                versions["benchmarkHash"] = benchmark_meta["hash"]
             self._update(directory, state="succeeded", finishedAt=self.now(),
-                         versions={**manifest["versions"], "dataHash": snapshot["hash"]},
-                         data=meta, resultHash=result["resultHash"],
+                         versions=versions, data=meta, benchmark=benchmark_meta,
+                         resultHash=result["resultHash"],
                          notebook={"original": "original/strategy.ipynb", "working": "strategy.ipynb",
                                    "originalSha256": _sha256_bytes(original.read_bytes()),
                                    "workingSha256": _sha256_bytes(working.read_bytes()),

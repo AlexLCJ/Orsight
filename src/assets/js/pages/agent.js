@@ -276,8 +276,9 @@
     return '<div class="ag-answer-title">回复</div><p>' + TA.esc(message.text || '') + '</p>';
   }
   function feedHtml(record, busy) {
-    if (!record) return '<div class="ag-chat-welcome"><h1>今天想研究什么？</h1>' +
-      '<p>从一个问题开始，慢慢找到值得相信的证据。</p>' +
+    if (!record) return '<div class="ag-chat-welcome"><div class="ag-brand-eyebrow"><span class="orsight-symbol" aria-hidden="true"></span><span class="ag-brand-wordmark"><span>ORSIGHT</span><span>观序</span></span></div>' +
+      '<h1>看见规律，判断有据。</h1>' +
+      '<p>AI Research. Informed Decisions.<br><span>今天想研究什么？从一个问题开始，找到值得相信的证据。</span></p>' +
       '<div class="ag-prompt-label">可以试着问</div><div class="ag-prompt-list">' + EXAMPLES.map(function (example) {
         return '<button type="button" data-example="' + TA.esc(example.text) + '"><span>' +
           '<b>' + example.title + '</b><small>' + TA.esc(example.text) + '</small></span>' + TA.icon('chevronRight', 'sm') + '</button>';
@@ -546,7 +547,11 @@
         var params = {};
         Array.prototype.forEach.call(card.querySelectorAll('[data-sd-field]'), function (input) {
           var key = input.getAttribute('data-sd-field');
-          if (key && input.value !== '') params[key] = input.value;
+          if (!key) return;
+          // An empty benchmark is an explicit "no index", so it must be sent to clear
+          // a previous selection; other empty fields keep their current draft value.
+          if (key === 'benchmark') params[key] = input.value;
+          else if (input.value !== '') params[key] = input.value;
         });
         return params;
       }
@@ -607,10 +612,14 @@
         if (!message || !params) return;
         var p = message.draft.params || {}, code = params.code || p.code || '', start = params.start || p.start || '',
           end = params.end || p.end || '', fast = params.fast || p.fast || '', slow = params.slow || p.slow || '';
+        var benchmark = (message.draft.benchmarkOptions || []).filter(function (item) {
+          return item.id === params.benchmark;
+        })[0];
         TA.ui.confirm({
           title: '确认并创建真实回测？',
           message: '标的 ' + TA.esc(code) + '，区间 ' + TA.esc(start) + ' ~ ' + TA.esc(end) + '，MA' + TA.esc(fast) + '/' + TA.esc(slow) +
-            ' 交叉。<br><br>确认后会在本机用腾讯财经前复权日线真实计算，并保存任务、报告与 Notebook。' +
+            ' 交叉，指数基准 ' + TA.esc(benchmark ? benchmark.name : '不对比') +
+            '。<br><br>确认后会在本机用腾讯财经前复权日线真实计算，并保存任务、报告与 Notebook。' +
             '取数失败或参数校验不通过会直接报错，不会回退演示数据。',
           okText: '确认并创建'
         }).then(function (ok) {
@@ -1242,7 +1251,7 @@
           if (!root.isConnected) return;
           root.querySelector('#agProviderCount').textContent = '读取失败';
           root.querySelector('#agProviderList').innerHTML = '<div class="ag-provider-empty">' + TA.icon('alert') + '<div><b>无法读取模型配置</b><p>' +
-            TA.esc(error.message) + '。请通过 python server.py 启动后再打开本页。</p></div></div>';
+            TA.esc(error.message) + '。请通过 python main.py（或 python -m backend.server）启动后再打开本页。</p></div></div>';
         });
       }
       function renderForm() {

@@ -1,4 +1,4 @@
-"""Stand-in for research_worker.py: speaks the same JSON-lines protocol, no model or network.
+"""Stand-in for backend/research/worker.py: speaks the same JSON-lines protocol, no model or network.
 
 The ticker selects the scenario: SILENT* never emits, STALL* hangs after one role,
 SLOW* waits to be cancelled, PART* stops after four roles, FAIL* reports an error,

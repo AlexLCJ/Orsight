@@ -12,18 +12,21 @@
   transition: background .25s var(--ease), border-color .25s var(--ease);
 }
 
-.logo { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.logo { display: flex; align-items: center; gap: 10px; flex-shrink: 0; min-height: 40px; }
+.orsight-symbol {
+  display: block; flex-shrink: 0; width: 36px; height: 36px;
+  background: currentColor; color: var(--brand-mark);
+  -webkit-mask: url('../brand/orsight-symbol.svg') center / contain no-repeat;
+  mask: url('../brand/orsight-symbol.svg') center / contain no-repeat;
+}
 .logo-icon {
-  width: 28px; height: 28px; border-radius: 7px; background: var(--brand);
-  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-  color: #fff;
+  width: 36px; height: 36px;
 }
-.logo-icon svg { width: 15px; height: 15px; }
-.logo-text { font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: .2px; }
-.logo::after {
-  content: "零代码策略验证"; font-size: 10px; color: var(--muted-2); margin-left: 3px;
-  padding-left: 9px; border-left: 1px solid var(--border); white-space: nowrap;
-}
+.logo-copy { display: flex; flex-direction: column; }
+.logo-text { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; color: var(--text); white-space: nowrap; line-height: 1; }
+.logo-en { font-family: 'Avenir Next', 'Helvetica Neue', sans-serif; font-size: 21px; font-weight: 650; letter-spacing: -.8px; }
+.logo-cn { margin-left: 2px; font-size: 13px; font-weight: 500; letter-spacing: .14em; line-height: 14px; }
+.logo:focus-visible { outline: 2px solid var(--brand); outline-offset: 4px; border-radius: 4px; }
 
 .nav { display: flex; gap: 2px; margin-left: 20px; height: 100%; }
 .nav-item {
@@ -228,18 +231,28 @@ body.sidebar-collapsed .workspace { justify-content: center; }
   .nav { margin-left: 8px; }
   .nav-item { padding: 0 9px; }
   .search-trigger { width: 210px; }
-  .logo::after { display: none; }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-grid.g6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .grid-4, .grid-5, .grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 1024px) {
+  .topbar { gap: 8px; }
+  .topbar-right { gap: 6px; }
   .search-trigger { width: 40px; padding: 0 10px; }
   .search-trigger .ph, .search-trigger kbd { display: none; }
   .nav-item { padding: 0 7px; font-size: 13px; }
   .split-2-1, .split-1-2 { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 768px) {
+  .topbar { padding: 0 12px; }
+  .logo { gap: 7px; }
+  .logo-icon { width: 30px; height: 30px; }
+  .logo-en { font-size: 19px; }
+  .logo-text { gap: 2px; }
+  .logo-cn { font-size: 12px; line-height: 13px; }
+  .topbar-right .icon-btn, .topbar-right .avatar, .search-trigger { width: 32px; height: 32px; }
+  #mobileMenuBtn { width: 32px; height: 32px; }
+  .topbar-right .search-trigger { width: 32px; padding: 0; justify-content: center; }
   body { --sidebar-w: 0px; }
   .sidebar {
     transform: translateX(-100%); width: 232px; box-shadow: var(--shadow-lg);
@@ -256,4 +269,8 @@ body.sidebar-collapsed .workspace { justify-content: center; }
   .stat-grid, .stat-grid.g3, .stat-grid.g5, .stat-grid.g6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-2, .grid-3, .grid-4, .grid-5, .grid-6 { grid-template-columns: minmax(0, 1fr); }
   .page-head { flex-direction: column; }
+}
+@media (max-width: 480px) {
+  #notifyBtn { display: none; }
+  .logo-en { font-size: 18px; }
 }
