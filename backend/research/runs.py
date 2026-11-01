@@ -1,6 +1,7 @@
 """Server-side lifecycle for TradingAgents four-team research runs.
 
-A run is one isolated worker process (research_worker.py in .cache/venvs/research).
+A run is one isolated worker process (`python -m backend.research.worker` in
+.cache/venvs/research) with the repository root as its working directory.
 The browser only sees validated, credential-free state: per-role status and reports,
 usage, the final decision and safe error categories.
 """
@@ -17,12 +18,12 @@ import subprocess
 import threading
 import time
 
-from launcher_process import ManagedProcess
+from backend import paths
+from backend.paths import ROOT
+from backend.runtime.process import ManagedProcess
 
 
-ROOT = Path(__file__).resolve().parent
 RUNS_DIR = ROOT / ".cache" / "research" / "runs"
-WORKER = ROOT / "research_worker.py"
 VENDOR = ROOT / "vendor" / "TradingAgents"
 VENV = ROOT / ".cache" / "venvs" / "research"
 RUN_ID = re.compile(r"run-[0-9a-f]{16}")
@@ -216,8 +217,12 @@ class RunManager:
     def _execute(self, run_id, job):
         secret = job["provider"]["apiKey"]
         env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
-        env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
-        command = self.command or [str(self.python or python_path()), "-u", str(WORKER)]
+        # The worker is started with ``-m``; make the package importable even when a
+        # caller (or a test) runs it from another working directory. This is an
+        # internal path, not a requirement on the user's PYTHONPATH.
+        env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1",
+                   PYTHONPATH=str(paths.ROOT))
+        command = self.command or [str(self.python or python_path()), "-u", "-m", "backend.research.worker"]
         child, watchdog = None, None
         started = time.monotonic()
         try:

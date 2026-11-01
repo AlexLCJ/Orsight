@@ -8,7 +8,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import server
+from backend import server
 
 FAKE_KEY = "sk-FAKE-KEY-FOR-TESTING-1234"
 

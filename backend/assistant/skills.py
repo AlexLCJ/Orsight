@@ -23,7 +23,9 @@ import threading
 import zipfile
 
 
-ROOT = Path(__file__).resolve().parent
+from backend.paths import ROOT
+
+
 BUILTIN_DIR = ROOT / "agent" / "skills"
 IMPORT_DIR = ROOT / ".cache" / "skills" / "imported"
 BUILTIN_METHODS = ("earnings-analysis", "comps-analysis")

@@ -15,7 +15,7 @@
     muted: 'var(--muted-2)',
     grid: 'var(--grid-line)',
     axis: 'var(--border)',
-    palette: ['#3978EB', '#F2B137', '#2BA471', '#E34D59', '#7B61FF', '#00A6A7', '#D96BB0', '#8A919C']
+    palette: ['#AD542F', '#F2B137', '#2BA471', '#E34D59', '#7B61FF', '#00A6A7', '#D96BB0', '#8A919C']
   };
 
   function w(el) {

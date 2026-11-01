@@ -14,10 +14,10 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import agent_catalog
-import research_runs as runs
-import research_worker as worker
-import server
+from backend import server
+from backend.assistant import catalog as agent_catalog
+from backend.research import runs as runs
+from backend.research import worker as worker
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKE = [sys.executable, "-u", str(ROOT / "tests" / "fake_research_worker.py")]

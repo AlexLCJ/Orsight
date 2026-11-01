@@ -1,6 +1,6 @@
 # 回测代码查看与原生 JupyterLab
 
-> 本次更新：2026-10-29，开发基线 `c43bf12`。手工均线真实回测、任务产物、Lab 映射及助手草案确认/交接已开发。Notebook 由后端按同一请求和固定快照生成，Lab 可运行并校验结果；任务成功不等于后端曾用 Jupyter 内核执行整份 Notebook。旧 `bt_1~bt_5` 合成演示隔离到 `_demo/` 并持续标识。契约见 [ADR 0002](./adr/0002-backtest-notebook-artifact-contract.md)，开发清单见 PRD 第 7.2 节。
+> 本次更新：2026-11-01，开发基线 `d5b9283`，目录整理与指数基准改动尚未提交；Python 实现位置见[项目目录](./项目目录.md)。手工均线真实回测、任务产物、Lab 映射及助手草案确认/交接已开发。Notebook 由后端按同一请求和固定快照生成，Lab 可运行并校验结果；任务成功不等于后端曾用 Jupyter 内核执行整份 Notebook。旧 `bt_1~bt_5` 合成演示隔离到 `_demo/` 并持续标识。契约见 [ADR 0002](./adr/0002-backtest-notebook-artifact-contract.md)，开发清单见 PRD 第 7.2 节。
 
 名称说明：“助手”指 PRD 7.2.4 的投研智能助手；2026-10-08 的 Anaconda 演示记录保留为历史，不作为当前环境或跨平台证明。
 
@@ -9,13 +9,14 @@
 此处 `[x]` 只表示实现完成；第 5 节和 acceptance 文档单独记录验证范围。
 
 - [x] macOS arm64 / CPython 3.12 的 Lab 哈希锁与项目内环境准备入口。
-- [x] `main.py` 发现项目 Lab 后自动启动；缺环境时给准备命令，支持显式关闭。
+- [x] 根目录 `main.py`（实现为 `backend/runtime/launcher.py`）发现项目 Lab 后自动启动；缺环境时给准备命令，支持显式关闭。
 - [x] 回测任务 ID 映射真实 `strategy.ipynb`，代码页同源嵌入原生 Lab。
 - [x] Notebook 与数据快照、计算引擎、原始结果 hash 关联；提供重算校验单元格。
+- [x] 可选沪深300指数基准快照（`data/benchmark.json`）与股票快照一起复算；旧 Notebook/旧任务不受影响。
 - [x] HTTP/WebSocket 代理、后端认证注入、HTML token 剥离和路径边界校验。
 - [x] 下载原始/当前 Notebook、另存版本、工作副本修改标识；旧 Demo 独立目录与标识。
 - [x] 助手草案与确认版本交接至本套回测/Notebook 服务；确认创建的 job 仍按本方案生成 Notebook，并保留草案/版本/会话关联。
-- [ ] 用户修改 Notebook 后的受控执行与新结果回传。
+- [x] 用户在 Lab 修改并运行 Notebook 后，可通过报告页“保存 Lab 运行结果”导入为同一任务的独立实验版本（`versions/vN`）；原始 Notebook/结果/hash 不被覆盖，报告可切换版本。后端不自动执行用户代码。
 - [ ] 更多策略、指数基准及有数据支撑的真实成交约束。
 
 ## 1. 启动与环境
@@ -35,7 +36,10 @@ Lab 的 `root_dir` 是 `.cache/backtests`：
 │   ├── strategy.ipynb       # 工作副本：Lab 中查看/编辑/保存的就是它
 │   ├── original/strategy.ipynb
 │   ├── data/daily.json      # 固定数据快照
-│   └── result.json
+│   ├── data/benchmark.json  # 可选指数基准快照
+│   ├── result.json          # 原始结果，只读；导入自定义版本也不会覆盖
+│   ├── notebook_result.json # 用户在 Lab 运行后捕获的本次结果（用于导入版本）
+│   └── versions/vN/         # 另存 Notebook 或导入的自定义实验版本
 ├── _demo/bt_1..bt_5/        # 旧合成演示，始终 demo=true
 └── .lab/                    # Jupyter 运行时：config、kernels、settings、workspaces、日志
 ```
@@ -83,10 +87,10 @@ Lab 的 HTTP 与内核 WebSocket 由产品服务代理，Jupyter token 只保存
 ## 4. Notebook 与结果一致性
 
 - 后端按同一 `request.json` 与 `data/daily.json` 生成 Notebook，metadata 记录 `jobId`、`requestDigest`、`dataHash`、`engineSha256`、`expectedResultHash`。
-- Notebook 代码用 `sys.path` 找到仓库并 `import backtest_engine`，调用与后端相同的确定性函数，不复制算法。
+- 新 Notebook 代码用 `sys.path` 找到仓库并 `from backend.backtest import engine`，调用与后端相同的确定性函数，不复制算法；选择指数基准时同时读取任务目录 `data/benchmark.json` 的冻结指数快照并复算三条曲线，校验股票/指数快照 hash。2026-10-30 之前生成的旧 Notebook 仍用根目录 `backtest_engine.py` 兼容转发，旧任务继续按原语义运行。
 - 运行后重算 `resultHash` 并比对；一致才写 `notebook_run.json`（`matches: true`、时间、哈希），不一致抛错。
 - 用户编辑保存的是工作副本；报告页标注“工作副本已修改，结果仍对应原始版本”。“另存新版本”写入 `versions/vN/`，原始 Notebook、`manifest`、`result.json` 不被覆盖。
-- 首版不自动执行用户修改后的代码，也不把 Lab 里的运行结果回写产品结果；页面明确提示“另存新版本后在 Lab 运行”。
+- 后端不自动执行用户修改后的代码；用户在 Lab 手动运行后，报告页可把当前工作副本与 `notebook_result.json` 中的本次运行结果保存为新的实验版本，原始结果文件与 hash 不动。页面明确提示“先修改并在 Lab 运行，再保存为新实验版本”。旧版本 Notebook 未捕获运行结果时不能导入，会提示重新创建任务。
 
 ## 5. 当前证据与边界
 

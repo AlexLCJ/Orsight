@@ -89,7 +89,7 @@ print(f"[OK] Pi Node running on port {PI_PORT}")
 # Step 3: Start Python Server
 print(f"\n[4] Starting Python server on port {PYTHON_PORT}...")
 python_proc = subprocess.Popen(
-    ["python", "server.py", "--port", str(PYTHON_PORT)],
+    ["python", "-m", "backend.server", "--port", str(PYTHON_PORT)],
     cwd=str(BASE_DIR.parent),
     stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT

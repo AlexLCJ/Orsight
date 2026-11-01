@@ -11,10 +11,10 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import agent_sessions
-import backtest_jobs
-import server
-import strategy_drafts
+from backend import server
+from backend.assistant import sessions as agent_sessions
+from backend.backtest import drafts as strategy_drafts
+from backend.backtest import jobs as backtest_jobs
 
 ROOT = Path(__file__).resolve().parent
 BARS = []
@@ -75,6 +75,14 @@ class ParseTests(unittest.TestCase):
         parsed = strategy_drafts.parse_message("用600519回测，要求PE低于20并加止损")
         self.assertIn("估值/财务指标（PE/PB/ROE/EPS）", parsed["unsupported"])
         self.assertIn("止盈止损规则", parsed["unsupported"])
+
+    def test_benchmark_is_extracted_and_other_indexes_are_reported_unsupported(self):
+        parsed = strategy_drafts.parse_message(
+            "用 600519 的 MA5/20 回测 2022-07-01 到 2023-12-29，对比沪深300")
+        self.assertEqual(parsed["params"]["benchmark"], "csi300")
+        self.assertEqual(parsed["unsupported"], [])
+        other = strategy_drafts.parse_message("用600519的MA5/20回测2022-01-01到2023-01-01，对比中证500")
+        self.assertIn("其他指数基准（当前仅沪深300）", other["unsupported"])
 
     def test_definition_questions_and_result_questions_are_not_strategy_requests(self):
         self.assertFalse(strategy_drafts.is_strategy_request("回测是什么意思？"))
@@ -212,6 +220,24 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(again["jobId"], first["jobId"])
         self.assertEqual(len(self.jobs), 1)
 
+    def test_benchmark_change_bumps_version_invalidates_confirmation_and_reaches_the_job(self):
+        draft = self.create(message="用 600519 的 MA5/20 回测 2022-07-01 到 2023-12-29，对比沪深300")
+        self.assertEqual(draft["params"]["benchmark"], "csi300")
+        self.assertEqual(draft["benchmark"]["name"], "沪深300")
+        self.assertEqual(draft["benchmarkOptions"][0]["id"], "csi300")
+        self.assertIn("对比基准 沪深300", draft["message"])
+        self.store.confirm(draft["draftId"], {"confirmed": True, "version": draft["version"],
+                                              "params": draft["params"]}, fake_job(self.jobs))
+        self.assertEqual(self.jobs[0]["params"]["benchmark"], "csi300")
+        cleared = self.store.create("sess-test", {"draftId": draft["draftId"], "params": {"benchmark": ""}})
+        self.assertEqual(cleared["version"], 2)
+        self.assertNotIn("benchmark", cleared["params"])
+        self.assertIsNone(cleared["confirmation"])
+        self.assertNotIn("沪深300", cleared["message"])
+        self.store.confirm(draft["draftId"], {"confirmed": True, "version": cleared["version"],
+                                              "params": cleared["params"]}, fake_job(self.jobs, "bt_0123456789cd"))
+        self.assertNotIn("benchmark", self.jobs[1]["params"])
+
     def test_session_owner_cannot_be_changed(self):
         draft = self.create("sess-one")
         with self.assertRaises(strategy_drafts.DraftError) as caught:
@@ -271,8 +297,11 @@ class AssistantHandoffHttpTests(unittest.TestCase):
             "baseUrl": "https://api.deepseek.com", "models": ["deepseek-chat"],
             "apiKey": "sk-unittest",
         }]), encoding="utf-8")
-        self.store = backtest_jobs.Store(root / "backtests", fetcher=lambda code, start, end: BARS,
-                                         runner=lambda job_id: None)
+        self.store = backtest_jobs.Store(
+            root / "backtests", fetcher=lambda code, start, end: BARS, runner=lambda job_id: None,
+            benchmark_fetcher=lambda benchmark_id, start, end: [
+                {"date": bar["date"], "close": 1000.0 + index * 2}
+                for index, bar in enumerate(BARS)])
         self.prompts = []
         self.patches = [
             patch.object(server, "AGENT_PROVIDERS", self.providers),
@@ -434,6 +463,29 @@ class AssistantHandoffHttpTests(unittest.TestCase):
         self.assertEqual(status, 200, raw[:400])
         self.assertEqual(len(self.prompts), 2)
         self.assertIn("总收益", self.prompts[-1])
+
+    def test_index_benchmark_flows_from_chat_draft_to_job_and_follow_up(self):
+        result = self.create_draft(
+            "用 600519 的 MA5/20 回测 2022-07-01 到 2023-12-29，对比沪深300")
+        draft = result["strategyDraft"]
+        self.assertEqual(draft["params"]["benchmark"], "csi300")
+        self.assertEqual(draft["benchmark"]["name"], "沪深300")
+        status, body = self.confirm(draft)
+        self.assertEqual(status, 200, body)
+        job_id = body["job"]["jobId"]
+        self.assertEqual(body["job"]["source"]["draftId"], draft["draftId"])
+        self.store._run(job_id)
+        status, raw = self.request("/api/agent/message", "POST", {
+            "message": "这次为什么亏损？", "modelId": "deepseek:deepseek-chat",
+            "sessionId": draft["sessionId"], "contextBacktestId": job_id,
+            "clientMessageId": "msg-unittest-index-0001",
+        })
+        self.assertEqual(status, 200, raw[:400])
+        prompt = self.prompts[-1]
+        self.assertIn("指数基准：沪深300", prompt)
+        self.assertIn("策略相对指数收益差", prompt)
+        self.assertIn("个百分点", prompt)
+        self.assertIn("不是风险调整后的 alpha", prompt)
 
     def test_cross_origin_writes_are_rejected(self):
         status, body = self.json_at("/api/agent/strategy/drafts", "POST",

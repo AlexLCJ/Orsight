@@ -27,7 +27,8 @@ import secrets
 import threading
 from pathlib import Path
 
-import backtest_engine
+from backend.backtest import engine as backtest_engine
+from backend.data import benchmarks
 
 SCHEMA_VERSION = 1
 DRAFT_ID = re.compile(r"^sd_[0-9a-f]{12}$")
@@ -45,6 +46,7 @@ FIELD_LABELS = {
     "code": "股票代码", "start": "开始日期", "end": "结束日期",
     "fast": "快线周期", "slow": "慢线周期", "capital": "初始资金",
     "commissionBps": "佣金", "stampDutyBps": "印花税", "slippageBps": "滑点",
+    "benchmark": "指数基准",
 }
 DEFAULT_PARAMS = {"capital": 1000000, "commissionBps": 3, "stampDutyBps": 5, "slippageBps": 2}
 DEFAULT_LABELS = {key: FIELD_LABELS[key] for key in DEFAULT_PARAMS}
@@ -68,7 +70,8 @@ UNSUPPORTED_RULES = (
     (re.compile(r"仓位|加仓|减仓|分批|网格|定投"), "仓位/网格规则"),
     (re.compile(r"北向|融资融券|龙虎榜|主力资金|资金流"), "资金面数据"),
     (re.compile(r"选股|轮动|多只|股票池|全市场|行业成分|板块"), "选股/多标的规则"),
-    (re.compile(r"指数|ETF|港股|美股|期货|可转债|基金"), "其他市场或标的"),
+    (re.compile(r"ETF|港股|美股|期货|可转债|基金"), "其他市场或标的"),
+    (re.compile(r"中证500|中证1000|上证指数|创业板指|上证50|科创50"), "其他指数基准（当前仅沪深300）"),
     (re.compile(r"分钟|日内|盘口|逐笔|涨停|跌停|停牌|T\+0", re.I), "更高频数据或成交约束"),
     (re.compile(r"分红|除权除息"), "分红除权事件"),
 )
@@ -130,6 +133,8 @@ def parse_message(message):
             break
     if periods:
         params["fast"], params["slow"] = periods
+    if re.search(r"沪深\s*300|CSI\s*300", text, re.I):
+        params["benchmark"] = "csi300"
     for pattern, label in UNSUPPORTED_RULES:
         if pattern.search(text):
             unsupported.append(label)
@@ -165,9 +170,13 @@ def _clean_partial(raw):
             raise DraftError(400, "UNSUPPORTED_FIELD",
                              "策略草案不支持字段「%s」；可修改 %s" % (key, "、".join(FIELD_LABELS.values())))
         if value is None or value == "":
+            # An empty benchmark explicitly means "no index", so it must clear a
+            # previous selection instead of being ignored during a merge.
+            if key == "benchmark":
+                cleaned[key] = ""
             continue
-        if key in ("start", "end", "code"):
-            cleaned[key] = str(value).strip()[:20]
+        if key in ("start", "end", "code", "benchmark"):
+            cleaned[key] = str(value).strip()[:40]
         else:
             try:
                 number = float(value)
@@ -199,6 +208,28 @@ def _signature(params):
     return backtest_engine.digest({key: params[key] for key in sorted(params)})
 
 
+def _benchmark_name(params):
+    benchmark_id = params.get("benchmark")
+    if not benchmark_id:
+        return ""
+    try:
+        return benchmarks.get(benchmark_id)["name"]
+    except benchmarks.BenchmarkError:
+        return str(benchmark_id)
+
+
+def _benchmark_public(params):
+    benchmark_id = params.get("benchmark")
+    if not benchmark_id:
+        return None
+    try:
+        option = benchmarks.get(benchmark_id)
+    except benchmarks.BenchmarkError:
+        return None
+    return {"id": option["id"], "name": option["name"], "adjustment": option["adjustment"],
+            "note": option["note"]}
+
+
 def _summary_text(params, status, missing, unsupported, issues, defaults):
     if unsupported:
         return ("当前真实回测只支持%s。你的描述里有 %s 不在这个范围；我没有把它改成默认均线，"
@@ -212,6 +243,8 @@ def _summary_text(params, status, missing, unsupported, issues, defaults):
         parts.append("区间 %s ~ %s" % (params.get("start") or "待补", params.get("end") or "待补"))
     if params.get("fast") and params.get("slow"):
         parts.append("MA%s/%s 交叉" % (params["fast"], params["slow"]))
+    if params.get("benchmark"):
+        parts.append("对比基准 %s" % _benchmark_name(params))
     head = "，".join(parts)
     if status == "unsupported":
         return "当前真实回测不支持这条规则；没有创建任务。"
@@ -245,6 +278,8 @@ def public_draft(draft):
         "defaultLabels": [DEFAULT_LABELS[key] for key in (draft.get("defaults") or []) if key in DEFAULT_LABELS],
         "rule": {"id": backtest_engine.ENGINE, "name": backtest_engine.STRATEGY_CONTRACT["name"],
                  "scope": SUPPORTED_SCOPE},
+        "benchmark": _benchmark_public(draft.get("params") or {}),
+        "benchmarkOptions": benchmarks.options(),
         "question": draft.get("question") or "",
         "source": dict(draft.get("source") or {"kind": "chat"}),
         "jobId": draft.get("jobId"),
@@ -549,12 +584,26 @@ def backtest_context(job, result, log_text=""):
         "数据：%s，前复权，快照截止 %s，抓取 %s，数据 hash %s。" % (
             data.get("source") or "腾讯财经前复权日线", data.get("asOf") or "未知",
             data.get("retrievedAt") or "未知", str(data.get("hash") or "")[:16]),
-        "指标：总收益 %s，年化 %s，最大回撤 %s，基准（买入持有）%s，交易 %s 笔，胜率 %s，持仓天数 %s，期末权益 %s 元。" % (
+        "指标：总收益 %s，年化 %s，最大回撤 %s，同标的买入持有 %s，交易 %s 笔，胜率 %s，持仓天数 %s，期末权益 %s 元。" % (
             _percent(metrics.get("totalReturn")), _percent(metrics.get("annualizedReturn")),
             _percent(metrics.get("maxDrawdown")), _percent(metrics.get("benchmarkReturn")),
             metrics.get("tradeCount"), _percent(metrics.get("winRate")), metrics.get("exposureDays"),
             metrics.get("finalEquity")),
     ]
+    index = (result or {}).get("index") or {}
+    if index:
+        comparison = (result or {}).get("comparison") or {}
+        lines.extend([
+            "指数基准：%s（%s，%s），来源 %s，指数数据截止 %s，指数快照 hash %s。" % (
+                index.get("name"), index.get("symbol"), index.get("adjustment"),
+                index.get("source"), index.get("asOf"), str(index.get("hash") or "")[:16]),
+            "同区间比较（%s ~ %s）：策略累计收益 %s，%s累计收益 %s，策略相对指数收益差 %s 个百分点。"
+            "收益差只是累计收益之差，不是风险调整后的 alpha；指数为价格指数，不含分红与费用。" % (
+                comparison.get("start"), comparison.get("end"),
+                _percent(metrics.get("totalReturn")), index.get("name"),
+                _percent(metrics.get("indexReturn")),
+                _format_points(metrics.get("returnDifferencePct"))),
+        ])
     trades = (result or {}).get("trades") or []
     if trades:
         lines.append("交易明细（最多展示 20 笔，收益率为单笔含费用的比例）：")
@@ -582,5 +631,12 @@ def backtest_context(job, result, log_text=""):
 def _percent(value):
     try:
         return "%.2f%%" % (float(value) * 100)
+    except (TypeError, ValueError):
+        return "未知"
+
+
+def _format_points(value):
+    try:
+        return "%+.2f" % float(value)
     except (TypeError, ValueError):
         return "未知"

@@ -120,14 +120,14 @@
         return '<a class="nav-item" data-module="' + m.key + '" href="#' + m.defaultPath + '">' + m.name + '</a>';
       }).join('');
 
-      TA.$('#logoIcon').innerHTML =
-        '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 3h3v9l7-9h4l-7 8 8 10h-4l-6-7.5V21H5z"/></svg>';
-
       // 移动端菜单按钮
       if (!TA.$('#mobileMenuBtn')) {
-        var btn = TA.h('<button class="icon-btn" id="mobileMenuBtn" style="display:none">' + TA.svg('list') + '</button>');
+        var btn = TA.h('<button class="icon-btn" id="mobileMenuBtn" type="button" aria-label="打开导航菜单" aria-expanded="false" style="display:none">' + TA.svg('list') + '</button>');
         TA.$('#mainNav').parentNode.insertBefore(btn, TA.$('#mainNav'));
-        btn.addEventListener('click', function () { document.body.classList.toggle('mobile-nav-open'); });
+        btn.addEventListener('click', function () {
+          var open = document.body.classList.toggle('mobile-nav-open');
+          btn.setAttribute('aria-expanded', String(open));
+        });
         var st = document.createElement('style');
         st.textContent = '@media (max-width:768px){#mobileMenuBtn{display:flex !important}}';
         document.head.appendChild(st);
@@ -205,6 +205,8 @@
         a.classList.toggle('active', a.getAttribute('data-nav') === meta.nav);
       });
       document.body.classList.remove('mobile-nav-open');
+      var mobileMenu = TA.$('#mobileMenuBtn');
+      if (mobileMenu) mobileMenu.setAttribute('aria-expanded', 'false');
     },
 
     refreshSidebarBadges: function () { Shell.renderSidebar(Shell.currentModule); },

@@ -157,7 +157,7 @@
   }
   function failureHtml() {
     return '<div class="am-empty" role="alert">' + TA.icon('alert', 'lg') + '<h2>暂时无法读取能力目录</h2>' +
-      '<p>请确认通过 main.py 启动工作台，或返回目录检查分类与编号。没有调用模型。</p><button type="button" data-market-retry>重新读取</button></div>';
+      '<p>请确认通过 python main.py 启动工作台，或返回目录检查分类与编号。没有调用模型。</p><button type="button" data-market-retry>重新读取</button></div>';
   }
 
   // 页面外框只在整页渲染时创建一次；分类/详情切换走 router 的 update 通道，

@@ -20,8 +20,9 @@ from pathlib import Path
 import re
 import threading
 
+from backend.paths import ROOT
 
-ROOT = Path(__file__).resolve().parent
+
 SESSIONS_DIR = ROOT / ".cache" / "agent" / "sessions"
 SESSION_ID = re.compile(r"[\w-]{1,64}")
 DRAFT_ID = re.compile(r"^sd_[0-9a-f]{12}$")

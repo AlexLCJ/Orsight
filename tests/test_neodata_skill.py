@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import neodata_skill as neodata
+from backend.data import neodata
 
 FAKE_TOKEN = "FAKE-NEODATA-TOKEN-FOR-TESTING-9999"
 

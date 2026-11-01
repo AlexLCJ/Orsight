@@ -113,7 +113,7 @@
         if (!p || !/^imp-[a-z0-9-]{1,60}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', 'Skill 编号不正确');
         return http('agent/skills/imported/' + p.id, { method: 'DELETE' });
       },
-      // 模型配置由本机 server.py 保存在 .cache/；密钥只提交、不回传，浏览器不持久保存。
+      // 模型配置由本机 backend/server.py 保存在 .cache/；密钥只提交、不回传，浏览器不持久保存。
       'agent.provider.list': function () {
         return http('agent/providers').then(function (data) { return (data && data.providers) || []; });
       },
@@ -149,7 +149,7 @@
         return http('agent/market/' + encodeURIComponent(p.kind) + '/' + encodeURIComponent(p.id) + '/enabled',
           { method: 'POST', body: { enabled: p.enabled } });
       },
-      // NeoData 凭证只提交到本机 server.py；接口只回传是否已保存与末四位提示。
+      // NeoData 凭证只提交到本机 backend/server.py；接口只回传是否已保存与末四位提示。
       'skill.neodata.credential.get': function () { return http('agent/skills/neodata-financial-search/credential'); },
       'skill.neodata.credential.save': function (p) {
         if (!p || typeof p.token !== 'string') throw serviceError('INVALID_INPUT', '缺少凭证');
@@ -222,11 +222,17 @@
       },
       'backtest.experiment.get': function (p) {
         if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少回测 ID');
-        return http('backtest/jobs/' + encodeURIComponent(p.id) + '/result');
+        var suffix = p.version && p.version !== 'v1' ? '?version=' + encodeURIComponent(p.version) : '';
+        return http('backtest/jobs/' + encodeURIComponent(p.id) + '/result' + suffix);
+      },
+      'backtest.experiment.import': function (p) {
+        if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少回测 ID');
+        return http('backtest/jobs/' + encodeURIComponent(p.id) + '/experiments', { method: 'POST', body: {}, timeout: 30000 });
       },
       'backtest.lab.open': function (p) {
         if (!p || !p.backtestId) throw serviceError('INVALID_INPUT', '缺少回测 ID');
-        return http('backtest/lab?backtestId=' + encodeURIComponent(p.backtestId));
+        var version = p.version && p.version !== 'v1' ? '&version=' + encodeURIComponent(p.version) : '';
+        return http('backtest/lab?backtestId=' + encodeURIComponent(p.backtestId) + version);
       },
       'backtest.notebook.download': function (p) {
         if (!p || !p.id) throw serviceError('INVALID_INPUT', '缺少回测 ID');
@@ -380,6 +386,7 @@
       backtestJobLog: 'backtest.job.log',
       backtestJobCancel: 'backtest.job.cancel',
       backtestExperimentGet: 'backtest.experiment.get',
+      backtestExperimentImport: 'backtest.experiment.import',
       backtestLabOpen: 'backtest.lab.open',
       backtestNotebookDownload: 'backtest.notebook.download',
       backtestNotebookVersion: 'backtest.notebook.version',

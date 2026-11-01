@@ -9,8 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import agent_catalog as catalog
-import agent_skills as skills
+from backend.assistant import catalog as catalog
+from backend.assistant import skills as skills
 
 SKILL_MD = "---\nname: Value Check\ntitle: 价值检查\ndescription: 价值检查方法\nversion: 0.1\ntriggers: 估值, 安全边际\n---\n# 步骤\n先看估值。\n"
 

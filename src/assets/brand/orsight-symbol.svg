@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" color="#AD542F" role="img" aria-label="Orsight 观序">
+  <title>Orsight 观序 · 有序观测</title>
+  <defs>
+    <mask id="orsight-order">
+      <rect width="100" height="100" fill="white"/>
+      <path d="M0 41H100M0 59H100" stroke="black" stroke-width="6"/>
+    </mask>
+  </defs>
+  <g transform="rotate(-28 50 50)" mask="url(#orsight-order)">
+    <path fill="currentColor" fill-rule="evenodd" d="M50 8a42 42 0 1 1 0 84a42 42 0 1 1 0-84Zm0 16a26 26 0 1 0 0 52a26 26 0 1 0 0-52Z"/>
+  </g>
+</svg>
