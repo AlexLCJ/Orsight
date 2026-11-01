@@ -2,7 +2,7 @@
 
 import unittest
 
-import backtest_engine as engine
+from backend.backtest import engine
 
 DATES = ["2024-01-%02d" % day for day in range(1, 11)]
 
@@ -88,6 +88,59 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(first["resultHash"], second["resultHash"])
         self.assertNotEqual(first["resultHash"], other["resultHash"])
         self.assertEqual(first["input"], {"dataHash": "d", "requestDigest": "r", "engine": "ma_cross_v1"})
+
+    def test_no_index_keeps_the_legacy_result_hash_and_schema(self):
+        bars = bars_with([10, 10, 10, 10, 11, 12, 13, 12, 11, 10],
+                         [10, 10, 10, 10, 10, 11, 13, 12, 11, 10])
+        result = engine.run(bars, params(), data_hash="d", request_digest="r")
+        self.assertEqual(result["resultHash"],
+                         "b10f3329a06f836acce3b98bd972d8c6cc49aec10da4157c13c1b516412935a5")
+        self.assertNotIn("index", result)
+        self.assertNotIn("indexReturn", result["metrics"])
+        self.assertEqual(set(result["metrics"]), {
+            "startEquity", "finalEquity", "totalReturn", "annualizedReturn", "maxDrawdown",
+            "sharpe", "tradeCount", "winRate", "benchmarkReturn", "exposureDays", "tradingDays"})
+
+    def test_index_comparison_adds_a_third_curve_and_percentage_point_difference(self):
+        bars = bars_with([10, 10, 10, 10, 11, 12, 13, 12, 11, 10],
+                         [10, 10, 10, 10, 10, 11, 13, 12, 11, 10])
+        index_bars = [{"date": date, "close": 100 + position * 10}
+                      for position, date in enumerate(DATES)]
+        benchmark = {"id": "csi300", "name": "沪深300", "symbol": "sh000300",
+                     "adjustment": "价格指数（不复权）", "source": "腾讯财经",
+                     "sourceUrl": "https://gu.qq.com/", "asOf": DATES[-1],
+                     "retrievedAt": "2024-01-11T00:00:00+00:00", "hash": "index-hash",
+                     "bars": index_bars}
+        result = engine.run(bars, params(benchmark="csi300"), data_hash="d",
+                            request_digest="r", benchmark=benchmark)
+        self.assertEqual(result["metrics"]["indexReturn"], 0.9)
+        self.assertEqual(result["metrics"]["returnDifferencePct"], -99.1)
+        self.assertEqual(result["metrics"]["benchmarkReturn"], 0.0)
+        self.assertEqual(result["equity"][0]["index"], 10000.0)
+        self.assertEqual(result["equity"][-1]["index"], 19000.0)
+        self.assertAlmostEqual(result["equity"][-1]["index"] / 10000 - 1, 0.9)
+        self.assertEqual(result["index"]["name"], "沪深300")
+        self.assertEqual(result["comparison"], {"start": DATES[0], "end": DATES[-1], "tradingDays": 10})
+        self.assertEqual(result["input"]["benchmarkHash"], "index-hash")
+        self.assertIn("百分点", result["limits"][-1])
+        self.assertNotIn("index", engine.run(bars, params(), data_hash="d", request_digest="r"))
+
+    def test_missing_common_index_day_fails_instead_of_shortening_the_range(self):
+        bars = bars_with([10, 10, 10, 10, 11, 11, 11, 11, 11, 11])
+        benchmark = {"id": "csi300", "name": "沪深300", "bars": [
+            {"date": date, "close": 100.0} for date in DATES if date != DATES[4]]}
+        with self.assertRaises(engine.BacktestInputError) as caught:
+            engine.run(bars, params(benchmark="csi300"), benchmark=benchmark)
+        self.assertEqual(caught.exception.code, "DATA_INSUFFICIENT")
+        self.assertIn("缺少 1 个共同交易日", caught.exception.message)
+
+    def test_unknown_benchmark_and_missing_snapshot_fail_closed(self):
+        with self.assertRaises(engine.BacktestInputError) as caught:
+            params(benchmark="csi500")
+        self.assertEqual(caught.exception.code, "UNSUPPORTED_BENCHMARK")
+        with self.assertRaises(engine.BacktestInputError) as caught:
+            engine.run(bars_with([10, 11, 12, 13, 14]), params(benchmark="csi300"))
+        self.assertEqual(caught.exception.code, "DATA_INSUFFICIENT")
 
     def test_capital_below_one_lot_explains_why_nothing_traded(self):
         bars = bars_with([10, 10, 10, 10, 11, 11, 11, 11, 11, 11], [10, 10, 10, 10, 10, 200, 200, 200, 200, 200])

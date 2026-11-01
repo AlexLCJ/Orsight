@@ -14,8 +14,9 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import backtest_jobs
-import server
+from backend import server
+from backend.backtest import jobs as backtest_jobs
+from backend.paths import ROOT
 
 
 def make_bars(count=70):
@@ -54,9 +55,15 @@ REQUEST = {"clientRequestId": "unittest-req-0001", "code": "600519", "start": "2
            "commissionBps": 3, "stampDutyBps": 5, "slippageBps": 2}
 
 
-def sync_store(root, fetcher=None):
-    return backtest_jobs.Store(root, fetcher=fetcher or (lambda code, start, end: BARS),
-                               runner=lambda job_id: None)
+BENCHMARK_BARS = [{"date": bar["date"], "close": 1000.0 + index * 2}
+                  for index, bar in enumerate(BARS)]
+
+
+def sync_store(root, fetcher=None, benchmark_fetcher=None):
+    return backtest_jobs.Store(
+        root, fetcher=fetcher or (lambda code, start, end: BARS),
+        runner=lambda job_id: None,
+        benchmark_fetcher=benchmark_fetcher or (lambda benchmark_id, start, end: BENCHMARK_BARS))
 
 
 class FetchPagingTests(unittest.TestCase):
@@ -232,6 +239,114 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((directory / "original" / "strategy.ipynb").read_bytes(), original)
         self.assertEqual((directory / "result.json").read_bytes(), result_before)
 
+    def test_index_benchmark_is_frozen_compared_and_recomputed_in_the_notebook(self):
+        store = sync_store(self.root)
+        job = self.create(store, benchmark="csi300", clientRequestId="unittest-index-0001")
+        manifest = self.run_job(store, job["jobId"])
+        directory = self.root / job["jobId"]
+        snapshot = json.loads((directory / "data" / "benchmark.json").read_text(encoding="utf-8"))
+        result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual(snapshot["type"], "index")
+        self.assertEqual(snapshot["name"], "沪深300")
+        self.assertEqual(snapshot["fields"], ["date", "close"])
+        self.assertEqual(manifest["benchmark"]["hash"], snapshot["hash"])
+        self.assertEqual(manifest["versions"]["benchmarkHash"], snapshot["hash"])
+        self.assertEqual(manifest["benchmark"]["comparison"]["start"], REQUEST["start"])
+        self.assertEqual(result["index"]["id"], "csi300")
+        self.assertIn("index", result["equity"][0])
+        self.assertIn("indexReturn", result["metrics"])
+        self.assertIn("returnDifferencePct", result["metrics"])
+        self.assertIn("benchmark", store.get(job["jobId"]))
+        self.assertIn("benchmark", store.get(job["jobId"])["params"])
+
+        header = (directory / "equity.csv").read_text(encoding="utf-8").splitlines()[0]
+        self.assertEqual(header, "date,equity,benchmark,index")
+        notebook_text = (directory / "original" / "strategy.ipynb").read_text(encoding="utf-8")
+        self.assertIn("benchmark.json", notebook_text)
+        self.assertIn("benchmark=benchmark", notebook_text)
+
+        script = (
+            "import json\n"
+            "notebook = json.loads(open('strategy.ipynb', encoding='utf-8').read())\n"
+            "namespace = {}\n"
+            "for index in (1, 2):\n"
+            "    exec(compile(''.join(notebook['cells'][index]['source']), 'cell', 'exec'), namespace)\n"
+            "print(json.dumps(json.loads(open('notebook_run.json', encoding='utf-8').read())))\n")
+        completed = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True,
+                                   text=True, timeout=90)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        run = json.loads(completed.stdout.strip().splitlines()[-1])
+        self.assertTrue(run["matches"])
+        self.assertEqual(run["benchmarkHash"], snapshot["hash"])
+
+    def test_a_custom_lab_run_is_imported_as_a_new_experiment_version(self):
+        store = sync_store(self.root)
+        job = self.create(store)
+        self.run_job(store, job["jobId"])
+        directory = self.root / job["jobId"]
+        original_result = (directory / "result.json").read_bytes()
+        script = (
+            "import json\n"
+            "notebook = json.loads(open('strategy.ipynb', encoding='utf-8').read())\n"
+            "namespace = {}\n"
+            "for index in (1, 2):\n"
+            "    exec(compile(''.join(notebook['cells'][index]['source']), 'cell', 'exec'), namespace)\n")
+        completed = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True,
+                                   text=True, timeout=90)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        captured = json.loads((directory / "notebook_result.json").read_text(encoding="utf-8"))
+        self.assertEqual(captured["jobId"], job["jobId"])
+        self.assertEqual(captured["dataHash"], json.loads((directory / "manifest.json").read_text())["data"]["hash"])
+
+        # Simulate a user edit in Lab: the working copy no longer equals the original.
+        notebook = json.loads((directory / "strategy.ipynb").read_text(encoding="utf-8"))
+        notebook["cells"][1]["source"].append("\n# 用户调整后的自定义代码\n")
+        (directory / "strategy.ipynb").write_text(json.dumps(notebook, ensure_ascii=False), encoding="utf-8")
+        imported, experiment = store.import_experiment(job["jobId"])
+        self.assertEqual(experiment["version"], "v2")
+        self.assertTrue(experiment["customCode"])
+        self.assertTrue((directory / "versions" / "v2" / "strategy.ipynb").is_file())
+        self.assertTrue((directory / "versions" / "v2" / "result.json").is_file())
+        self.assertEqual(imported["selectedVersion"], "v2")
+        self.assertEqual([item["version"] for item in imported["experiments"]], ["v1", "v2"])
+        self.assertEqual((directory / "result.json").read_bytes(), original_result,
+                         "importing a custom run must not overwrite the original result")
+        selected_job, selected_result = store.result(job["jobId"], "v2")
+        self.assertEqual(selected_job["selectedVersion"], "v2")
+        self.assertEqual(selected_result["resultHash"], captured["result"]["resultHash"])
+        self.assertEqual(selected_job["summary"], selected_result["metrics"])
+        descriptor = store.lab_descriptor(job["jobId"], "v2")
+        self.assertIn("/versions/v2/strategy.ipynb", descriptor["launchUrl"])
+        self.assertEqual(descriptor["notebook"]["version"], "v2")
+        # Repeating the import for the same Lab run and Notebook must reuse v2.
+        again, again_experiment = store.import_experiment(job["jobId"])
+        self.assertEqual(again_experiment["version"], "v2")
+        self.assertEqual(len(again["experiments"]), 2)
+
+    def test_importing_without_a_lab_run_explains_what_to_do(self):
+        store = sync_store(self.root)
+        job = self.create(store)
+        self.run_job(store, job["jobId"])
+        with self.assertRaises(backtest_jobs.JobError) as caught:
+            store.import_experiment(job["jobId"])
+        self.assertEqual(caught.exception.code, "NOTEBOOK_RUN_NOT_FOUND")
+        self.assertIn("在 Lab", caught.exception.message)
+
+    def test_benchmark_fetch_failure_fails_the_job_without_a_strategy_result(self):
+        def broken(benchmark_id, start, end):
+            raise backtest_jobs.benchmarks.BenchmarkError("DATA_INSUFFICIENT", "沪深300指数数据不完整")
+
+        store = sync_store(self.root, benchmark_fetcher=broken)
+        job = self.create(store, benchmark="csi300", clientRequestId="unittest-index-0002")
+        manifest = self.run_job(store, job["jobId"])
+        directory = self.root / job["jobId"]
+        self.assertEqual(manifest["state"], "failed")
+        self.assertEqual(manifest["error"]["code"], "DATA_INSUFFICIENT")
+        self.assertIn("沪深300", manifest["error"]["message"])
+        self.assertFalse((directory / "result.json").exists())
+        self.assertFalse((directory / "strategy.ipynb").exists())
+        self.assertIn("指数基准", (directory / "run.log").read_text(encoding="utf-8"))
+
     def test_notebook_download_versions_and_lab_descriptor(self):
         store = sync_store(self.root)
         job = self.create(store)
@@ -271,6 +386,73 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(payload["matches"])
         self.assertEqual(payload["resultHash"], manifest["resultHash"])
         self.assertEqual(payload["dataHash"], manifest["data"]["hash"])
+        captured = json.loads((directory / "notebook_result.json").read_text(encoding="utf-8"))
+        self.assertEqual(captured["jobId"], job["jobId"])
+        self.assertEqual(captured["result"]["resultHash"], manifest["resultHash"])
+        original_text = (directory / "original" / "strategy.ipynb").read_text(encoding="utf-8")
+        self.assertIn("backend/backtest/engine.py", original_text)
+        self.assertIn("from backend.backtest import engine", original_text)
+
+    def test_legacy_notebook_template_still_recomputes_through_the_compat_module(self):
+        import backtest_engine as compat
+        from backend.backtest import engine
+        self.assertIs(compat.run, engine.run, "the root module only forwards the packaged engine")
+
+        store = sync_store(self.root)
+        job = self.create(store)
+        self.run_job(store, job["jobId"])
+        directory = self.root / job["jobId"]
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        result_before = (directory / "result.json").read_bytes()
+        notebook = json.loads((directory / "strategy.ipynb").read_text(encoding="utf-8"))
+        legacy_setup = """import json, sys
+from pathlib import Path
+
+JOB_ID = "%s"
+EXPECTED_RESULT_HASH = "%s"
+DATA_HASH = "%s"
+JOB_DIR = Path.cwd()
+if not (JOB_DIR / "request.json").is_file():
+    JOB_DIR = Path(r"%s")
+
+
+def find_repo(start):
+    for path in [start, *start.parents]:
+        if (path / "backtest_engine.py").is_file():
+            return path
+    return None
+
+
+REPO = find_repo(JOB_DIR) or Path(r"%s")
+if not (REPO / "backtest_engine.py").is_file():
+    raise SystemExit("找不到 TradingAssistant 仓库；请从项目目录启动本 Notebook")
+sys.path.insert(0, str(REPO))
+import backtest_engine  # old fixed import kept for generated notebooks
+benchmark = None
+
+request = json.loads((JOB_DIR / "request.json").read_text(encoding="utf-8"))
+snapshot = json.loads((JOB_DIR / "data" / "daily.json").read_text(encoding="utf-8"))
+assert snapshot["hash"] == DATA_HASH
+result = backtest_engine.run(snapshot["bars"], request["params"],
+                             data_hash=snapshot["hash"], request_digest=request["requestDigest"])
+""" % (job["jobId"], manifest["resultHash"], manifest["data"]["hash"], directory, ROOT)
+        notebook["cells"][1]["source"] = legacy_setup.splitlines(True)
+        (directory / "strategy.ipynb").write_text(json.dumps(notebook, ensure_ascii=False), encoding="utf-8")
+        script = (
+            "import json\n"
+            "notebook = json.loads(open('strategy.ipynb', encoding='utf-8').read())\n"
+            "namespace = {}\n"
+            "for index in (1, 2):\n"
+            "    exec(compile(''.join(notebook['cells'][index]['source']), 'cell', 'exec'), namespace)\n"
+            "print(json.dumps(json.loads(open('notebook_run.json', encoding='utf-8').read())))\n")
+        completed = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True,
+                                   text=True, timeout=90)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        payload = json.loads(completed.stdout.strip().splitlines()[-1])
+        self.assertTrue(payload["matches"])
+        self.assertEqual(payload["resultHash"], manifest["resultHash"])
+        self.assertEqual((directory / "result.json").read_bytes(), result_before,
+                         "a legacy notebook run must not rewrite the saved result")
 
 
 class QuietHandler(server.Handler):
@@ -340,6 +522,48 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("完成", body["log"])
 
+    def test_http_job_accepts_the_csi300_benchmark(self):
+        status, body = self.json_at("/api/backtest/jobs", "POST",
+                                    dict(REQUEST, clientRequestId="unittest-http-index-0001",
+                                         benchmark="csi300"))
+        self.assertEqual(status, 201, body)
+        job_id = body["job"]["jobId"]
+        self.store._run(job_id)
+        status, body = self.json_at("/api/backtest/jobs/%s/result" % job_id)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["job"]["benchmark"]["id"], "csi300")
+        self.assertEqual(body["result"]["index"]["name"], "沪深300")
+        self.assertIn("indexReturn", body["result"]["metrics"])
+        self.assertIn("returnDifferencePct", body["result"]["metrics"])
+
+    def test_http_imports_a_custom_run_and_serves_the_selected_version(self):
+        status, body = self.json_at("/api/backtest/jobs", "POST",
+                                    dict(REQUEST, clientRequestId="unittest-http-exp-0001"))
+        job_id = body["job"]["jobId"]
+        self.store._run(job_id)
+        directory = self.store.job_dir(job_id)
+        result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        (directory / "notebook_result.json").write_text(json.dumps({
+            "schemaVersion": 1, "jobId": job_id, "ranAt": "2026-11-01T00:00:00+00:00",
+            "dataHash": manifest["data"]["hash"], "benchmarkHash": None,
+            "matchesOriginal": True, "result": result,
+        }), encoding="utf-8")
+        notebook = json.loads((directory / "strategy.ipynb").read_text(encoding="utf-8"))
+        notebook["cells"][1]["source"].append("\n# custom\n")
+        (directory / "strategy.ipynb").write_text(json.dumps(notebook, ensure_ascii=False), encoding="utf-8")
+        status, body = self.json_at("/api/backtest/jobs/%s/experiments" % job_id, "POST", {})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["experiment"]["version"], "v2")
+        self.assertEqual(body["job"]["selectedVersion"], "v2")
+        status, body = self.json_at("/api/backtest/jobs/%s/result?version=v2" % job_id)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["job"]["selectedVersion"], "v2")
+        self.assertEqual(body["result"]["resultHash"], result["resultHash"])
+        status, body = self.json_at("/api/backtest/jobs/%s/result" % job_id)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["job"]["selectedVersion"], "v1")
+
     def test_running_job_has_no_result_and_unknown_ids_are_404(self):
         status, body = self.json_at("/api/backtest/jobs", "POST", REQUEST)
         job_id = body["job"]["jobId"]
@@ -360,6 +584,7 @@ class HttpTests(unittest.TestCase):
         self.assertIn("换手率 / 成交额", [item["category"] for item in contract["excluded"]])
         self.assertEqual(contract["strategy"]["id"], "ma_cross_v1")
         self.assertEqual(contract["version"], 1)
+        self.assertEqual([item["id"] for item in body["benchmarks"]], ["csi300"])
 
     def test_out_of_scope_fields_are_rejected_before_a_job_is_created(self):
         status, body = self.json_at("/api/backtest/jobs", "POST", dict(REQUEST, pe=20))

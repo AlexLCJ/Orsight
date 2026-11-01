@@ -19,6 +19,10 @@
     var n = Number(value);
     return isFinite(n) ? n : 0;
   }
+  function points(value) {
+    var n = Number(value);
+    return (isFinite(n) ? (n > 0 ? '+' : '') + n.toFixed(2) : '—') + ' 个百分点';
+  }
   function pct(value, digits) {
     var n = Number(value);
     if (!isFinite(n)) return '—';
@@ -34,6 +38,13 @@
     var params = draft.params || {};
     var fast = params.fast === undefined ? '' : ' min="2" max="120" step="1"';
     var slow = params.slow === undefined ? '' : ' min="3" max="250" step="1"';
+    var currentBenchmark = fieldValue(params, 'benchmark');
+    var benchmarkSelect = '<select data-sd-field="benchmark" data-sd-card="' + index + '">' +
+      '<option value="">不对比指数</option>' +
+      (Array.isArray(draft.benchmarkOptions) ? draft.benchmarkOptions : []).map(function (option) {
+        return '<option value="' + TA.esc(option.id) + '"' + (option.id === currentBenchmark ? ' selected' : '') + '>' +
+          TA.esc(option.name) + '</option>';
+      }).join('') + '</select>';
     return '<div class="sd-fields">' +
       '<label class="sd-field"><span>股票代码</span><input type="text" inputmode="numeric" maxlength="6" data-sd-field="code" data-sd-card="' + index +
         '" value="' + TA.esc(fieldValue(params, 'code')) + '" placeholder="例如 600519"></label>' +
@@ -53,6 +64,7 @@
         '" value="' + TA.esc(fieldValue(params, 'stampDutyBps')) + '"></label>' +
       '<label class="sd-field"><span>滑点（bp）</span><input type="number" min="0" max="100" step="0.5" data-sd-field="slippageBps" data-sd-card="' + index +
         '" value="' + TA.esc(fieldValue(params, 'slippageBps')) + '"></label>' +
+      '<label class="sd-field"><span>指数基准（可选）</span>' + benchmarkSelect + '</label>' +
       '</div>';
   }
 
@@ -87,7 +99,12 @@
       '<div class="sd-metrics">' +
         '<div><span>总收益</span><b class="' + dirClass(summary.totalReturn) + '">' + pct(summary.totalReturn) + '</b></div>' +
         '<div><span>最大回撤</span><b>' + pct(summary.maxDrawdown) + '</b></div>' +
-        '<div><span>基准（买入持有）</span><b class="' + dirClass(summary.benchmarkReturn) + '">' + pct(summary.benchmarkReturn) + '</b></div>' +
+        '<div><span>同标的买入持有</span><b class="' + dirClass(summary.benchmarkReturn) + '">' + pct(summary.benchmarkReturn) + '</b></div>' +
+        (summary.indexReturn === undefined ? '' : '<div><span>指数（' +
+          TA.esc(text((job.benchmark || {}).name) || '基准') + '）</span><b class="' + dirClass(summary.indexReturn) + '">' +
+          pct(summary.indexReturn) + '</b></div>') +
+        (summary.returnDifferencePct === undefined ? '' : '<div><span>策略相对指数</span><b class="' +
+          dirClass(summary.returnDifferencePct) + '">' + TA.esc(points(summary.returnDifferencePct)) + '</b></div>') +
         '<div><span>交易笔数</span><b>' + (summary.tradeCount === undefined ? '—' : summary.tradeCount) + '</b></div>' +
         '<div><span>胜率</span><b>' + pct(summary.winRate, 1) + '</b></div>' +
         '<div><span>期末权益</span><b>' + money(summary.finalEquity) + '</b></div>' +
@@ -151,6 +168,7 @@
         '<span>标的 <b>' + TA.esc(fieldValue(draft.params, 'code')) + '</b></span>' +
         '<span>区间 <b>' + TA.esc(fieldValue(draft.params, 'start')) + ' ~ ' + TA.esc(fieldValue(draft.params, 'end')) + '</b></span>' +
         '<span>规则 <b>MA' + TA.esc(fieldValue(draft.params, 'fast')) + '/' + TA.esc(fieldValue(draft.params, 'slow')) + '</b></span>' +
+        '<span>指数基准 <b>' + TA.esc(draft.benchmark ? draft.benchmark.name : '不对比') + '</b></span>' +
         '<span>资金 <b>' + money(draft.params.capital) + '</b></span></div>' +
         jobHtml(draft, index) +
         '<div class="sd-actions"><button type="button" class="btn btn-default btn-sm" data-sd-edit="' + index + '">修改参数并重新确认</button></div>';

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="280" viewBox="0 0 880 280" color="#AD542F" role="img" aria-label="Orsight 观序"><title>Orsight 观序</title><svg x="24" y="20" width="240" height="240" viewBox="0 0 100 100"><defs>
+    <mask id="orsight-order">
+      <rect width="100" height="100" fill="white"/>
+      <path d="M0 41H100M0 59H100" stroke="black" stroke-width="6"/>
+    </mask>
+  </defs>
+  <g transform="rotate(-28 50 50)" mask="url(#orsight-order)">
+    <path fill="currentColor" fill-rule="evenodd" d="M50 8a42 42 0 1 1 0 84a42 42 0 1 1 0-84Zm0 16a26 26 0 1 0 0 52a26 26 0 1 0 0-52Z"/>
+  </g>
+</svg><g fill="#252525" font-family="Avenir Next, Helvetica Neue, sans-serif"><text x="300" y="102" text-anchor="start" font-size="78" font-weight="600" letter-spacing="-3">Orsight</text><text x="308" y="153" text-anchor="start" font-family="PingFang SC, sans-serif" font-size="40" font-weight="500" letter-spacing="4">观序</text><text x="300" y="213" text-anchor="start" font-size="21">AI Research. Informed Decisions.</text><text x="300" y="251" text-anchor="start" font-family="PingFang SC, sans-serif" font-size="21" letter-spacing="2">看见规律，判断有据。</text></g></svg>

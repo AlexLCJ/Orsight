@@ -60,7 +60,7 @@ const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "ma
 const RE_SESSION_ID = /^[\w-]{1,64}$/;
 const RE_PROVIDER_ID = /^[\w-]{1,40}$/;
 const RE_MODEL_ID = /^[\w.\-:/@]{1,100}$/;
-/** 可打印 ASCII，不含空白；与 server.py 的 API_KEY 校验一致。 */
+/** 可打印 ASCII，不含空白；与 backend/server.py 的 API_KEY 校验一致。 */
 const RE_API_KEY = /^[\x21-\x7e]{1,500}$/;
 
 /**
@@ -460,7 +460,7 @@ class SessionPool {
 }
 
 // ---------------------------------------------------------------------------
-// 摘要构造（与 server.py 的摘要口径对齐：取首行、去 Markdown 装饰、压空白、截 100 字）
+// 摘要构造（与 backend/server.py 的摘要口径对齐：取首行、去 Markdown 装饰、压空白、截 100 字）
 // ---------------------------------------------------------------------------
 
 function buildSummary(reply) {

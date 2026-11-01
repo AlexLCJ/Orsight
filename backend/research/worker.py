@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """One TradingAgents four-team run, executed in the isolated research environment.
 
-server.py starts this file with .cache/venvs/research's Python, writes one JSON job to
-stdin and reads JSON lines from stdout. The job carries the model API selected in the
+backend/server.py starts this module with .cache/venvs/research's Python
+(``-m backend.research.worker``), writes one JSON job to stdin and reads JSON lines
+from stdout. The job carries the model API selected in the
 workbench; the key only lives in this process's memory/environment and is never echoed.
 Every run gets its own working directory, so TradingAgents' results, data cache and
 memory log stay out of the user's home directory.
@@ -21,7 +22,9 @@ import threading
 import time
 import traceback
 
-ROOT = Path(__file__).resolve().parent
+from backend.paths import ROOT
+
+
 VENDOR = ROOT / "vendor" / "TradingAgents"
 
 # Product provider type -> TradingAgents OpenAI-compatible registry name.
@@ -267,11 +270,11 @@ def run(job):
     from tradingagents.graph.trading_graph import TradingAgentsGraph, _validate_trade_date
     from tradingagents.llm_clients.api_key_env import get_api_key_env
 
-    import ta_cn_data
+    from backend.data import cn_market
 
     provider, config = build_config(job, workdir, build_default_config())
     trade_date = _validate_trade_date(job["tradeDate"])
-    for category in ta_cn_data.install(trade_date, bool(job.get("useNeodata"))):
+    for category in cn_market.install(trade_date, bool(job.get("useNeodata"))):
         config["data_vendors"][category] = "neodata," + config["data_vendors"][category]
     key_env = get_api_key_env(provider)
     if key_env and secret:
@@ -302,7 +305,7 @@ def run(job):
     disabled = {role for key, role in skipped.items() if key not in analysts}
     missing = [role for _key, role in REPORT_ROLES if role not in seen and role not in disabled]
     rating = run_rating(final_state)
-    emit({"type": "final", "rating": rating, "missingRoles": missing, "dataSources": sorted(set(ta_cn_data.SOURCES))[:30],
+    emit({"type": "final", "rating": rating, "missingRoles": missing, "dataSources": sorted(set(cn_market.SOURCES))[:30],
           "decision": lookup(final_state, "final_trade_decision")[:MAX_REPORT_CHARS],
           "settings": graph.run_settings()}, secret)
     usage.report()

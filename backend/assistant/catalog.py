@@ -5,15 +5,15 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 import os
-from pathlib import Path
 import re
 import threading
 
-import agent_skills
+from backend.assistant import skills as agent_skills
+from backend.paths import ROOT
 
 
-MANIFEST = Path(__file__).resolve().parent / "agent" / "catalog" / "manifest.json"
-SETTINGS_FILE = Path(__file__).resolve().parent / ".cache" / "agent_capabilities.json"
+MANIFEST = ROOT / "agent" / "catalog" / "manifest.json"
+SETTINGS_FILE = ROOT / ".cache" / "agent_capabilities.json"
 EXECUTORS = {"neodata", "method"}
 KINDS = ("teams", "agents", "skills", "mcp", "tools")
 STATUSES = {

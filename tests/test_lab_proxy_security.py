@@ -7,8 +7,8 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import Mock, patch
 
-import lab_demo
-import server
+from backend import server
+from backend.runtime import lab as lab_demo
 
 
 class QuietHandler(server.Handler):

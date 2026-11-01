@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-import setup_env
+from scripts import setup_env
 
 
 class PlatformLockTests(unittest.TestCase):

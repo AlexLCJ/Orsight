@@ -8,8 +8,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.request import Request, ProxyHandler, build_opener
 
-import agent_sessions
-import server
+from backend import server
+from backend.assistant import sessions as agent_sessions
 
 SECRET = 'FAKE-STREAM-SECRET-123456789'
 TEXT = '# 实时回答\n\n' + '在结束前显示。' * 30 + SECRET + '\n尾段'

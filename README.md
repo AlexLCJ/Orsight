@@ -1,10 +1,14 @@
-# TradingAssistant
+# Orsight 观序
 
-<img src="assets/brand/tradingassistant-logo.png" alt="TradingAssistant 产品 Logo" width="160">
+<img src="assets/brand/orsight-lockup.png" alt="Orsight 观序 — AI Research. Informed Decisions. 看见规律，判断有据。" width="540">
 
 面向 A 股个人投资者的 AI 投研与策略研究 Web 工作台，将行情、自选、选股、策略和回测放在同一个界面中。
 
 你可以从行情看板发现研究对象，在投研智能助手中提出问题，再通过 Notebook 查看策略的 Python 代码和运行输出。回测既能直接运行，也能打开代码逐步检查和修改。
+
+正式品牌为 **Orsight 观序**。英文标语：*AI Research. Informed Decisions.*；中文标语：**看见规律，判断有据。**
+
+品牌资产与使用规范见 [品牌与视觉规范](docs/品牌与视觉规范.md)。`TradingAssistant` 继续作为仓库和工程目录名。
 
 ## 功能
 
@@ -16,6 +20,12 @@
 - **界面设置**：支持浅色与深色主题。
 
 ## 界面预览
+
+### Orsight 品牌界面
+
+![Orsight 观序投研工作台](assets/screenshots/orsight-agent-light.png)
+
+下列旧截图保留为历史功能演示，当前品牌与配色以以上界面为准。
 
 ### 行情看板
 
@@ -99,6 +109,12 @@ python main.py --web-only
 
 **2026-10-29 开发进度：** 上述手工均线真实回测、Notebook/Lab，以及默认问答、服务端会话、市场、两类方法和四团队基础已开发；逐项打勾见 PRD 第 7.2 节“开发完成清单”，与验收清单分开。本包已接通“助手策略草案 → 用户确认 → 既有真实回测 → 原对话结果解释”：在助手里用一句话描述均线回测即可得到可编辑草案，补齐参数并确认后创建真实任务，结果与报告/代码入口回到原对话；刷新后可从服务端恢复草案与任务。实施范围见 [AI Solution 第 9.0 节](docs/AI%20Solution.md#90-下一功能包助手策略草案与真实回测交接)，开发自检与未验收项见[助手策略交接清单](docs/acceptance/strategy-draft-handoff-2026-10-29.md)。独立测试已通过上述主流程，重复草案卡问题已修复复测；范围及限制见[DSH 独立测试记录](docs/acceptance/strategy-draft-handoff-independent-2026-10-29.md)。真实模型解释质量尚未验证。更早的状态说明保留为历史，不再用“待验收”表示“待开发”。
 
+**2026-11-01 修改 Notebook 回传：** 回测报告增加“保存 Lab 运行结果”和实验版本切换。用户在 Lab 修改并运行当前任务 Notebook 后，可将本次工作副本与 `notebook_result.json` 导入为 `versions/vN`，原版本与原始结果只读保留；自定义代码可能调整参数，报告会明确提示参数栏仍显示原始任务参数。后端仍不自动执行用户修改的代码。开发自检见[修改 Notebook 实验版本记录](docs/acceptance/notebook-experiment-version-2026-11-01.md)。
+
+**2026-11-01 指数基准：** 新建均线回测和助手策略草案可选择沪深300作为可选指数基准；确认后创建真实任务并保存独立的指数快照。报告同时展示策略、同标的买入持有、沪深300三条曲线，以及“策略相对指数收益差（百分点）”；Notebook 使用同一股票/指数快照复算，结果追问携带该比较数据。旧任务和旧 Notebook 未改写，其他指数与后续策略扩展仍未开发。开发自检见[指数基准记录](docs/acceptance/index-benchmark-2026-11-01.md)，计划见[指数基准计划](docs/plans/2026-10-30-index-benchmark.md)。
+
+**2026-10-30 目录整理：** Python 后端实现已从仓库根目录移入 `backend/` 包（`assistant`、`backtest`、`research`、`data`、`runtime`），环境准备实现移入 `scripts/setup_env.py`；根目录 `main.py`、`setup_env.py` 仍是原命令入口，旧 Notebook 通过根目录 `backtest_engine.py` 兼容转发继续运行。配置、会话、草案、缓存和既有 Notebook/hash 位置未变，计算与业务行为未改。目录映射与命令见[项目目录](./docs/项目目录.md)，方案见[实施计划](./docs/plans/2026-10-30-python-directory-layout.md)和 [ADR 0003](./docs/adr/0003-python-backend-package-layout.md)，开发自检见[目录整理记录](./docs/acceptance/python-directory-layout-2026-10-30.md)。
+
 ## 真实回测与 JupyterLab
 
 **一次性准备 Notebook 环境**（macOS arm64 / CPython 3.12 使用 `requirements/lab.macos.lock.txt`）：
@@ -115,15 +131,36 @@ python main.py
 
 检测到该环境时自动启动 Lab，无需额外参数；不想启动时加 `--no-lab`，依赖装在其他 Python 环境时可用 `--lab-demo --lab-python /path/to/python`。缺少环境时，终端与「代码查看」页面会提示唯一的一次性命令，启动过程不会自动联网安装。
 
-**数据范围：** 回测只用日线 `date/open/high/low/close/volume`（价格前复权、成交量单位为手）；PE/PB、市值、换手率、成交额、行业、分红、停牌与涨跌停、分钟线等**没有历史数据**，不在范围内。新建回测页会列出可用字段与“不要引用”的清单；请求里出现合同外字段会被直接拒绝（`UNSUPPORTED_FIELD`），不会静默计算。
+**数据范围：** 回测只用日线 `date/open/high/low/close/volume`（价格前复权、成交量单位为手）；PE/PB、市值、换手率、成交额、行业、分红、停牌与涨跌停、分钟线等**没有历史数据**，不在范围内。可选指数基准目前只接通沪深300价格指数（腾讯 `sh000300` 日线）；指数快照单独保存来源、区间、抓取时间与内容 hash，只做同区间收盘归一化比较，不含成分分红、指数基金费用或可交易性。新建回测页会列出可用字段与“不要引用”的清单；请求里出现合同外字段会被直接拒绝（`UNSUPPORTED_FIELD`），不会静默计算。
 
-**跑一次真实回测：** 打开「回测 → 新建回测」，输入六位 A 股代码（默认 600519）、区间、MA 快慢线与费用，提交后页面轮询本机任务。完成后报告显示数据来源/截止日/快照 hash、指标、净值、成交与日志；失败会明确显示错误码与日志，不会退回演示收益。
+**跑一次真实回测：** 打开「回测 → 新建回测」，输入六位 A 股代码（默认 600519）、区间、MA 快慢线与费用，可选勾选沪深300作为指数基准，提交后页面轮询本机任务。完成后报告显示数据来源/截止日/快照 hash、指标、净值、成交与日志；选择指数时同时展示策略、同标的买入持有、沪深300三条曲线及“策略相对指数收益差（百分点）”。失败会明确显示错误码与日志，不会退回演示收益。
 
 长区间会按来源分窗口拉取并合并（腾讯前复权日线每次最多 640 条）；如果合并后仍覆盖不到所选开始日期，任务直接失败并提示实际最早可回溯日期，不会用截断数据算出收益。
 
-**查看代码：** 报告页或列表的「代码查看」在 Lab 中打开该任务的 `strategy.ipynb`。Notebook 读取同一份固定快照、调用与后端相同的 `backtest_engine.py`，运行后自动校验结果 hash 并写 `notebook_run.json`；修改后可用“另存新版本”保留，原始 Notebook 与结果不会被覆盖。
+**查看代码：** 报告页或列表的「代码查看」在 Lab 中打开该任务的 `strategy.ipynb`。Notebook 读取同一份固定股票快照；选择指数基准时还读取 `data/benchmark.json` 中冻结的指数快照，调用与后端相同的 `backend/backtest/engine.py` 重算三条曲线，运行后自动校验结果和指数快照 hash 并写 `notebook_run.json`。在 Lab 修改并运行后，报告页可点“保存 Lab 运行结果”把本次工作副本和运行结果导入为同任务的独立实验版本（`versions/vN`），原始 Notebook/结果/hash 不被覆盖；报告可切换原始或自定义版本。后端不自动执行用户修改的代码。旧任务生成的 Notebook 仍可通过根目录兼容转发文件 `backtest_engine.py` 运行，计算实现只有一份；旧任务继续显示原来的同标的买入持有基准。
 
 文件都在 `.cache/backtests/<jobId>/`（Git 忽略）；旧 `bt_1~bt_5` 演示 Notebook 在 `.cache/backtests/_demo/`，始终标为演示。
+
+## 项目结构
+
+Python 后端按职责集中在 `backend/` 包，根目录只保留 `main.py`、`setup_env.py` 两个短入口和旧 Notebook 兼容文件：
+
+```text
+backend/
+├── paths.py              # 统一仓库根目录
+├── server.py             # HTTP 服务与业务 API
+├── assistant/            # 能力目录、会话、方法 Skill、流式输出
+├── backtest/             # 均线引擎、任务产物、策略草案
+├── research/             # TradingAgents 任务与隔离 worker
+├── data/                 # NeoData 与 A 股数据桥
+└── runtime/              # 统一启动、进程树、JupyterLab sidecar
+scripts/setup_env.py      # 环境准备实现
+src/                      # Web 前端
+agent/                    # Node 助手运行时
+tests/                    # Python / Node / 浏览器回归
+```
+
+完整目录树、旧→新文件映射、启动与测试命令见[项目目录](./docs/项目目录.md)。
 
 ## 开发调试
 
@@ -132,7 +169,7 @@ python main.py
 日常使用统一运行 `python main.py` 即可。需要单独定位问题时，仍可分两个终端运行：
 
 ```bash
-python server.py
+python -m backend.server
 ```
 
 ```bash
