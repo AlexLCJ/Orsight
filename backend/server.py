@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local TradingAssistant web server and read-only A-share market adapter.
 
-Run with ``python3 server.py`` and open http://127.0.0.1:8765.
+Run with ``python3 -m backend.server`` and open http://127.0.0.1:8765.
 The market endpoints use public Tencent and East Money web requests. They are not an
 official data contract, so failures are surfaced instead of replaced by demo
 numbers.
@@ -16,7 +16,6 @@ import http.client
 import json
 import math
 import os
-from pathlib import Path
 import re
 import signal
 import socket
@@ -27,18 +26,19 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 
-import agent_catalog
-import agent_sessions
-import agent_skills
-import agent_stream
-import backtest_engine
-import backtest_jobs
-import neodata_skill
-import research_runs
-import strategy_drafts
+from backend.assistant import catalog as agent_catalog
+from backend.assistant import sessions as agent_sessions
+from backend.assistant import skills as agent_skills
+from backend.assistant import stream as agent_stream
+from backend.backtest import drafts as strategy_drafts
+from backend.backtest import engine as backtest_engine
+from backend.backtest import jobs as backtest_jobs
+from backend.data import benchmarks
+from backend.data import neodata as neodata_skill
+from backend.paths import ROOT
+from backend.research import runs as research_runs
 
 
-ROOT = Path(__file__).resolve().parent
 PUBLIC = ROOT / "src"
 CACHE_DIR = ROOT / ".cache"
 BACKTEST_ROOT = CACHE_DIR / "backtests"
@@ -1223,7 +1223,8 @@ class Handler(SimpleHTTPRequestHandler):
                 available = bool(LAB_DEMO and LAB_DEMO.process.poll() is None)
                 return self.send_json(200, {"lab": {"available": available,
                                                     "hint": "" if available else BACKTEST_LAB_HINT},
-                                            "contract": backtest_engine.data_contract()})
+                                            "contract": backtest_engine.data_contract(),
+                                            "benchmarks": benchmarks.options()})
             if path == "/api/backtest/lab":
                 backtest_id = params.get("backtestId", [""])[0]
                 if not backtest_id:
@@ -1231,7 +1232,7 @@ class Handler(SimpleHTTPRequestHandler):
                 descriptor = None
                 if backtest_jobs.JOB_ID.fullmatch(backtest_id):
                     try:
-                        descriptor = BACKTESTS.lab_descriptor(backtest_id)
+                        descriptor = BACKTESTS.lab_descriptor(backtest_id, params.get("version", ["original"])[0])
                     except backtest_jobs.JobError as exc:
                         if exc.status != 404:
                             raise
@@ -1258,8 +1259,11 @@ class Handler(SimpleHTTPRequestHandler):
                 if action == "" and self.command == "GET":
                     return self.send_json(200, {"job": BACKTESTS.get(job_id)})
                 if action == "result" and self.command == "GET":
-                    job, result = BACKTESTS.result(job_id)
+                    job, result = BACKTESTS.result(job_id, params.get("version", [None])[0])
                     return self.send_json(200, {"job": job, "result": result})
+                if action == "experiments" and self.command == "POST":
+                    job, experiment = BACKTESTS.import_experiment(job_id)
+                    return self.send_json(200, {"job": job, "experiment": experiment})
                 if action == "cancel" and self.command == "POST":
                     return self.send_json(200, {"job": BACKTESTS.cancel(job_id)})
                 if action == "versions" and self.command == "POST":
@@ -1927,7 +1931,7 @@ def main():
             if sig is not None:
                 previous_signals[sig] = signal.signal(sig, interrupt_server)
         if args.lab_demo:
-            from lab_demo import LabDemo
+            from backend.runtime.lab import LabDemo
             LAB_DEMO = LabDemo(BACKTEST_ROOT, server.server_port, args.lab_python)
             print('原生 JupyterLab Demo 已就绪，可从回测列表点击「代码查看」', flush=True)
         print("TradingAssistant: http://%s:%d/" % (args.host, args.port), flush=True)

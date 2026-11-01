@@ -9,8 +9,8 @@ import threading
 import time
 import unittest
 
-import main as launcher
-from launcher_process import ManagedProcess
+from backend.runtime import launcher
+from backend.runtime.process import ManagedProcess
 from tests.test_launcher import listening, unused_ports
 
 

@@ -3,12 +3,14 @@
    ========================================================== */
 
 :root {
-  /* 品牌色（两种主题共用） */
-  --brand: #3978EB;
-  --brand-hover: #4A87F5;
-  --brand-active: #2E66D0;
-  --brand-soft: rgba(57, 120, 235, 0.12);
-  --brand-soft-2: rgba(57, 120, 235, 0.2);
+  /* Orsight：铜橙用于交互，独立标志色适配深浅背景。 */
+  --brand: #AD542F;
+  --brand-mark: #AD542F;
+  --brand-hover: #964424;
+  --brand-active: #823A20;
+  --brand-soft: rgba(173, 84, 47, 0.10);
+  --brand-soft-2: rgba(173, 84, 47, 0.18);
+  --brand-border: rgba(173, 84, 47, 0.28);
   --warn: #F2B137;
   --warn-soft: rgba(242, 177, 55, 0.14);
   --danger: #E34D59;
@@ -27,7 +29,7 @@
   --radius-lg: 12px;
   --radius-xl: 16px;
 
-  --topbar-h: 56px;
+  --topbar-h: 60px;
   --sidebar-w: 212px;
   --sidebar-w-collapsed: 60px;
 
@@ -44,41 +46,42 @@
 
 /* ---------- 深色主题（默认，对齐设计稿） ---------- */
 html[data-theme="dark"] {
-  --bg: #0E1015;
-  --topbar: #151A23;
-  --sidebar: #151A23;
-  --surface: #1C222E;
-  --surface-2: #1E2633;
-  --surface-3: #2E333D;
-  --surface-hover: #232B39;
-  --text: #EAF0F6;
-  --muted: #8B93A3;
-  --muted-2: #5D6673;
-  --border: #2A303C;
-  --border-strong: #38404E;
+  --brand-mark: #E3A17D;
+  --bg: #121212;
+  --topbar: #191919;
+  --sidebar: #191919;
+  --surface: #202020;
+  --surface-2: #252525;
+  --surface-3: #303030;
+  --surface-hover: #282828;
+  --text: #EEEEEE;
+  --muted: #ABABAB;
+  --muted-2: #858585;
+  --border: #333333;
+  --border-strong: #454545;
   --hover: rgba(255, 255, 255, 0.05);
   --grid-line: rgba(255, 255, 255, 0.07);
-  --skeleton: linear-gradient(90deg, #1C222E 25%, #232B39 37%, #1C222E 63%);
+  --skeleton: linear-gradient(90deg, #202020 25%, #282828 37%, #202020 63%);
   --mask: rgba(0, 0, 0, .55);
 }
 
 /* ---------- 浅色主题 ---------- */
 html[data-theme="light"] {
-  --bg: #F5F6F8;
+  --bg: #F5F5F5;
   --topbar: #FFFFFF;
   --sidebar: #FFFFFF;
   --surface: #FFFFFF;
-  --surface-2: #F0F3F8;
-  --surface-3: #E4E8EE;
-  --surface-hover: #F5F7FA;
-  --text: #1F2329;
-  --muted: #646A73;
-  --muted-2: #8A919C;
-  --border: #E4E8EE;
-  --border-strong: #D0D6DE;
+  --surface-2: #F7F7F7;
+  --surface-3: #EEEEEE;
+  --surface-hover: #FAFAFA;
+  --text: #252525;
+  --muted: #666666;
+  --muted-2: #888888;
+  --border: #E6E6E6;
+  --border-strong: #D3D3D3;
   --hover: rgba(0, 0, 0, 0.04);
   --grid-line: rgba(0, 0, 0, 0.07);
-  --skeleton: linear-gradient(90deg, #F0F3F8 25%, #F7F9FC 37%, #F0F3F8 63%);
+  --skeleton: linear-gradient(90deg, #F7F7F7 25%, #FAFAFA 37%, #F7F7F7 63%);
   --mask: rgba(15, 23, 42, .35);
 }
 

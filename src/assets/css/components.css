@@ -456,7 +456,7 @@ kbd {
   border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
 }
 .notice .n-icon { flex-shrink: 0; margin-top: 1px; }
-.notice.info { background: var(--brand-soft); border-color: rgba(57, 120, 235, .25); color: var(--text); }
+.notice.info { background: var(--brand-soft); border-color: var(--brand-border); color: var(--text); }
 .notice.info .n-icon { color: var(--brand); }
 .notice.warn { background: var(--warn-soft); border-color: rgba(242, 177, 55, .25); color: var(--text); }
 .notice.warn .n-icon { color: var(--warn); }

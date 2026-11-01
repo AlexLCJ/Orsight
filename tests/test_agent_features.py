@@ -19,11 +19,11 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, urlopen
 
-import agent_catalog
-import agent_sessions
-import agent_skills
-import research_runs
-import server
+from backend import server
+from backend.assistant import catalog as agent_catalog
+from backend.assistant import sessions as agent_sessions
+from backend.assistant import skills as agent_skills
+from backend.research import runs as research_runs
 try:
     from test_agent_gateway import FAKE_KEY, make_provider, pi_report, start_mock_pi
 except ImportError:  # run as tests.test_agent_features from the project root

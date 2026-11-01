@@ -74,6 +74,7 @@
     return '<span class="tag red">失败</span>';
   }
   function rate(v, digits) { return (Number(v) * 100).toFixed(digits === undefined ? 2 : digits) + '%'; }
+  function pp(v) { var n = Number(v); return (isFinite(n) && n > 0 ? '+' : '') + (isFinite(n) ? n.toFixed(2) : '—') + ' 个百分点'; }
   function money(v) { return '¥' + Number(v || 0).toLocaleString('zh-CN', { maximumFractionDigits: 0 }); }
   function shortTime(value) { return String(value || '').replace('T', ' ').slice(0, 16); }
 
@@ -221,6 +222,9 @@
             '<div style="flex:1;min-width:180px"><div class="field-label">初始资金 <span class="req">*</span></div>' +
               '<div class="input-affix prefix"><span class="affix">¥</span><input class="input" id="capital" type="number" min="1000" step="1000" value="1000000"></div>' +
               '<div class="field-error">初始资金至少 1,000 元</div></div>' +
+            '<div style="flex:1;min-width:180px"><div class="field-label">指数基准（可选）</div>' +
+              '<select class="select" id="benchmark"><option value="">不对比指数</option></select>' +
+              '<div class="text-xs muted mt8">首版只接通沪深300；指数为价格指数，不含分红与费用</div></div>' +
           '</div></div></div>' +
         '<div class="card mb16"><div class="card-head"><span class="ct">费用与滑点</span></div><div class="card-body">' +
           '<div class="row gap12 wrap">' +
@@ -262,8 +266,16 @@
             slow: number('slow', 20),
             commissionBps: number('commissionBps', 3),
             stampDutyBps: number('stampDutyBps', 5),
-            slippageBps: number('slippageBps', 2)
+            slippageBps: number('slippageBps', 2),
+            benchmark: field('benchmark').value || undefined
           };
+        }
+
+        function benchmarkName() {
+          var select = field('benchmark');
+          if (!select || !select.value) return '不对比指数';
+          var option = select.options[select.selectedIndex];
+          return option ? option.text : select.value;
         }
 
         function summary() {
@@ -274,6 +286,7 @@
             '<div class="pp-row"><span>成交</span><b>次日开盘 · 整手</b></div>' +
             '<div class="pp-row"><span>资金</span><b>' + money(p.capital) + '</b></div>' +
             '<div class="pp-row"><span>费用</span><b>' + p.commissionBps + ' / ' + p.stampDutyBps + ' / ' + p.slippageBps + ' bp</b></div>' +
+            '<div class="pp-row"><span>指数基准</span><b>' + TA.esc(benchmarkName()) + '</b></div>' +
             '<div class="pp-row"><span>数据</span><b>腾讯前复权日线</b></div>';
         }
 
@@ -365,6 +378,7 @@
 
         ['btCode', 'dateStart', 'dateEnd', 'capital', 'fast', 'slow', 'commissionBps', 'stampDutyBps', 'slippageBps']
           .forEach(function (id) { field(id).addEventListener('input', summary); });
+        field('benchmark').addEventListener('change', summary);
         root.querySelectorAll('.chip[data-range]').forEach(function (chip) {
           chip.addEventListener('click', function () {
             var years = Number(chip.getAttribute('data-range'));
@@ -378,6 +392,15 @@
         // Render the machine-readable data scope so users see what can and cannot be
         // computed before they submit a strategy.
         TA.services.call('backtest.status').then(function (data) {
+          var select = root.querySelector('#benchmark');
+          if (select && data && Array.isArray(data.benchmarks)) {
+            var current = select.value;
+            select.innerHTML = '<option value="">不对比指数</option>' + data.benchmarks.map(function (item) {
+              return '<option value="' + TA.esc(item.id) + '">' + TA.esc(item.name) + '</option>';
+            }).join('');
+            select.value = data.benchmarks.some(function (item) { return item.id === current; }) ? current : '';
+            summary();
+          }
           var box = root.querySelector('#btDataScope');
           var contract = data && data.contract;
           if (!box || !contract || !contract.fields) return;
@@ -459,7 +482,7 @@
       TA.esc(String(source.confirmationId || '')) + back + '</div>';
   }
 
-  function realReport(id) {
+  function realReport(id, version) {
     return {
       html: reportHead('回测报告', id) + '<div id="btReportBody"><div class="card"><div class="card-body">正在读取回测结果…</div></div></div>',
       mount: function (root) {
@@ -506,16 +529,41 @@
         function render(job, result) {
           var metrics = result.metrics || {};
           var data = job.data || {};
+          var index = result.index || null;
+          var indexed = index && metrics.indexReturn !== undefined;
+          var comparison = result.comparison || {};
           var notebook = job.notebook || {};
           var modified = notebook.modified === true || (notebook.workingSha256 && notebook.originalSha256 &&
             notebook.workingSha256 !== notebook.originalSha256);
-          actions.innerHTML = '<a class="btn btn-default" href="#/backtest/code/' + id + '">代码查看</a>' +
+          var experiments = Array.isArray(job.experiments) && job.experiments.length
+            ? job.experiments : [{ version: 'v1', label: '原始版本', customCode: false }];
+          var currentVersion = job.selectedVersion || 'v1';
+          var currentExperiment = experiments.filter(function (item) { return item.version === currentVersion; })[0] ||
+            experiments[0];
+          var versionSelect = '<label class="text-xs muted">实验版本 <select id="btExperimentVersion">' +
+            experiments.map(function (item) {
+              return '<option value="' + TA.esc(item.version) + '"' + (item.version === currentVersion ? ' selected' : '') + '>' +
+                TA.esc(item.label || item.version) + (item.customCode ? ' · 自定义代码' : '') + '</option>';
+            }).join('') + '</select></label>';
+          actions.innerHTML = versionSelect +
+            '<a class="btn btn-default" href="#/backtest/code/' + id + (selectedExp.customCode ? '?version=' + encodeURIComponent(selectedExp.version) : '') + '">代码查看</a>' +
+            '<button class="btn btn-default" id="btImportExperiment">保存 Lab 运行结果</button>' +
             '<button class="btn btn-default" id="btDownload">下载 Notebook</button>' +
             '<button class="btn btn-default" id="btSaveVersion">另存新版本</button>' +
             '<a class="btn btn-primary" href="#/backtest/new">新建回测</a>';
-          body.innerHTML =
-            '<div class="card mb16"><div class="card-head"><span class="ct">本次运行</span>' +
-              '<span class="ch-hint">' + (modified ? '工作副本已修改，结果仍对应原始版本' : '原始版本') + '</span></div>' +
+          var selectedExp = currentExperiment || {};
+          var versionNote = selectedExp.customCode
+            ? '<div class="notice mb16"><span class="n-icon">' + TA.icon('info') + '</span><div><b>自定义代码版本 ' +
+              TA.esc(selectedExp.label || selectedExp.version) + '。</b>以下指标来自你在 Lab 中修改并运行后导入的 Notebook，' +
+              '不是后端原始引擎重算；参数/费用栏仍显示原始任务参数，自定义代码的实际参数以 Notebook 为准。' +
+              '原始版本和原始结果仍保留。</div></div>'
+            : '';
+          body.innerHTML = versionNote +
+            '<div class="card mb16"><div class="card-head"><span class="ct">本次运行' +
+              (selectedExp.customCode ? ' · ' + TA.esc(selectedExp.label || selectedExp.version) : '') + '</span>' +
+              '<span class="ch-hint">' + (selectedExp.customCode ? '自定义代码 · ' +
+                (selectedExp.matchesOriginal ? '结果与原始一致' : '结果与原始不同') :
+                (modified ? '工作副本已修改，结果仍对应原始版本' : '原始版本')) + '</span></div>' +
               '<div class="card-body"><div class="row gap12 wrap">' +
                 metricTile('标的', String(job.code || '')) +
                 metricTile('区间', (job.range.start || '') + ' ~ ' + (job.range.end || '')) +
@@ -529,6 +577,11 @@
               '<div class="text-xs muted mt8">数据 hash ' + TA.esc(String(data.hash || '').slice(0, 16)) +
                 ' · 结果 hash ' + TA.esc(String(result.resultHash || '').slice(0, 16)) +
                 ' · 引擎 ' + TA.esc((job.versions || {}).engine || '') + '</div>' +
+              (indexed ? '<div class="text-xs muted mt8"><b>指数基准：' + TA.esc(index.name) + '</b> · ' +
+                TA.esc(index.adjustment || '') + ' · ' + TA.esc(index.source || '') +
+                ' · 截止 ' + TA.esc(index.asOf || '') + ' · 快照 hash ' + TA.esc(String(index.hash || '').slice(0, 16)) +
+                ' · 比较区间 ' + TA.esc(comparison.start || '') + ' ~ ' + TA.esc(comparison.end || '') +
+                ' · 指数为价格指数，不含成分分红与费用</div>' : '') +
               sourceLine(job) + '</div></div>' +
             '<div class="card mb16"><div class="card-head"><span class="ct">核心指标</span>' +
               '<span class="ch-hint">不含样本外检验，不构成投资建议</span></div><div class="card-body">' +
@@ -536,14 +589,16 @@
                 metricTile('总收益', rate(metrics.totalReturn), dirClass(metrics.totalReturn)) +
                 metricTile('年化', rate(metrics.annualizedReturn), dirClass(metrics.annualizedReturn)) +
                 metricTile('最大回撤', rate(metrics.maxDrawdown)) +
-                metricTile('基准（买入持有）', rate(metrics.benchmarkReturn), dirClass(metrics.benchmarkReturn)) +
+                metricTile('同标的买入持有', rate(metrics.benchmarkReturn), dirClass(metrics.benchmarkReturn)) +
+                (indexed ? metricTile('指数（' + index.name + '）', rate(metrics.indexReturn), dirClass(metrics.indexReturn)) : '') +
+                (indexed ? metricTile('策略相对指数', pp(metrics.returnDifferencePct), dirClass(metrics.returnDifferencePct)) : '') +
                 metricTile('交易笔数', String(metrics.tradeCount)) +
                 metricTile('胜率', rate(metrics.winRate, 1)) +
                 metricTile('持仓天数', String(metrics.exposureDays)) +
                 metricTile('期末权益', money(metrics.finalEquity)) +
               '</div></div></div>' +
             '<div class="card mb16"><div class="card-head"><span class="ct">净值曲线</span>' +
-              '<span class="ch-hint">策略（蓝） / 买入持有基准（灰）</span></div>' +
+              '<span class="ch-hint">' + (indexed ? '策略 / 同标的买入持有 / 指数基准' : '策略（蓝） / 买入持有基准（灰）') + '</span></div>' +
               '<div class="card-body"><div id="btEquityChart" style="height:300px"></div></div></div>' +
             '<div class="card mb16"><div class="card-head"><span class="ct">成交明细</span>' +
               '<span class="ch-hint">共 ' + (result.trades || []).length + ' 笔</span></div><div class="card-body flush">' +
@@ -568,16 +623,41 @@
           var chart = root.querySelector('#btEquityChart');
           if (chart && TA.charts && result.equity && result.equity.length) {
             var palette = TA.charts.colors.palette;
+            var series = [
+              { name: '策略', data: result.equity.map(function (point) { return point.equity; }), color: palette[0] },
+              { name: '同标的买入持有', data: result.equity.map(function (point) { return point.benchmark; }), color: palette[3] }
+            ];
+            if (indexed) series.push({ name: index.name, data: result.equity.map(function (point) { return point.index; }),
+              color: palette[4] || palette[2] });
             TA.charts.line(chart, {
               height: 300,
               labels: result.equity.map(function (point) { return point.date; }),
-              series: [
-                { name: '策略', data: result.equity.map(function (point) { return point.equity; }), color: palette[0] },
-                { name: '基准', data: result.equity.map(function (point) { return point.benchmark; }), color: palette[3] }
-              ],
+              series: series,
               formatY: function (value) { return (value / 10000).toFixed(1) + '万'; }
             });
           }
+          var versionBox = root.querySelector('#btExperimentVersion');
+          if (versionBox) versionBox.addEventListener('change', function () {
+            TA.router.go('/backtest/report/' + id + (versionBox.value && versionBox.value !== 'v1'
+              ? '?version=' + encodeURIComponent(versionBox.value) : ''));
+          });
+          var importExperiment = root.querySelector('#btImportExperiment');
+          if (importExperiment) importExperiment.addEventListener('click', function () {
+            importExperiment.disabled = true;
+            TA.services.call('backtest.experiment.import', { id: id }).then(function (data) {
+              var version = data && data.experiment && data.experiment.version;
+              if (!version) throw new Error('服务未返回新版本');
+              TA.ui.toast({ title: '已保存实验版本 ' + version,
+                desc: '原始版本与原始结果未被覆盖；正在切换到新版本。', type: 'success' });
+              TA.router.go('/backtest/report/' + id + '?version=' + encodeURIComponent(version));
+            }).catch(function (error) {
+              importExperiment.disabled = false;
+              var detail = error && error.detail && typeof error.detail === 'object' ? error.detail : {};
+              TA.ui.toast({ title: '没有保存实验版本',
+                desc: (detail.message || error.message || '请先在 Lab 修改并运行当前 Notebook，再重试。'),
+                type: 'error' });
+            });
+          });
           var download = root.querySelector('#btDownload');
           if (download) download.addEventListener('click', function () {
             TA.services.call('backtest.notebook.download', { id: id }).then(function (data) {
@@ -600,7 +680,7 @@
         function load() {
           if (alive()) timer = null;
           if (stopped || !root.isConnected) return;
-          TA.services.call('backtest.experiment.get', { id: id }).then(function (data) {
+          TA.services.call('backtest.experiment.get', { id: id, version: version || undefined }).then(function (data) {
             if (!alive()) return;
             if (!data || !data.result || !data.job) throw new Error('回测结果格式不正确');
             stop();
@@ -626,7 +706,8 @@
 
   P.backtestReport = function (params) {
     var id = String((params && params.id) || '');
-    if (/^bt_[0-9a-f]{12}$/.test(id)) return realReport(id);
+    var version = String((params && params.version) || '');
+    if (/^bt_[0-9a-f]{12}$/.test(id)) return realReport(id, version);
     if (/^bt_[1-5]$/.test(id)) return demoReport(id);
     return notFoundReport(id);
   };
@@ -863,6 +944,7 @@
   /* 原生 JupyterLab 启动入口：这里只展示连接状态，编辑器由 Lab 提供。 */
   P.backtestCode = function (params) {
     var id = params.id;
+    var experimentVersion = String((params && params.version) || '');
     var demo = /^bt_[1-5]$/.test(String(id));
     var record = TA.store.backtests().filter(function (item) { return item.id === id; })[0];
     return {
@@ -873,6 +955,7 @@
         '<section class="bt-lab-connection" aria-labelledby="btLabTitle"><div class="bt-lab-mark" aria-hidden="true">' + TA.icon('fileText', 'lg') + '</div>' +
         '<h2 id="btLabTitle">正在打开 JupyterLab</h2><p id="btLabStatus" role="status">正在查找这次回测对应的 Notebook…</p>' +
         '<div class="bt-lab-meta"><span>回测 ID<strong>' + TA.esc(id) + '</strong></span><span>编辑器<strong>原生 JupyterLab</strong></span>' +
+        (experimentVersion ? '<span>实验版本<strong>' + TA.esc(experimentVersion) + '</strong></span>' : '') +
         '<span>文件格式<strong>.ipynb</strong></span></div>' +
         '<p class="bt-lab-note">接入后直接进入完整的 JupyterLab 工作台，查看代码、参数和运行输出。</p>' +
         '<div class="bt-lab-actions"><button class="btn btn-default" id="btLabRetry" disabled>重新连接</button><a class="btn btn-primary" href="#/backtest">返回回测列表</a></div></section><div class="bt-lab-host" id="btLabHost"></div></div>',
@@ -893,7 +976,7 @@
             root.querySelector('.bt-lab-head p').textContent =
               (job.code || id) + ' · ' + ((job.range || {}).start || '') + ' ~ ' + ((job.range || {}).end || '');
           }).catch(function () {});
-        TA.services.call('backtest.lab.open', { backtestId: id }).then(function (result) {
+        TA.services.call('backtest.lab.open', { backtestId: id, version: experimentVersion || undefined }).then(function (result) {
             if (!workspace.isConnected || version !== requestVersion) return;
             if (!result || result.status !== 'ready' || result.backtestId !== id || !result.launchUrl) {
               throw new Error(result && result.message || '这次回测尚未关联可用的 Notebook');

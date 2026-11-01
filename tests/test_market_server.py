@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-import server
+from backend import server
 
 
 def sample(code, market, price):

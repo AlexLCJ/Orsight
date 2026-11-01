@@ -109,7 +109,7 @@
     // 更新导航高亮
     if (TA.shell) TA.shell.syncNav(meta, path);
     // 记录最近浏览
-    if (meta && meta.title) document.title = meta.title + ' · TradingAssistant';
+    if (meta && meta.title) document.title = meta.title + ' · Orsight 观序';
   }
 
   function paint(main, out, params, meta, path) {

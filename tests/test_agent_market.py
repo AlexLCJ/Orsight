@@ -10,8 +10,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import agent_catalog as catalog
-import server
+from backend import server
+from backend.assistant import catalog as catalog
 
 
 class CatalogTests(unittest.TestCase):

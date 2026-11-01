@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-import main as launcher
-import server
+from backend import server
+from backend.runtime import launcher
 
 
 def unused_ports(count=2):

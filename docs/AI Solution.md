@@ -1,8 +1,8 @@
 # TradingAssistant AI Solution：AI 开发技术文档
 
-> 文档版本：V0.17
-> 日期：2026-10-29
-> 开发状态：默认问答/会话、五类市场、两种金融方法、原生四团队、手工均线真实回测/Notebook/Lab，以及“助手策略草案 → 确认 → 既有回测 → 原对话解释结果”已实现。开发勾选见 PRD 第 7.2 节；研究证据、运行恢复、完整预算、用户修改 Notebook 后的回传等尚有开发缺口，验收记录单独维护。
+> 文档版本：V0.21
+> 日期：2026-11-01
+> 开发状态：默认问答/会话、五类市场、两种金融方法、原生四团队、手工均线真实回测/Notebook/Lab、“助手策略草案 → 确认 → 既有回测 → 原对话解释结果”、沪深300价格指数基准及“Lab 修改运行后导入独立实验版本”已实现；Python 后端已按职责集中到 `backend/` 包，启动命令与数据位置不变。开发勾选见 PRD 第 7.2 节；研究证据、运行恢复、完整预算、后端自动执行用户修改代码等尚有开发缺口，验收记录单独维护。
 
 ## 版本记录
 
@@ -25,6 +25,10 @@
 | V0.15 | 2026-10-27 | 落地回测首个真实纵向切片：`backtest_engine.py`（确定性均线规则）、`backtest_jobs.py`（任务/快照/Notebook 产物，状态机与幂等）、回测 API 与服务、Lab 根目录与真实任务映射、macOS Lab 锁；新增 ADR 0002 契约。合成 Demo 与真实结果隔离。 |
 | V0.16 | 2026-10-29 | 按 `c43bf12` 区分已开发功能与未开发功能，更新 Lab/真实回测基线、关联 PRD 开发清单；新增下一包“助手策略草案 → 确认版本 → 既有回测 → 原会话结果解释”的实现范围与交接约束。 |
 | V0.17 | 2026-10-29 | 落地第 9.0 节助手策略交接：`strategy_drafts.py` 持久草案/版本/确认、草案 API、既有回测任务关联字段、会话恢复、结果追问上下文与“我的策略 → 送回测”范围校验；补充单元、接口与前端回归，验收清单另记。 |
+| V0.18 | 2026-10-30 | 实施 ADR 0003 / 目录整理计划：Python 实现移入 `backend/{assistant,backtest,research,data,runtime}`，环境准备移入 `scripts/setup_env.py`；Web/研究子进程改模块入口，Notebook 改用包内引擎，根目录保留两个短入口与旧 Notebook 兼容转发；数据/缓存/旧产物与 hash 不变。 |
+| V0.19 | 2026-10-30 | 汇总均线交接、真实数据/Notebook 与目录迁移的独立验收范围；明确原买入持有基准不是市场指数。下一功能包建议先做真实指数基准对比，已有功能补验收与新增开发分开记账。 |
+| V0.20 | 2026-11-01 | 接通沪深300价格指数基准：`backend/data/benchmarks.py`、任务独立指数快照、引擎三曲线/收益差、Notebook 同快照复算、草案/确认/报告/追问贯通；无指数旧任务与旧 Notebook 保持原语义/hash。 |
+| V0.21 | 2026-11-01 | 支持用户在 Lab 修改并运行 Notebook 后，把当前工作副本和 `notebook_result.json` 导入为同一任务的新实验版本；报告可切换原始/自定义版本，原结果/hash 不变，后端不自动执行用户代码。 |
 
 后续修改时保留已有记录，在表中新增版本和变化摘要。产品功能及验收以 [PRD](./PRD.md) 为准；本文面向开发者，负责模块职责、源码位置、运行时、提示词、工具、模型适配、接口、安全与测试。产品范围和阶段以 PRD 为准；其他路线文档仅作背景，不覆盖当前优先级。
 
@@ -32,11 +36,11 @@
 
 ## 0. 当前代码基线与缺口
 
-2026-10-29 开发核对基线为 `dev/chandli` / `c43bf12`。下表只说明实现范围和仍需编写的能力；开发完成勾选统一放在 PRD 第 7.2 节，验收结论继续由 `docs/acceptance/` 记录。2026-10-27 的[架构核对](./acceptance/project-progress-architecture-2026-10-27.md)为历史基线，其中 Lab 未安装、真实回测未接通的状态已被后续开发替代。
+2026-10-30 开发核对基线为 `dev/chandli` / `d5b9283`，目录整理改动尚未提交。下表只说明实现范围和仍需编写的能力；开发完成勾选统一放在 PRD 第 7.2 节，验收结论继续由 `docs/acceptance/` 记录。当前 Python 目录与旧→新映射见[项目目录](./项目目录.md)和 [ADR 0003](./adr/0003-python-backend-package-layout.md)。2026-10-27 的[架构核对](./acceptance/project-progress-architecture-2026-10-27.md)为历史基线，其中 Lab 未安装、真实回测未接通的状态已被后续开发替代。
 
 | 部分 | 已开发范围 | 尚需开发 |
 |---|---|---|
-| 启动 / 环境 | main.py 管理 Web/Pi 与可发现的项目 Lab；研究 worker 按任务启动；macOS Lab/研究专用锁已提供 | Lab 环境缺失时按明确命令准备；不把环境安装或服务当前健康状态当新功能排期 |
+| 启动 / 环境 | 根目录 `main.py` 调用 `backend/runtime/launcher.py` 管理 Web/Pi 与可发现的项目 Lab；研究 worker 按任务启动；macOS Lab/研究专用锁已提供 | Lab 环境缺失时按明确命令准备；不把环境安装或服务当前健康状态当新功能排期 |
 | 模型配置 | 提供方管理、选择校验、models/chat 连接测试及真实 DeepSeek 生成记录 | 本地免密服务、各模型的思考/工具/usage 能力矩阵 |
 | 普通问答 | Python 先注入行情/NeoData/方法/报告材料，Pi SDK 生成；Markdown/流式、错误处理和历史恢复已有实现 | Pi 仍为零工具会话；主动只读工具调用、统一证据/事实绑定与连续研究路由仍需开发 |
 | 会话 | Python SessionStore 存历史和消息回放索引，Pi 重建时补历史，浏览器保留展示及草稿 | 同 ID 不同内容摘要冲突、崩溃窗口及产品对象版本关联；10.5 旧 Node 存储目标已纠正 |
@@ -44,7 +48,7 @@
 | 研究执行 | 原生图、独立 worker、真实 12 角色完成及取消记录；轨迹、缺口和终态保存 | 创建/运行中检查点与崩溃恢复、创建幂等；角色 complete 不等于研究资料完整 |
 | 预算 | 60 次逻辑调用、4096 输出参数、600k 累计 Token 检查、30 分钟 watchdog、SDK 重试 0 | 已知 usage 的事后阈值不是硬账单保证；缺用量、推理 Token、工具费用和参数实际支持仍需验收 |
 | 回答 / 证据 | 行情时间与来源、NeoData 受控检索、角色产物/工具轨迹、模型回答性质标识 | 原始材料快照、evidenceId/事实绑定、历史时点和引用约束；NeoData 适配已开发，凭证/外部连通状态另记 |
-| 回测 | 单标的 MA 真实引擎、分页数据快照、持久任务/幂等/冲突、报告/日志、真实 Notebook/Lab、版本与 hash 关联；助手草案/确认/会话交接与结果追问已接通 | 修改 Notebook 后的新结果回传、更多规则、指数基准与真实成交约束 |
+| 回测 | 单标的 MA 真实引擎、分页数据快照、持久任务/幂等/冲突、报告/日志、真实 Notebook/Lab、版本与 hash 关联；助手草案/确认/会话交接与结果追问、沪深300价格指数基准、Lab 修改运行后导入实验版本已接通 | 后端自动执行用户代码、更多规则、其他指数基准与真实成交约束 |
 
 默认助手与专家团继续共用模型配置；普通问答和研究任务分别走现有受控接口，不把未接入能力静默降级。专家团输入支持公司名称消歧或代码，默认使用当天日期；输入区只保留简洁工具栏与添加菜单。四团队和两类方法仍属于首版必交付，目录、真实单例运行和质量验收分别记账。
 
@@ -133,7 +137,7 @@ TradingAgents 则优先复用官方 Python 研究工作流，经适配层作为�
 | 会话与运行记录 | 保存问题、步骤、工具、模型版本、错误、耗时和成本 | 支持追问、重试、取消和检查历史结果 |
 | 模型提供方网关 | 从同一配置接外部 API、本地、AutoDL 或微调模型 | 优先兼容 OpenAI 风格接口，其他协议走适配器；密钥只在服务端；每次运行记录实际模型和版本 |
 
-候选业务工具包括 `get_market_snapshot`、`resolve_security`、`get_company_facts`、`search_documents`、`create_strategy_draft`。这些是**方案中的工具名**，还不是现有代码接口；当前策略草案由 `strategy_drafts.py` 在业务服务中确定性解析，不依赖 Pi 工具调用。工具返回的最小证据字段建议为 `source`、`source_url`、`published_at`、`retrieved_at`、`as_of`、`data_version`；实施时统一实际命名。[数据源历史调研](./数据源调研.md)只能用来筛选候选，正式接入前还需重新核查可用性、质量和使用条件。
+候选业务工具包括 `get_market_snapshot`、`resolve_security`、`get_company_facts`、`search_documents`、`create_strategy_draft`。这些是**方案中的工具名**，还不是现有代码接口；当前策略草案由 `backend/backtest/drafts.py` 在业务服务中确定性解析，不依赖 Pi 工具调用。工具返回的最小证据字段建议为 `source`、`source_url`、`published_at`、`retrieved_at`、`as_of`、`data_version`；实施时统一实际命名。[数据源历史调研](./数据源调研.md)只能用来筛选候选，正式接入前还需重新核查可用性、质量和使用条件。
 
 历史调研记录过 TradingAgents 的 `.SS` / `.SZ` 代码入口及 Yahoo 等供应商；代码可映射不等于 A 股财务、公告、情绪和历史资料完整可用。本轮未重新核查上游，不据此声明数据可用。大屏行情独立供数，Pi 不自动继承 TradingAgents 工具；分钟历史、中文材料和回测数据分别验收，候选背景见[数据源调研](./数据源调研.md)。
 
@@ -167,7 +171,7 @@ TradingAssistant Web（P0 大屏看板/投研智能助手/Jupyter 回测；其�
   └─ TA.services：沿用前端服务入口，Mock 与真实结果明确分开
           │
           ▼
-server.py（同源业务入口）
+backend/server.py（同源业务入口）
   ├─ 行情、模型配置与服务端凭证解析
   ├─ 参数/权限/确认检查，业务对象和运行记录
   └─ 校验后转发 Pi 请求；不把凭证返回前端
@@ -253,7 +257,7 @@ MiniCPM5-2B、Qwen3 等小模型的后训练只选**一个可测量的窄任务*
 
 ## 9. 实施顺序与关键取舍
 
-**2026-10-29 开发状态：** M1/M2 入口/目录、M3 主要问答/会话/连接、M4 四团队执行、M5 两类方法/配置已有实现；手工单标的均线真实回测与 9.0 的助手策略交接已落地。后续在既有计算与 Notebook 上补数据/成交约束和研究可靠性，不重新开发已完成部分。
+**2026-10-30 开发与验收状态：** M1/M2 入口/目录、M3 主要问答/会话/连接、M4 四团队执行、M5 两类方法/配置已有实现；手工单标的均线真实回测与 9.0 助手交接、真实 Lab 和目录迁移已有各自支持范围的独立记录。助手与回测整体验收仍未完成，最新证据见[功能验收状态](./acceptance/feature-acceptance-status-2026-10-30.md)。后续在既有计算与 Notebook 上扩功能，不重新开发已完成部分。
 
 本章是开发排期与阶段状态的统一入口；第 10～14 章提供实现与来源细节。保留 Web → Python 业务入口 → 默认助手运行时；成员 Agent 与完整团队通过独立 Python 研究服务复用上游角色和图，不新增另一套聊天产品。模型 API 配置与能力目录分开，所有执行者引用同一配置来源。
 
@@ -267,13 +271,13 @@ MiniCPM5-2B、Qwen3 等小模型的后训练只选**一个可测量的窄任务*
 补全：主动检索/事实证据/连续研究 + 研究检查点/去重/预算/版本
 ```
 
-G1～G4 保留为 2026-10-27 的历史架构分包；G3 的计算基础已开发，剩余草案/确认/交接按下节推进。M1～M6 仍作为原工作包与验收映射；此处排列的是开发工作，固定题集及发布检查另行安排。
+G1～G4 保留为 2026-10-27 的历史架构分包；G3 计算基础和草案/确认/交接均已开发，已覆盖主流程独立通过。M1～M6 仍作为原工作包与验收映射；此处排列的是开发工作，固定题集及发布检查另行安排。
 
 ### 9.0 助手策略草案与真实回测交接（2026-10-29 已开发）
 
 **用户得到的结果：** 在原对话说“用 600519 的 MA5/20 验证某个历史区间”，助手补齐缺参、展示可编辑草案，用户确认后创建真实任务；完成后在同一对话看到结果卡、报告/代码链接并继续追问。
 
-**范围：** 仅 `ma_cross_v1`、单标的、既有日线数据和费用参数。复用 `backtest_engine.normalize_params()` 与 `data_contract()`；PE/ROE/市值等缺失字段及未支持规则明确返回缺口，不猜参数后直接运行。不新增任意 Python 执行权限。
+**范围：** 仅 `ma_cross_v1`、单标的、既有日线数据和费用参数。复用 `backend.backtest.engine.normalize_params()` 与 `data_contract()`；PE/ROE/市值等缺失字段及未支持规则明确返回缺口，不猜参数后直接运行。不新增任意 Python 执行权限。
 
 以下为本包开发项（2026-10-29 已实现代码链路；产品验收与真实模型解释质量另记）：
 
@@ -284,9 +288,15 @@ G1～G4 保留为 2026-10-27 的历史架构分包；G3 的计算基础已开发
 - [x] 结果卡链接既有报告和真实 Notebook；追问只解释对应 job 的真实指标/日志，明确原始版本、数据时间与局限，不由模型生成收益数值。
 - [x] 给现有“我的策略 → 送回测”接入支持范围校验与版本关联；仍是 Demo 的其他规则明确提示不支持，不能悄悄改成 MA 默认参数。
 
-实现落点（2026-10-29）：`strategy_drafts.py` 负责消息参数解析、封闭参数校验、持久草案/版本/确认与追问上下文；`server.py` 新增 `POST/GET /api/agent/strategy/drafts[...]`、助手消息中的草案分支与结果追问数据块；`backtest_jobs.Store.create()` 只新增可选 `source` 元数据，任务仍由原状态机执行；`agent_sessions.py` 保存 `draftId` 关联；前端 `pages/strategy-draft.js`、`pages/agent.js`、`pages/strategies.js` 负责卡片、确认、恢复与送回测。开发自检见[助手策略交接开发自检与验收清单](./acceptance/strategy-draft-handoff-2026-10-29.md)。
+实现落点（2026-10-29，路径按 2026-10-30 目录整理更新）：`backend/backtest/drafts.py` 负责消息参数解析、封闭参数校验、持久草案/版本/确认与追问上下文；`backend/server.py` 新增 `POST/GET /api/agent/strategy/drafts[...]`、助手消息中的草案分支与结果追问数据块；`backend/backtest/jobs.py` 的 `Store.create()` 只新增可选 `source` 元数据，任务仍由原状态机执行；`backend/assistant/sessions.py` 保存 `draftId` 关联；前端 `pages/strategy-draft.js`、`pages/agent.js`、`pages/strategies.js` 负责卡片、确认、恢复与送回测。开发自检见[助手策略交接开发自检与验收清单](./acceptance/strategy-draft-handoff-2026-10-29.md)。
 
 **交接约束：** Python 保存草案、确认和任务关联；Pi 只提出结构化草案，业务服务决定是否可以执行。已有手工新建回测路径保持可用。用户修改 Notebook 后的新结果回传单独开发，不在本包里冒充已完成。
+
+### 9.0.1 当前功能包：真实指数基准对比（2026-11-01 已派发开发，未验收）
+
+现有 `benchmarkReturn`/曲线是同标的买入持有，不是市场指数。下一包先核实并接通一个真实指数（优先沪深 300），让手工回测和助手草案可选，保存指数快照，并在报告、Notebook 和结果追问中同时显示策略、个股买入持有与指数的同区间比较。收益差按百分点展示，不作为风险调整后 alpha 或策略有效性评分。
+
+该包复用已有确认、幂等、任务与产物版本，不重写交易引擎或旧结果；实际数据未接通的指数不列为可选。按数据能证明的范围再追加成交约束，更多规则、修改 Notebook 后结果回传、研究证据/恢复/预算分别记账。具体交付与文件落点见[指数基准计划](./plans/2026-10-30-index-benchmark.md)。2026-11-01 已按用户授权派发给固定 DSH 开发会话，先做沪深 300，正常务实实现，不堆防御性代码或假设；功能尚未完成或验收，不把待补验收写成从零开发。
 
 目录与基础运行校验可并行开发，但“可用”状态只能由后端登记和实测结果决定。QQ 邮箱等 MCP 的真实授权/读写、开放式任意安装市场、角色任意编排、登录多用户、全市场资料库和模型训练不进入本次首版范围。策略验证仍是独立 P0，不用其 Demo 抵扣首版 Agent 验收。
 
@@ -297,9 +307,9 @@ G1～G4 保留为 2026-10-27 的历史架构分包；G3 的计算基础已开发
 | 工作包 | 必须交付 | 主要代码落点 | 包级验证 |
 |---|---|---|---|
 | **B1-01 工程项已核对** | 完整正文、旧摘要、固定风险/未核查说明、安全错误、手动重编辑、思考档位映射 | `agent.js`、`pages-agent.css`、资源版本 | 对话与浏览器对应检查通过；真实模型支持范围和人工检查另计，不算整套 B1 完成 |
-| **B1-02 能力与模型校验** | 后端严格校验选中提供方/模型；无效选择不静默回退；未接入的深度模式、Skill/插件明确拒绝，前端不假装已执行；真实数值缺工具时说明无法核查 | `server.py` 网关、`agent/index.mjs`、助手页与模型菜单 | 无效模型或不支持的能力不触发模型调用；不同冲突字段有明确错误；用户看到的实际模型与后端调用一致 |
-| **B1-03 模型连接** | 接通 `agent.provider.test`；至少支持一个外部 API 和一个本地兼容服务，免密模式明确配置，不填写假密钥；区分连接、生成与工具能力 | 提供方配置页、`server.py`、Pi 模型适配；复用原模型列表，不新增插件配置表 | 用户触发有消耗上限的测试；成功、错误密钥、不可达及不支持的能力有独立结果；凭证不进入响应、日志或会话 |
-| **B1-04 可靠会话** | 服务端历史列表/详情、消息保存、刷新/重启恢复、模型/配置变更后的上下文恢复；每条消息独立幂等；中断任务说明状态，不自动重复付费请求 | `agent/` 会话与产品记录、`server.py` 历史网关、`core/services.js` 与助手历史区 | 两次不同追问都能执行；同一消息重试只调用一次；刷新、闲置回收、重启后继续问能带回正确前文；不同会话不串用 |
+| **B1-02 能力与模型校验** | 后端严格校验选中提供方/模型；无效选择不静默回退；未接入的深度模式、Skill/插件明确拒绝，前端不假装已执行；真实数值缺工具时说明无法核查 | `backend/server.py` 网关、`agent/index.mjs`、助手页与模型菜单 | 无效模型或不支持的能力不触发模型调用；不同冲突字段有明确错误；用户看到的实际模型与后端调用一致 |
+| **B1-03 模型连接** | 接通 `agent.provider.test`；至少支持一个外部 API 和一个本地兼容服务，免密模式明确配置，不填写假密钥；区分连接、生成与工具能力 | 提供方配置页、`backend/server.py`、Pi 模型适配；复用原模型列表，不新增插件配置表 | 用户触发有消耗上限的测试；成功、错误密钥、不可达及不支持的能力有独立结果；凭证不进入响应、日志或会话 |
+| **B1-04 可靠会话** | 服务端历史列表/详情、消息保存、刷新/重启恢复、模型/配置变更后的上下文恢复；每条消息独立幂等；中断任务说明状态，不自动重复付费请求 | `agent/` 会话与产品记录、`backend/server.py` 历史网关、`core/services.js` 与助手历史区 | 两次不同追问都能执行；同一消息重试只调用一次；刷新、闲置回收、重启后继续问能带回正确前文；不同会话不串用 |
 
 前端问答回归已放在 `tests/test_agent_chat.js`，使用真实页面入口与转义函数、模拟 DOM 和服务响应；现有回测竞态测试不能代替助手测试，历史恢复已有 Python 与 SDK 回归，B1-04 的请求冲突和崩溃窗口仍待补齐。模型层继续使用本机 Mock 测异常，不在自动化回归中调用真实付费模型。
 
@@ -311,7 +321,7 @@ B1-01 明确不做数据工具注册、模型连接探测、持久会话、深�
 
 | 验收项 | 通过条件与证据 | 本次核对 |
 |---|---|---|
-| A01 启动与配置 | 一个入口、单一配置，缺依赖/端口/模型有提示，不误关原有进程 | [x] 已有启动/进程回归和本机运行记录；macOS 全套 Lab 环境仍未验收 |
+| A01 启动与配置 | 一个入口、单一配置，缺依赖/端口/模型有提示，不误关原有进程 | [x] 已有启动/进程回归；10-30 独立验证 macOS 项目根/非项目 cwd 完整启动与 Lab；保留其非阻塞 F1 记录 |
 | A02 完整、安全的回答 | 完整正文/风险说明、助手消息与来源文字转义，不冒充已核查报告 | [x] 对话安全展示及浏览器卡片/布局回归；不代表整个应用已安全审计 |
 | A03 错误可处理 | 缺密钥、鉴权、限额、超时/退出有安全提示，保留问题，不暴露私密错误 | [x] 已覆盖的问答错误类别通过；真实服务组合验收另计 |
 | A04 选择真实生效 | 无效或错误路径零模型调用，不暗换模型，不假装执行团队 | [x] 网关、目录与研究任务校验回归通过 |
@@ -393,7 +403,7 @@ git diff --check
 浏览器（现有 ES5 前端，不新增构建步骤）
    │  同源请求 /api/agent/*
    ▼
-server.py（Python 标准库；浏览器统一入口 127.0.0.1:8765）
+backend/server.py（Python 标准库；浏览器统一入口 127.0.0.1:8765）
    ├─ 行情与模型配置（已有）
    └─ 问答网关（已有）── 请求级私密 envelope ──▶ agent/（Node.js >= 22.19.0）
                                                    ├─ Pi 内存会话池（已有）
@@ -406,7 +416,7 @@ server.py（Python 标准库；浏览器统一入口 127.0.0.1:8765）
 | Pi 进程只绑定 `127.0.0.1:8766`，前端不直连 | 保持同源与 same-origin 写保护；Pi 崩溃不影响行情与静态页 |
 | 服务端仅向本次任务传递所需模型配置与凭证，不提供“读取全部密钥”端点 | 当前已有请求级 envelope；避免明文配置全集暴露与跨文件双写，凭证存储目标见第 7 章 |
 | 代理探测不到 Pi 服务时返回 `503 AGENT_NOT_CONNECTED` | 与前端现有 `catch → status=disconnected` 分支兼容；Pi 服务是可选增强，离线 Demo 行为不变 |
-| 代理用标准库 `http.client` 转发 | 延续 server.py 零第三方依赖原则 |
+| 代理用标准库 `http.client` 转发 | 延续 backend/server.py 零第三方依赖原则 |
 
 ### 10.3 需求 → Pi SDK 映射
 
@@ -441,7 +451,7 @@ server.py（Python 标准库；浏览器统一入口 127.0.0.1:8765）
 
 ### 10.6 业务工具与证据契约
 
-B2 工具白名单（全部只读，HTTP 回调 server.py 复用其 CACHE 与来源标注；无文件/命令/任意网页工具）：
+B2 工具白名单（全部只读，HTTP 回调 backend/server.py 复用其 CACHE 与来源标注；无文件/命令/任意网页工具）：
 
 | 工具 | 输入 | 数据来源 |
 |---|---|---|
@@ -479,7 +489,7 @@ B2 工具白名单（全部只读，HTTP 回调 server.py 复用其 CACHE 与来
 
 ### 10.8 接口演进草案（对应 TA.services 预留契约）
 
-**不变：** `agent.provider.list/save/delete`、`agent.models.list`（server.py）。
+**不变：** `agent.provider.list/save/delete`、`agent.models.list`（backend/server.py）。
 **已有问答与 B1 待补齐：**
 - `POST /api/agent/message` 已实现同步基础问答；目标校验 `{ message, clientMessageId, localRunId?, sessionId?, modelId, reasoningEffort, capabilities, harnessId, mode, context? }` 并透传经许可的字段，不直接转发浏览器指定的凭证或系统提示词。`clientMessageId` 为 B1-04 待新增字段，不能声称当前已支持幂等。当前 Pi 调用超时 180 秒、前端 190 秒；任务控制不依赖延长超时实现。
 - `GET /api/agent/session/list?query=&cursor=`、`GET /api/agent/session/:id` 为目标服务端历史接口；B1 须一并完成前端读取与刷新/重启恢复，不能只落盘就算通过。
@@ -529,7 +539,7 @@ B2 工具白名单（全部只读，HTTP 回调 server.py 复用其 CACHE 与来
 
 目标复用 [TauricResearch/TradingAgents](https://github.com/TauricResearch/TradingAgents) 的研究 Agent、角色提示词与工作流，不重新手写一套同名多角色系统，也不把它直接当作 Pi 插件安装。优先以固定版本的独立 Python 服务包装；只有原生扩展点不满足具体需求时才维护小范围 fork 改动。
 
-2026-10-17 已将固定提交 `e8f5503e9b86d5c2710b0c76b1f686703968c9df` 的源码内置到 `vendor/TradingAgents`，保留 Apache-2.0 LICENSE 与 `UPSTREAM.md`，原文件未改；`research_worker.py` 调原生 `TradingAgentsGraph`，在项目研究环境中执行。依赖锁与当时漏洞/许可证检查见 [M4 记录](./acceptance/M4-TradingAgents.md)，本轮没有重新联网审计。原生图已用离线假模型跑通 12 角色，仍缺真实模型、数据与质量验收。
+2026-10-17 已将固定提交 `e8f5503e9b86d5c2710b0c76b1f686703968c9df` 的源码内置到 `vendor/TradingAgents`，保留 Apache-2.0 LICENSE 与 `UPSTREAM.md`，原文件未改；`backend/research/worker.py` 调原生 `TradingAgentsGraph`，在项目研究环境中执行。依赖锁与当时漏洞/许可证检查见 [M4 记录](./acceptance/M4-TradingAgents.md)，本轮没有重新联网审计。原生图已用离线假模型跑通 12 角色，仍缺真实模型、数据与质量验收。
 
 本次核对修复了自动配置发现边界：上游包初始化会寻找父目录 `.env`，仅清理父进程环境变量不足以隔离宿主配置。worker 在任何上游导入之前禁用 dotenv 查找/加载，使用任务传入的模型凭证；新增父目录假凭证文件及原生图回归通过。此修复不修改 vendor，也不等于整个隔离/预算需求已完成。
 
@@ -585,19 +595,19 @@ B2 工具白名单（全部只读，HTTP 回调 server.py 复用其 CACHE 与来
 
 ## 12. 统一启动与进程生命周期
 
-项目根目录 `main.py` 已实现；依赖准备后以 `python main.py` 启动。当前管理 Web/Pi，并自动发现 `.cache/venvs/lab` 后启动合成数据 Lab；研究环境做就绪检查，worker 由服务器在用户确认任务后按需启动，不在启动/浏览时调用模型。
+根目录 `main.py` 作为短入口调用 `backend/runtime/launcher.py`；依赖准备后仍以 `python main.py` 启动。当前管理 Web/Pi，并自动发现 `.cache/venvs/lab` 后启动合成数据 Lab；研究环境做就绪检查，worker 由服务器在用户确认任务后按需启动，不在启动/浏览时调用模型。
 
 主入口只做进程编排，不承载研究提示词或模型逻辑：
 1. 检查 Python、Node（当前 Pi 要求 `>=22.19.0`）、已安装依赖、目录和端口；缺失时提示处理办法，不自动联网安装。
-2. 启动 `server.py` 和 `agent/index.mjs`，有界等待健康检查；使用参数数组调用进程，不拼接用户输入到 shell。
+2. 启动 `python -m backend.server` 和 `agent/index.mjs`，有界等待健康检查；使用参数数组调用进程，不拼接用户输入到 shell。
 3. Lab 环境安装后默认自动启用；`--no-lab` 关闭，`--lab-demo` 要求必须可用，`--lab-python` 可指定其他环境。`setup_env.py lab/research` 是需明确执行的依赖准备步骤，启动本身不自动安装；Lab 示例不是实际回测服务。
 4. 输出页面地址和分项就绪/不可用原因；没有模型配置不阻止看盘，但助手须在发送前提示。健康检查不得调用付费模型或打印凭证。
 5. 端口占用时清楚报错，不复用或结束已有进程；支持 `--port` 与 `--agent-port` 同时转发配置。健康检查验证服务标识和实际子进程 PID，不将旧进程响应误认为新服务就绪。
 6. `Ctrl+C`、启动中途失败或子服务退出时清理本次创建的进程及其子进程；区分正常退出与故障，不留下后台孤儿进程，不无限重启。
 
-Node/依赖缺失、Pi 启动失败或后续退出时保留行情与静态页，在启动终端说明 AI 不可用原因；Web 启动失败或退出则清理 Pi。`--web-only` 不启动 Pi，`--open-browser` 可自动打开页面；默认不打开浏览器、不查询行情或调用模型。保留 `server.py`、`npm start` 作为开发调试入口。模型有效性与前端细分错误提示仍需后续完善，不能把运行时就绪当作模型验证通过。
+Node/依赖缺失、Pi 启动失败或后续退出时保留行情与静态页，在启动终端说明 AI 不可用原因；Web 启动失败或退出则清理 Pi。`--web-only` 不启动 Pi，`--open-browser` 可自动打开页面；默认不打开浏览器、不查询行情或调用模型。保留 `python -m backend.server`、`npm start` 作为开发调试入口。模型有效性与前端细分错误提示仍需后续完善，不能把运行时就绪当作模型验证通过。
 
-进程树清理由 `launcher_process.py` 负责：Windows 使用自有 Job Object，POSIX 使用独立进程组；先尝试正常退出，再清理本次创建的子孙进程，包括父进程先退出后的残留。服务支持终止信号清理；不按进程名称批量结束程序。
+进程树清理由 `backend/runtime/process.py` 负责：Windows 使用自有 Job Object，POSIX 使用独立进程组；先尝试正常退出，再清理本次创建的子孙进程，包括父进程先退出后的残留。服务支持终止信号清理；不按进程名称批量结束程序。
 
 测试覆盖无 Node、缺依赖、端口冲突、健康检查超时、可选插件未启用、部分启动失败、正常退出、子进程退出和 Windows 路径含空格；断言不会误杀已有服务，不自动请求模型或覆盖配置。
 
@@ -626,16 +636,21 @@ Node/依赖缺失、Pi 启动失败或后续退出时保留行情与静态页，
 
 | 组件 | 位置 | 职责 |
 |---|---|---|
-| 确定性引擎 | `backtest_engine.py` | `ma_cross_v1`：校验参数、计算 MA 交叉、次日开盘成交、费用/滑点、净值/交易/指标，并生成 `resultHash`。纯 stdlib、无 I/O，后端与 Notebook 共用 |
-| 任务与产物 | `backtest_jobs.py` | `.cache/backtests/<jobId>/` 的 request/manifest/data/Notebook/result/CSV/log；状态机、幂等、重启恢复、取消、另存 Notebook 版本、Lab 描述符 |
-| 数据适配 | `backtest_jobs.fetch_daily` | 腾讯 `fqkline/get` 前复权日线（单窗上限 640 条→分窗翻页合并），字段顺序与 `ta_cn_data.py` 一致；覆盖不到开始日期抛 `DATA_INSUFFICIENT`，失败抛 `DATA_UNAVAILABLE`，不回退 |
-| 字段合同 | `backtest_engine.data_contract()` | 闭集：`date/open/high/low/close/volume`（价格前复权、量单位手）；请求含合同外字段→`UNSUPPORTED_FIELD`，未支持策略→`UNSUPPORTED_STRATEGY`；`/api/backtest/status`、快照与任务元数据都带字段列表 |
-| 接口 | `server.py` | `POST/GET /api/backtest/jobs`、`.../result`、`.../notebook`、`.../versions`、`.../cancel`、`.../log`、`/api/backtest/lab`、`/api/backtest/status`；同源校验 |
-| 策略草案 | `strategy_drafts.py` | 自然语言参数提取、缺参/未支持规则、持久草案 ID/版本/参数摘要、确认与 job 关联；确认前不启动回测 |
-| 草案接口 | `server.py` | `POST/GET /api/agent/strategy/drafts`、`GET .../:id`、`POST .../:id/confirm`；确认创建既有回测任务并写入 `source` 关联 |
-| 前端 | `pages/backtest.js` + `services.js` | 创建页提交真实任务并轮询；列表/报告读后端同一 job/result；代码页打开真实 Notebook；旧 Demo 单独标识 |
+| 确定性引擎 | `backend/backtest/engine.py` | `ma_cross_v1`：校验参数、计算 MA 交叉、次日开盘成交、费用/滑点、净值/交易/指标，并生成 `resultHash`。纯 stdlib、无 I/O，后端与 Notebook 共用 |
+| 任务与产物 | `backend/backtest/jobs.py` | `.cache/backtests/<jobId>/` 的 request/manifest/data/Notebook/result/CSV/log；状态机、幂等、重启恢复、取消、另存 Notebook 版本、Lab 描述符 |
+| 数据适配 | `backend/backtest/jobs.py` 的 `fetch_daily` | 腾讯 `fqkline/get` 前复权日线（单窗上限 640 条→分窗翻页合并），字段顺序与 `backend/data/cn_market.py` 一致；覆盖不到开始日期抛 `DATA_INSUFFICIENT`，失败抛 `DATA_UNAVAILABLE`，不回退 |
+| 字段合同 | `backend/backtest/engine.py` 的 `data_contract()` | 闭集：`date/open/high/low/close/volume`（价格前复权、量单位手）；请求含合同外字段→`UNSUPPORTED_FIELD`，未支持策略→`UNSUPPORTED_STRATEGY`；`/api/backtest/status`、快照与任务元数据都带字段列表 |
+| 指数基准 | `backend/data/benchmarks.py` | 仅沪深300（`csi300` → 腾讯 `sh000300` 价格指数），复用分窗取数；冻结 `data/benchmark.json`（date/close、来源、区间、抓取时间、内容 hash）；覆盖不足/共同交易日缺失直接失败 |
+| 指数比较 | `backend/backtest/engine.py` | 有基准时追加 `equity[].index`、`index`/`comparison`、`metrics.indexReturn` 与 `returnDifferencePct`（百分点）；无基准保持原结构/hash |
+| 接口 | `backend/server.py` | `POST/GET /api/backtest/jobs`、`.../result`、`.../notebook`、`.../versions`、`.../cancel`、`.../log`、`/api/backtest/lab`、`/api/backtest/status`；同源校验 |
+| 策略草案 | `backend/backtest/drafts.py` | 自然语言参数提取、缺参/未支持规则、持久草案 ID/版本/参数摘要、确认与 job 关联；确认前不启动回测 |
+| 草案接口 | `backend/server.py` | `POST/GET /api/agent/strategy/drafts`、`GET .../:id`、`POST .../:id/confirm`；确认创建既有回测任务并写入 `source` 关联 |
+| 前端 | `pages/backtest.js` + `services.js` | 创建页可选沪深300并提交真实任务、报告三曲线与收益差；列表/报告读后端同一 job/result；代码页打开真实 Notebook；旧 Demo 单独标识 |
 | 助手交接 | `pages/strategy-draft.js`、`pages/agent.js`、`pages/strategies.js` | 草案编辑/确认、任务进度与结果卡、刷新恢复、结果追问；“我的策略 → 送回测”只接纯均线交叉规则 |
-| Lab | `lab_demo.py` | `root_dir=.cache/backtests`，真实任务 `<jobId>/strategy.ipynb`，演示 `_demo/bt_N/demo.ipynb`；token 只在后端 |
+| Lab | `backend/runtime/lab.py` | `root_dir=.cache/backtests`，真实任务 `<jobId>/strategy.ipynb`，演示 `_demo/bt_N/demo.ipynb`；token 只在后端 |
+| 实验版本 | `backend/backtest/jobs.py` + `pages/backtest.js` | Lab 运行后导入 `notebook_result.json` 为 `versions/vN`；报告切换原始/自定义版本，原始结果与 hash 不变；后端不自动执行用户代码 |
+
+2026-10-30 目录整理后，新 Notebook 通过 `backend/backtest/engine.py` 定位仓库并导入 `backend.backtest.engine`；根目录 `backtest_engine.py` 仅为旧 Notebook 的固定 `import backtest_engine` 和查找逻辑保留转发，不复制计算实现，也不重写既有任务产物/hash。详见[项目目录](./项目目录.md)。
 
 状态与文件语义、Notebook 一致性、失败/取消/重启、验收清单见 [ADR 0002](./adr/0002-backtest-notebook-artifact-contract.md)。首个切片只覆盖一个固定规则；PRD 的 10 个策略案例、复跑一致性与异常门槛仍未验收，合成 Demo 不作为闭环完成证据。
 
@@ -661,7 +676,7 @@ Node/依赖缺失、Pi 启动失败或后续退出时保留行情与静态页，
 | MCP | 服务身份、用途、连接/授权状态和允许工具 | 本期只登记占位卡片及详情；QQ 邮箱不启动服务、不做 OAuth、不读写邮件 |
 | 工具 | 名称、参数 schema、执行器、输入/输出、权限、来源字段和调用上限 | 只开放已登记的业务动作；未接入项不可调用，不把函数描述当成真实函数 |
 
-目录由单一 manifest、`agent_catalog.py` 和只读接口提供，NeoData 另有 `/enabled` 与凭证接口，通用配置/绑定仍未实现。状态含 `unadapted/unconfigured/available/disabled/incompatible/error/in_team`：默认助手就绪时可使用；完整团队还需研究环境；成员随团队运行；NeoData 依凭证/启停派生状态；其他方法与 MCP 保持待适配。“可使用”不是正式模型/授权/资料验证通过，不能替代未勾的真实可用性验收。
+目录由单一 manifest、`backend/assistant/catalog.py` 和只读接口提供，NeoData 另有 `/enabled` 与凭证接口，通用配置/绑定仍未实现。状态含 `unadapted/unconfigured/available/disabled/incompatible/error/in_team`：默认助手就绪时可使用；完整团队还需研究环境；成员随团队运行；NeoData 依凭证/启停派生状态；其他方法与 MCP 保持待适配。“可使用”不是正式模型/授权/资料验证通过，不能替代未勾的真实可用性验收。
 
 ### 14.2 已核实的四团队与 12 角色映射
 
@@ -717,7 +732,7 @@ Node/依赖缺失、Pi 启动失败或后续退出时保留行情与静态页，
 
 中金官方入口可访问，但本次未取得公开可下载且可再分发的两个官方 Skill 包。公开报道说明其“分析师.Skill”是需注册/申请的研究服务；不能把第三方归档、机构服务或仿中金格式的社区 Skill 标成中金官方开源包。中金先列待授权来源，取得许可和接入契约后再增加能力，不阻塞两份来源明确的开源样例适配。
 
-用户提供的 NeoData ZIP（`1.1.0`，SHA-256 `f5e162522a9b6b74b364a1599edd202b177243792d3fc0907f0985f16058424c`）已按固定白名单保存到 `agent/skills/neodata-financial-search/upstream/`。原包声明 `Read,Bash`、读宿主缓存并可自动安装依赖，这些行为均不执行；本项目的 `neodata_skill.py` 使用标准库直接调用文档接口，凭证通过本机页面填写、只回传遮罩，12 小时有效。开关默认开且真实落盘，普通问答检索失败不转模型，专家团近期任务可接其财务/新闻数据。
+用户提供的 NeoData ZIP（`1.1.0`，SHA-256 `f5e162522a9b6b74b364a1599edd202b177243792d3fc0907f0985f16058424c`）已按固定白名单保存到 `agent/skills/neodata-financial-search/upstream/`。原包声明 `Read,Bash`、读宿主缓存并可自动安装依赖，这些行为均不执行；本项目的 `backend/data/neodata.py` 使用标准库直接调用文档接口，凭证通过本机页面填写、只回传遮罩，12 小时有效。开关默认开且真实落盘，普通问答检索失败不转模型，专家团近期任务可接其财务/新闻数据。
 
 上述管线已用假响应验证，**尚未真实连接 NeoData，包内也没有再分发许可证**；本机用户副本不等于公开发布许可。2026-10-21 起，两种规定方法已有 A 股适配，自然语言启停与通用 ZIP 检查/审核/删除已有实现；它们的固定结果和金融事实质量对照仍未完成。下列流程既包含已实现步骤，也包含未完成的通用绑定与版本要求，不能把一个检索 Skill 当作两种方法的质量验收。
 
