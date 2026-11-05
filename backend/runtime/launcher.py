@@ -184,11 +184,34 @@ def print_model_status(port):
               "in AI settings (test/mock models cannot answer real questions).", flush=True)
 
 
+def running_instance(args):
+    """Return the web health body when a complete instance already serves the requested ports.
+
+    Only health responses that identify this project's services count; a foreign program
+    holding a port is still reported as an error by check_port and is never stopped.
+    """
+    web = local_json(args.port, "/api/health")
+    if not (web and web.get("service") == "tradingassistant-web" and web.get("ok") is True):
+        return None
+    if args.web_only:
+        return web
+    agent = local_json(args.agent_port, "/health")
+    if not (agent and agent.get("service") == "tradingassistant-agent"
+            and (agent.get("ok") is True or agent.get("status") == "ok")):
+        return None
+    return web
+
+
 def _interrupt(signum, frame):
     raise KeyboardInterrupt
 
 
 def run(args):
+    existing = running_instance(args)
+    if existing:
+        print(f"[Ready] http://127.0.0.1:{args.port}/ 已有完整实例在运行；本次启动没有启动新服务，"
+              "也不会停止已有进程。需要重启时，先在该实例的终端按 Ctrl+C 停止。", flush=True)
+        return 0
     children = []
     try:
         check_port(args.port, "Web")
@@ -204,7 +227,12 @@ def run(args):
             print("[Starting] Research assistant service...", flush=True)
             agent = None
             try:
-                agent = ManagedProcess("Assistant", [node, str(ROOT / "agent" / "index.mjs")], ROOT, env)
+                # Managed mode only: the stdin pipe is a parent-liveness channel. If the
+                # launcher disappears (Ctrl+C cleanup, closed terminal, crash or SIGKILL)
+                # the write end closes, Node sees EOF and shuts itself down.
+                agent_env = dict(env, TA_AGENT_PARENT_STDIN="1")
+                agent = ManagedProcess("Assistant", [node, str(ROOT / "agent" / "index.mjs")],
+                                       ROOT, agent_env, stdin=subprocess.PIPE)
                 children.append(agent)
                 wait_ready(agent, args.agent_port, "/health", "tradingassistant-agent", args.startup_timeout)
             except (StartupError, OSError) as exc:
@@ -237,7 +265,8 @@ def run(args):
         research = ROOT / ".cache" / "venvs" / "research" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         print("[Research] TradingAgents four-team environment found." if research.is_file() else
               "[Research] Four-team research needs `python setup_env.py research` once, then restart.", flush=True)
-        print("Keep this terminal open. Press Ctrl+C to stop the services started here.", flush=True)
+        print("Keep this terminal open. Press Ctrl+C (or close this terminal) to stop the "
+              "services started here.", flush=True)
         if args.open_browser:
             try:
                 webbrowser.open(f"http://127.0.0.1:{args.port}/")
@@ -264,7 +293,7 @@ def main(argv=None):
     args = parse_args(argv)
     previous = {}
     try:
-        for name in ("SIGTERM", "SIGBREAK"):
+        for name in ("SIGTERM", "SIGBREAK", "SIGHUP"):
             sig = getattr(signal, name, None)
             if sig is not None:
                 previous[sig] = signal.signal(sig, _interrupt)

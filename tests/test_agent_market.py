@@ -192,11 +192,12 @@ class CatalogTests(unittest.TestCase):
     def test_only_adapted_entries_can_be_switched(self):
         for kind, entry_id, value in (("agents", "ta-trader", False), ("teams", "analysts", False),
                                       ("agents", "default-assistant", False), ("mcp", "qq-mail", True),
-                                      ("tools", "company-facts", True), ("skills", "neodata-financial-search", "yes")):
+                                      ("tools", "external-data", True), ("skills", "neodata-financial-search", "yes")):
             with self.subTest(entry=entry_id), self.assertRaises(catalog.CatalogError):
                 catalog.set_enabled(kind, entry_id, value)
         for kind, entry_id in (("skills", "earnings-analysis"), ("skills", "comps-analysis"), ("teams", "full-research"),
-                               ("agents", "ta-news"), ("tools", "market-snapshot")):
+                               ("agents", "ta-news"), ("tools", "market-snapshot"),
+                               ("tools", "company-facts"), ("tools", "search-documents")):
             with self.subTest(switchable=entry_id):
                 catalog.set_enabled(kind, entry_id, False)
                 self.assertFalse(catalog.is_enabled(entry_id))

@@ -122,6 +122,12 @@ def main():
     server.SESSIONS = server.agent_sessions.SessionStore(directory / "sessions")
     server.agent_skills.IMPORT_DIR = directory / "imported"
     server.market_quote_block = lambda question: (None, None)
+    server.chat_evidence.collect = lambda *args, **kwargs: ([], [], [])
+    server.CACHE.get_snapshot = lambda: {
+        "source": "Local browser fixture", "retrievedAt": server.dt.datetime.now(server.BEIJING).isoformat(),
+        "stocks": FIXTURE_STOCKS, "indices": [{"name": "上证指数", "pct": 2.16}],
+        "summary": {"up": 4667, "down": 779, "flat": 132}, "stale": False,
+    }
     server.resolve_stocks = fixture_resolve
     server.RESEARCH_RUNS = BrowserRunManager(
         runs_dir=directory / "runs",

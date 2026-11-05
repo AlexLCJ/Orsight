@@ -32,19 +32,19 @@ function ready(id) {return {status: 'ready', backtestId: id, launchUrl: '/jupyte
 const flush = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
   const openCalls = () => requests.filter(item => item.name === 'backtest.lab.open');
-  mount('bt_1');
-  const latest = mount('bt_3');
-  openCalls()[1].resolve(ready('bt_3'));
+  mount('bt_000000000001');
+  const latest = mount('bt_000000000003');
+  openCalls()[1].resolve(ready('bt_000000000003'));
   await flush();
-  openCalls()[0].resolve(ready('bt_1'));
+  openCalls()[0].resolve(ready('bt_000000000001'));
   await flush();
   assert.equal(latest.workspace.frames.length, 1, '旧页面的响应不能向新页面追加第二个 Lab');
-  assert.match(latest.workspace.frames[0].src, /bt_3/);
-  assert.match(latest.nodes['#btLabStandalone'].href, /bt_3/);
+  assert.match(latest.workspace.frames[0].src, /bt_000000000003/);
+  assert.match(latest.nodes['#btLabStandalone'].href, /bt_000000000003/);
   // 旧请求失败也不能修改当前页面状态。
-  mount('bt_2');
-  const next = mount('bt_4');
-  openCalls()[3].resolve(ready('bt_4'));
+  mount('bt_000000000002');
+  const next = mount('bt_000000000004');
+  openCalls()[3].resolve(ready('bt_000000000004'));
   await flush();
   openCalls()[2].reject(new Error('stale failure'));
   await flush();

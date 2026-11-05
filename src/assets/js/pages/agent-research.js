@@ -25,6 +25,39 @@
     return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
   }
 
+  function overviewHtml(run) {
+    var ov = run.overview;
+    if (!ov || typeof ov !== 'object' || !text(ov.conclusion)) return '';
+    var limited = ov.limited === true;
+    var evidence = Array.isArray(ov.keyEvidence) ? ov.keyEvidence.filter(function (x) { return typeof x === 'string'; }) : [];
+    var risks = Array.isArray(ov.risks) ? ov.risks.filter(function (x) { return typeof x === 'string'; }) : [];
+    var watch = Array.isArray(ov.watch) ? ov.watch.filter(function (x) { return typeof x === 'string'; }) : [];
+    var rating = text(ov.ratingLabel) || RATINGS[run.rating] || '';
+    var html = '<section class="ar-overview' + (limited ? ' limited' : '') + '" aria-label="研究总览">' +
+      '<div class="ar-overview-head"><span class="ar-overview-eyebrow">研究总览</span>' +
+        (rating ? '<span class="ar-overview-rating">最终评级：' + TA.esc(rating) + '</span>' : '') +
+        (limited ? '<span class="ar-overview-flag">研究受限</span>' : '') + '</div>' +
+      '<p class="ar-overview-conclusion">' + TA.esc(text(ov.conclusion)) + '</p>' +
+      '<div class="ar-overview-grid">' +
+        '<div class="ar-overview-block"><b>关键依据</b>' + (evidence.length
+          ? '<ul>' + evidence.map(function (item) { return '<li>' + TA.esc(item) + '</li>'; }).join('') + '</ul>'
+          : '<p>来源没有留下可提炼的关键依据；请查看成员报告。</p>') + '</div>' +
+        '<div class="ar-overview-block"><b>主要风险</b>' + (risks.length
+          ? '<ul>' + risks.map(function (item) { return '<li>' + TA.esc(item) + '</li>'; }).join('') + '</ul>'
+          : '<p>来源没有留下明确的风险段落；不能把缺少表述当作没有风险。</p>') + '</div>' +
+        '<div class="ar-overview-block"><b>资料完整性与结论边界</b><p>' + TA.esc(text(ov.coverage) || '未记录资料完整性。') + '</p></div>' +
+        '<div class="ar-overview-block"><b>后续应关注</b>' + (watch.length
+          ? '<ul>' + watch.map(function (item) { return '<li>' + TA.esc(item) + '</li>'; }).join('') + '</ul>'
+          : '<p>来源没有给出明确的后续观察事项。</p>') + '</div>' +
+      '</div>' +
+      (ov.historicalFallback ? '<p class="ar-overview-note">历史报告缺少结构化总览，已从保存的经理判断与成员报告正文提炼；未新增事实或数据。</p>' : '') +
+      (text(ov.notice) ? '<p class="ar-overview-note">' + TA.esc(text(ov.notice)) + '</p>' : '') +
+      (text(run.decision) ? '<details class="ar-overview-raw"><summary>查看经理原始判断（未改写）</summary>' +
+        '<div class="ag-answer-body ag-markdown">' + TA.markdown.render(text(run.decision)) + '</div></details>' : '') +
+      '</section>';
+    return html;
+  }
+
   function cardHtml(run, index) {
     if (!run || typeof run !== 'object' || typeof run.id !== 'string') {
       return '<div class="ag-answer-title">专家团研究</div><p>运行记录不可用。</p>';
@@ -55,6 +88,7 @@
         Math.ceil(limits.timeoutSeconds / 60) + ' 分钟' + (count(limits.totalTokens) ? ' · 总 Token 上限 ' + count(limits.totalTokens) : '') + ' · 费用未知' +
         (count(run.elapsedSeconds) ? ' · 已用时 ' + count(run.elapsedSeconds) + ' 秒' : '') + '</p>';
     }
+    html += overviewHtml(run);
     html += TEAMS.map(function (team) {
       return '<div class="ar-team"><b>' + team.name + '</b>' + team.roles.map(function (r) {
         var item = roles[r[0]] || {}, state = ROLE[item.status] ? item.status : 'pending';

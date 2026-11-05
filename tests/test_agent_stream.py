@@ -78,7 +78,7 @@ class StreamingTests(unittest.TestCase):
         with self.ask() as response:
             self.assertIn('ndjson', response.headers.get('Content-Type'))
             event = json.loads(response.readline())
-            if event['type'] == 'start':
+            while event['type'] in ('start', 'status'):
                 event = json.loads(response.readline())
             self.assertEqual(event['type'], 'delta')
             self.assertIn('结束前显示', event['text'])
@@ -93,6 +93,28 @@ class StreamingTests(unittest.TestCase):
             payload = json.load(replay)
         self.assertTrue(payload['replayed'])
         self.assertEqual(self.pi.calls, 1)
+
+    def test_retrieval_progress_is_sent_before_slow_data_lookup_finishes(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def retrieve(_question):
+            entered.set()
+            release.wait(5)
+            return None, None
+
+        self.pi.finish.set()
+        with patch.object(server, "market_quote_block", side_effect=retrieve):
+            response = self.ask()
+            try:
+                self.assertEqual(json.loads(response.readline())["type"], "start")
+                self.assertTrue(entered.wait(2))
+                self.assertFalse(release.is_set())
+            finally:
+                release.set()
+            events = [json.loads(line) for line in response if line.strip()]
+            response.close()
+        self.assertTrue(any(e["type"] == "status" for e in events))
+        self.assertEqual(events[-1]["type"], "result")
 
     def test_upstream_failure_stays_an_error_after_partial_deltas(self):
         self.pi.fail = True
