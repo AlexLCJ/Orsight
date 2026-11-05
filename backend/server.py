@@ -30,6 +30,7 @@ from backend.assistant import catalog as agent_catalog
 from backend.assistant import sessions as agent_sessions
 from backend.assistant import skills as agent_skills
 from backend.assistant import stream as agent_stream
+from backend.assistant import evidence as chat_evidence
 from backend.backtest import drafts as strategy_drafts
 from backend.backtest import engine as backtest_engine
 from backend.backtest import jobs as backtest_jobs
@@ -549,6 +550,9 @@ AGENT_SYSTEM_PROMPT = (
     "3. 所有投资相关的输出必须附带声明：“以上内容仅供参考，不构成投资建议”\n"
     "4. 红涨绿跌（A股习惯）\n"
     "5. 如果用户的问题不够明确，请先澄清"
+    "\n6. 当前普通问答由服务端按问题检索已启用的行情、公司财务与公告资讯，检索结果会附在本轮资料中。"
+    "有资料时先直接回答问题，随后解释依据与风险；没有取得的数据须明确说明，不能宣称已查询或让用户以为工具仍在运行。"
+    "研究方法 Skill 仅提供分析步骤，不是数据源。不要声称有任意联网搜索或执行工具；财报数字与新闻事实只使用本轮资料或用户材料。"
 )
 NEODATA_CREDENTIAL_PATH = "/api/agent/skills/neodata-financial-search/credential"
 RESEARCH_PATH = "/api/agent/research/runs"
@@ -889,6 +893,8 @@ def market_overview_lines(snapshot):
 
 def market_quote_block(question):
     """Data block with live quotes for A-shares named in the question, or (None, tool record)."""
+    if not chat_evidence.wants_market(question, (CACHE.snapshot or {}).get("stocks") or []):
+        return None, None
     try:
         snapshot, stocks = resolve_stocks(question, limit=5)
     except DataUnavailable:
@@ -1740,6 +1746,14 @@ class Handler(SimpleHTTPRequestHandler):
                 (methods.append(method) if method else missing.append(skill_id))
         if missing:
             return self.agent_error(409, "SKILL_UNAVAILABLE", "所选研究方法 Skill 文件不可用，请到能力市场检查；未调用模型")
+        streaming = 'application/x-ndjson' in self.headers.get('Accept', '')
+
+        def progress(label, phase="retrieving"):
+            if streaming:
+                self.agent_stream_event('status', phase=phase, label=label)
+
+        if streaming:
+            self.agent_stream_event('start', sessionId=session_id)
         data_blocks, sources, skills_used, tools_used = [], [], [], []
         backtest_id = payload.get("contextBacktestId")
         if not backtest_id and strategy_drafts.is_result_question(message):
@@ -1763,6 +1777,7 @@ class Handler(SimpleHTTPRequestHandler):
         if neodata_skill.SKILL_ID in selection["skillIds"]:
             # Retrieve before the model call; any failure stops here instead of answering from memory.
             try:
+                progress("正在查询 NeoData 金融资料…")
                 retrieved = neodata_skill.query(message)
             except neodata_skill.NeoDataError as exc:
                 return self.agent_error(exc.status, exc.code, exc.message)
@@ -1771,7 +1786,10 @@ class Handler(SimpleHTTPRequestHandler):
             sources += retrieved["sources"]
             skills_used.append({"id": neodata_skill.SKILL_ID, "name": "NeoData 金融数据", "kind": "data",
                                 "retrievedAt": retrieved["retrievedAt"]})
+        record = None
         if agent_catalog.is_enabled(agent_catalog.MARKET_TOOL):
+            if chat_evidence.wants_market(message, (CACHE.snapshot or {}).get("stocks") or []):
+                progress("正在查看行情…")
             block, record = market_quote_block(message)
             if block:
                 data_blocks.append(block)
@@ -1779,14 +1797,28 @@ class Handler(SimpleHTTPRequestHandler):
                                 "type": "data", "url": "https://gu.qq.com/"})
             if record:
                 tools_used.append(record)
+        if chat_evidence.wants_disclosures(message) and not context_run and not backtest_id:
+            # Methods used to receive only a quote. Reuse the China data adapters
+            # here so ordinary Q&A can actually read financials and disclosures.
+            stocks = (record or {}).get("stocks") or []
+            if record is None and (agent_catalog.is_enabled("company-facts") or agent_catalog.is_enabled("search-documents")):
+                try:
+                    stocks = resolve_stocks(message, limit=3)[1]
+                except DataUnavailable:
+                    stocks = []
+            progress("正在查找财报与公告…")
+            blocks, evidence_sources, outcomes = chat_evidence.collect(message, stocks, agent_catalog.is_enabled)
+            data_blocks.extend(blocks)
+            sources.extend(evidence_sources)
+            tools_used.extend(outcomes)
         for method in methods:
             skills_used.append({"id": method["id"], "name": method["name"], "kind": "method",
                                 "version": method.get("version") or "", "imported": method.get("imported", False)})
         prompt = agent_skills.build_prompt(message, methods, data_blocks, context_block)
         history = SESSIONS.history(session_id)
         try:
-            if 'application/x-ndjson' in self.headers.get('Accept', ''):
-                self.agent_stream_event('start', sessionId=session_id)
+            progress("正在整理回答…", "answering")
+            if streaming:
                 reply = forward_agent_message(provider, model_name, prompt, session_id, reasoning_effort, history,
                                               on_delta=lambda text: self.agent_stream_event('delta', text=text))
             else:

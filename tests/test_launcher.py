@@ -1,7 +1,9 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import signal
 import socket
 import subprocess
 from tempfile import TemporaryDirectory
@@ -205,11 +207,74 @@ class LauncherUnitTests(unittest.TestCase):
             self.assertIn(expected, output.getvalue())
             self.assertNotIn("DO-NOT-PRINT", output.getvalue())
 
+    def test_running_instance_detection_requires_both_project_services(self):
+        web = {"ok": True, "service": "tradingassistant-web", "pid": 11}
+        agent = {"status": "ok", "service": "tradingassistant-agent", "pid": 22}
+        args = launcher.parse_args(["--port", "8001", "--agent-port", "8002"])
+        for bodies, expected in [
+            ([{"ok": True, "service": "foreign-web"}], None),
+            ([web, {"status": "ok", "service": "foreign-agent"}], None),
+            ([web, None], None),
+            ([web, dict(agent, status="starting")], None),
+            ([web, agent], web),
+        ]:
+            with self.subTest(bodies=bodies), \
+                    patch.object(launcher, "local_json", side_effect=bodies):
+                self.assertEqual(launcher.running_instance(args), expected)
+        with patch.object(launcher, "local_json", side_effect=[web, agent]) as probe:
+            web_only = launcher.parse_args(["--web-only", "--port", "8001", "--agent-port", "8002"])
+            self.assertEqual(launcher.running_instance(web_only), web)
+        probe.assert_called_once_with(8001, "/api/health")
+
+    def test_complete_instance_reports_url_without_starting_services(self):
+        web = {"ok": True, "service": "tradingassistant-web", "pid": 11}
+        agent = {"status": "ok", "service": "tradingassistant-agent", "pid": 22}
+        output = io.StringIO()
+        with patch.object(launcher, "local_json", side_effect=[web, agent]) as probe, \
+                patch.object(launcher, "ManagedProcess") as spawn, \
+                patch.object(launcher, "check_port") as check_port, \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(launcher.run(launcher.parse_args(["--port", "8001",
+                                                               "--agent-port", "8002"])), 0)
+        self.assertIn("http://127.0.0.1:8001/", output.getvalue())
+        self.assertIn("已有完整实例", output.getvalue())
+        self.assertEqual(probe.call_count, 2)
+        spawn.assert_not_called()
+        check_port.assert_not_called()
+
+    def test_occupied_port_without_a_complete_instance_is_still_an_error(self):
+        # An orphan agent (or any foreign listener) must be reported, never reused or killed.
+        web = {"ok": True, "service": "tradingassistant-web", "pid": 11}
+        with patch.object(launcher, "local_json", side_effect=[web, None]), \
+                patch.object(launcher, "check_port",
+                             side_effect=launcher.StartupError("Assistant port unavailable")) as check_port, \
+                patch.object(launcher, "ManagedProcess") as spawn, \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(launcher.StartupError):
+                launcher.run(launcher.parse_args([]))
+        self.assertEqual(check_port.call_args.args, (8765, "Web"))
+        spawn.assert_not_called()
+
+    @unittest.skipIf(os.name == "nt", "SIGHUP is POSIX only")
+    def test_sighup_runs_cleanup_and_restores_handlers(self):
+        seen = {}
+
+        def fake_run(args):
+            seen["sighup"] = signal.getsignal(signal.SIGHUP)
+            raise KeyboardInterrupt
+
+        with patch.object(launcher, "run", side_effect=fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(launcher.main([]), 0)
+        self.assertIs(seen["sighup"], launcher._interrupt)
+        self.assertIsNot(signal.getsignal(signal.SIGHUP), launcher._interrupt)
+
     def child(self, name):
         return SimpleNamespace(name=name, closed=False, pid=42, poll=Mock(return_value=None), stop=Mock())
 
     def run_with_children(self, args, children, ready=None):
-        with patch.object(launcher, "check_port"), patch.object(launcher, "check_lab"), \
+        with patch.object(launcher, "running_instance", return_value=None), \
+                patch.object(launcher, "check_port"), patch.object(launcher, "check_lab"), \
                 patch.object(launcher, "find_node", return_value=("node", None)), \
                 patch.object(launcher, "ManagedProcess", side_effect=children) as spawn, \
                 patch.object(launcher, "wait_ready", side_effect=ready), \
@@ -232,6 +297,15 @@ class LauncherUnitTests(unittest.TestCase):
         agent.stop.assert_called_once()
         web.stop.assert_called_once()
 
+    def test_managed_agent_gets_parent_liveness_stdin_but_web_does_not(self):
+        agent, web = self.child("Pi"), self.child("Web")
+        spawn = self.run_with_children(launcher.parse_args([]), [agent, web])
+        agent_call, web_call = spawn.call_args_list[0], spawn.call_args_list[1]
+        self.assertIs(agent_call.kwargs.get("stdin"), subprocess.PIPE)
+        self.assertEqual(agent_call.args[3]["TA_AGENT_PARENT_STDIN"], "1")
+        self.assertNotIn("TA_AGENT_PARENT_STDIN", web_call.args[3])
+        self.assertNotIn("stdin", web_call.kwargs)
+
     def test_web_only_does_not_start_node(self):
         web = self.child("Web")
         spawn = self.run_with_children(launcher.parse_args(["--web-only"]), [web])
@@ -240,7 +314,8 @@ class LauncherUnitTests(unittest.TestCase):
 
     def test_web_readiness_failure_rolls_back_pi(self):
         agent, web = self.child("Pi"), self.child("Web")
-        with patch.object(launcher, "check_port"), patch.object(launcher, "check_lab"), \
+        with patch.object(launcher, "running_instance", return_value=None), \
+                patch.object(launcher, "check_port"), patch.object(launcher, "check_lab"), \
                 patch.object(launcher, "find_node", return_value=("node", None)), \
                 patch.object(launcher, "ManagedProcess", side_effect=[agent, web]), \
                 patch.object(launcher, "wait_ready",
@@ -266,7 +341,8 @@ class LauncherUnitTests(unittest.TestCase):
 
     def test_missing_node_still_starts_web(self):
         web = self.child("Web")
-        with patch.object(launcher, "check_port"), patch.object(launcher, "check_lab"), \
+        with patch.object(launcher, "running_instance", return_value=None), \
+                patch.object(launcher, "check_port"), patch.object(launcher, "check_lab"), \
                 patch.object(launcher, "find_node", return_value=(None, "missing node")), \
                 patch.object(launcher, "ManagedProcess", return_value=web) as spawn, \
                 patch.object(launcher, "wait_ready"), \

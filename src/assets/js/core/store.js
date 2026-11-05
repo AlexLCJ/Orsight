@@ -35,7 +35,6 @@
     notifications: function () { return TA.mock.notifications(); },
     account: function () { return TA.mock.account(); },
     savedScreens: function () { return TA.mock.savedScreens(); },
-    follows: function () { return { stocks: ['600519', '300750'], industries: ['白酒', '新能源'], topics: ['AI 算力'] }; },
     recent: function () { return []; },
     settings: function () {
       return {
@@ -119,10 +118,6 @@
     /** 模拟盘账户 */
     account: function () { return Store.get('account'); },
     saveAccount: function (v) { return Store.set('account', v); },
-
-    /** 收藏的研报 / 关注 */
-    follows: function () { return Store.get('follows'); },
-    saveFollows: function (v) { return Store.set('follows', v); },
 
     /** 最近浏览 */
     recent: function () { return Store.get('recent', []); },

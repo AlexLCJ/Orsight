@@ -657,7 +657,7 @@
     return out.sort(function (a, b) { return a.time < b.time ? 1 : -1; });
   };
 
-  /* =============== 研报 / 新闻 =============== */
+  /* =============== 研报 =============== */
   var ORGS = ['中信证券', '国泰海通', '华泰证券', '招商证券', '广发证券', '中金公司', '兴业证券', '民生证券', '国盛证券', '天风证券'];
   var RATINGS = ['买入', '增持', '买入', '买入', '中性', '增持'];
 
@@ -690,33 +690,6 @@
       });
     }
     return out;
-  };
-
-  mock.news = function () {
-    var rnd = TA.rand(4242);
-    var src = ['证券时报', '上海证券报', '财联社', '第一财经', '新浪财经', '东方财富'];
-    var texts = [
-      '央行开展 4500 亿元 MLF 操作，中标利率维持不变',
-      '两部门：加大对企业设备更新和技术改造的金融支持',
-      '多家白酒企业中报预喜，机构称行业景气度回升',
-      '新能源汽车 8 月销量同比增长 28%，渗透率创新高',
-      '半导体设备招标数据回暖，国产替代进程加速',
-      '光伏行业协会召开座谈会，讨论产能优化方案',
-      '沪指站上 3400 点，成交额连续三日破万亿',
-      '北向资金今日净买入 68 亿元，加仓电子与电力设备',
-      '多家银行下调存款利率，息差压力有望缓解',
-      '创新药医保谈判启动，多家企业产品纳入初审名单'
-    ];
-    return texts.map(function (t, i) {
-      var s = mock.stocks()[Math.floor(rnd() * 40)];
-      var sent = rnd() > .55 ? 'positive' : (rnd() > .35 ? 'neutral' : 'negative');
-      return {
-        id: 'nw_' + i, title: t, source: src[Math.floor(rnd() * src.length)],
-        time: mock.labels(3)[0] + ' ' + (8 + Math.floor(rnd() * 10)) + ':' + String(Math.floor(rnd() * 60)).padStart(2, '0'),
-        sentiment: sent, related: [s.name, mock.stocks()[Math.floor(rnd() * 40)].name],
-        hot: Math.floor(rnd() * 900 + 50)
-      };
-    });
   };
 
   /* =============== 个股详情补充 =============== */

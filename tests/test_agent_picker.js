@@ -49,3 +49,45 @@ test('a late response cannot reopen a closed picker',async()=>{
   app.calls[0].resolve({items:[]});await flush();
   assert.equal(app.menu.hidden,true);
 });
+
+test('the composer offers whole teams and standalone agents without exposing internal members', async()=>{
+  const app=setup(); app.picker.open('teams');
+  app.calls[0].resolve({items:[
+    {id:'full-research',name:'完整专家团',runMode:'workflow',available:true,selectable:true,status:'available'},
+    {id:'analysts',name:'内部分析团队',runMode:'team_context',status:'in_team'}
+  ]}); await flush();
+  assert.match(app.menu.innerHTML,/data-picker-entry="full-research"/);
+  assert.doesNotMatch(app.menu.innerHTML,/内部分析团队/);
+  app.menu.delegated['[data-picker-kind]']({}, {getAttribute:()=> 'agents'});
+  app.calls[1].resolve({items:[
+    {id:'default-assistant',name:'普通问答',status:'available',available:true,selectable:true},
+    {id:'ta-bull',name:'内部多头研究员',status:'in_team',source:{id:'tradingagents'}}
+  ]}); await flush();
+  assert.match(app.menu.innerHTML,/data-picker-entry="default-assistant"/);
+  assert.doesNotMatch(app.menu.innerHTML,/内部多头研究员/);
+});
+
+test('a category opens a right-hand panel without growing or replacing the category list', async()=>{
+  const app=setup();
+  app.picker.open('teams');
+  app.calls[0].resolve({items:[{id:'full-research',name:'完整专家团',available:true,selectable:true,status:'available'}]});
+  await flush();
+  const html=app.menu.innerHTML;
+  assert.match(html,/class="ag-picker-main"/);
+  assert.match(html,/class="ag-picker-submenu"/);
+  assert.match(html,/id="agPicker-teams"/);
+  assert.match(html,/data-picker-entry="full-research"/);
+  assert.equal((html.match(/data-picker-kind=/g)||[]).length,5,
+    'the category list keeps exactly five stable rows');
+  assert.match(html,/ag-picker-category active/);
+
+  app.menu.delegated['[data-picker-kind]']({}, {getAttribute:()=> 'agents'});
+  await flush();
+  assert.equal(app.calls[1].payload.kind,'agents');
+  app.calls[1].resolve({items:[{id:'default-assistant',name:'默认助手',available:true,selectable:true,status:'available'}]});
+  await flush();
+  assert.match(app.menu.innerHTML,/id="agPicker-agents"/);
+  assert.doesNotMatch(app.menu.innerHTML,/id="agPicker-teams"/,
+    'switching category only replaces the right-hand content');
+  assert.equal((app.menu.innerHTML.match(/data-picker-kind=/g)||[]).length,5);
+});
