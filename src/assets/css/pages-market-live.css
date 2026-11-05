@@ -87,7 +87,7 @@
 .live-breadth-track {
   display: flex;
   height: 12px;
-  margin: 16px 22px 8px;
+  margin: 16px 22px 0;
   overflow: hidden;
   border-radius: 20px;
   background: var(--surface-3);
@@ -97,12 +97,14 @@
 .live-breadth-track .live-flat { background: var(--surface-3); }
 .live-breadth-track .live-down { background: var(--down); }
 .live-breadth-foot {
-  display: flex;
-  justify-content: space-between;
-  padding: 0 22px 17px;
+  position: relative;
+  margin: 0 22px 17px;
   color: var(--muted-2);
   font-size: 11px;
 }
+.live-breadth-foot span { position: absolute; white-space: nowrap; line-height: 18px; }
+.live-breadth-foot i { position: absolute; top: 0; border-left: 1px solid var(--border-strong); }
+.live-breadth-foot [hidden] { display: none; }
 
 .live-exchange-grid {
   display: grid;
@@ -234,8 +236,8 @@
   .live-breadth-stats { padding: 16px 16px 6px; }
   .live-breadth-stats > div + div { padding-left: 12px; }
   .live-breadth-stats strong { font-size: 25px; }
-  .live-breadth-track { margin: 14px 16px 8px; }
-  .live-breadth-foot { padding: 0 16px 16px; }
+  .live-breadth-track { margin: 14px 16px 0; }
+  .live-breadth-foot { margin: 0 16px 16px; }
   .live-exchange-grid { padding: 16px; }
   .live-exchange-item + .live-exchange-item { padding-left: 10px; }
   .live-exchange-item strong { font-size: 24px; }

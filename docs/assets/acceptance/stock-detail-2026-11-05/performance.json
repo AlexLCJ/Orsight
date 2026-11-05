@@ -1,0 +1,36 @@
+{
+  "note": "headless Chromium 观测值，如实记录，不宣称 60fps；frame 间隔单位 ms",
+  "drag": {
+    "label": "drag-1.5s",
+    "durationMs": 2270,
+    "frameCount": 136,
+    "intervalCount": 135,
+    "avgFrameMs": 16.67,
+    "p95FrameMs": 16.7,
+    "maxFrameMs": 16.8,
+    "childListMutations": 303,
+    "networkRequests": 0,
+    "networkUrls": [],
+    "backgroundPollRequests": 0,
+    "backgroundPollUrls": [],
+    "pageErrorsDuring": 0
+  },
+  "wheel": {
+    "label": "wheel-90",
+    "durationMs": 3214,
+    "frameCount": 193,
+    "intervalCount": 192,
+    "avgFrameMs": 16.67,
+    "p95FrameMs": 16.8,
+    "maxFrameMs": 16.8,
+    "childListMutations": 233,
+    "networkRequests": 0,
+    "networkUrls": [],
+    "backgroundPollRequests": 1,
+    "backgroundPollUrls": [
+      "/api/market/quote?code=600519"
+    ],
+    "pageErrorsDuring": 0
+  },
+  "measuredAt": "2026-11-05T10:05:02.856Z"
+}

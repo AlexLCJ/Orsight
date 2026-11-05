@@ -1,0 +1,1432 @@
+{
+  "startedAt": "2026-11-05T10:04:22.426Z",
+  "finishedAt": "2026-11-05T10:05:06.887Z",
+  "base": "http://127.0.0.1:53189",
+  "stock": "600519",
+  "mockOnly": true,
+  "externalRequests": [],
+  "totals": {
+    "checks": 85,
+    "passed": 85,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "name": "入口: /#/stock/600519 渲染 #sdTerminal.sd-page 且标题含股票名",
+      "pass": true,
+      "detail": {
+        "title": "个股详情 · Orsight 观序",
+        "hash": "#/stock/600519"
+      }
+    },
+    {
+      "name": "DOM: #sdChart > canvas 尺寸 > 0",
+      "pass": true,
+      "detail": {
+        "directCanvas": 1,
+        "canvas": {
+          "width": 952,
+          "height": 470,
+          "css": {
+            "left": 239,
+            "top": 444.59375,
+            "right": 1191,
+            "bottom": 914.59375,
+            "width": 952,
+            "height": 470
+          }
+        }
+      }
+    },
+    {
+      "name": "DOM: #sdPeriods 九个周期按钮齐全",
+      "pass": true,
+      "detail": [
+        "trend",
+        "m1",
+        "m5",
+        "m15",
+        "m30",
+        "m60",
+        "day",
+        "week",
+        "month"
+      ]
+    },
+    {
+      "name": "DOM: #sdOhlc 七个 [data-sd-field] 元素齐全（amount 无真实字段时隐藏/— 均可）",
+      "pass": true,
+      "detail": {
+        "fields": {
+          "open": "98.00",
+          "high": "98.76",
+          "low": "97.50",
+          "close": "98.36",
+          "avg": "—",
+          "change": "+0.37%",
+          "volume": "1,483手",
+          "amount": "—"
+        },
+        "amountVisible": false
+      }
+    },
+    {
+      "name": "DOM: #sdHoverLabel / #sdMainLegend / #sdSubLegends / #sdViewInfo 存在",
+      "pass": true,
+      "detail": {
+        "view": "可见 2026-05-22 — 2026-11-05 · 120 / 160 根",
+        "mainLines": 3,
+        "subs": [
+          "MACD"
+        ]
+      }
+    },
+    {
+      "name": "DOM: #sdLatest #sdReset #sdZoomIn #sdZoomOut 存在",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "DOM: 主图/副图指标按钮+菜单 + #sdMainParams + #sdMacdParams 存在",
+      "pass": true,
+      "detail": {
+        "main": "MA",
+        "mainParams": [
+          "ma0",
+          "ma1",
+          "ma2"
+        ],
+        "subCount": "1"
+      }
+    },
+    {
+      "name": "DOM: #sdMoreMetricsBtn 可见且含 12 项 [data-sd-extra]",
+      "pass": true,
+      "detail": {
+        "text": "更多口径（12/12）",
+        "extraCount": 12
+      }
+    },
+    {
+      "name": "DOM: #sdQuotePrice #sdQuoteChange #sdQuoteStatus #sdQuoteTime + [data-sd-summary] 有值",
+      "pass": true,
+      "detail": {
+        "price": "98.36",
+        "change": "+0.36 +0.37%",
+        "status": "交易中",
+        "summaryKeys": [
+          "open",
+          "high",
+          "low",
+          "prev",
+          "volume",
+          "amount",
+          "turnover",
+          "amplitude",
+          "mktcap",
+          "pe"
+        ]
+      }
+    },
+    {
+      "name": "DOM: #sdBook 或 .sd-book-empty 存在",
+      "pass": true,
+      "detail": "orderbook"
+    },
+    {
+      "name": "DOM: #sdAddWatch / #sdRailToggle / #sdRail 存在",
+      "pass": true,
+      "detail": {
+        "railVisible": false
+      }
+    },
+    {
+      "name": "报价: #sdQuotePrice/#sdQuoteChange 与夹具 quote 一致",
+      "pass": true,
+      "detail": {
+        "price": 98.36,
+        "change": 0.36,
+        "pct": 0.37
+      }
+    },
+    {
+      "name": "摘要: [data-sd-summary] 与夹具 quote 字段一致",
+      "pass": true,
+      "detail": {
+        "checkedKeys": [
+          "open",
+          "high",
+          "low",
+          "prev",
+          "amount",
+          "turnover",
+          "amplitude",
+          "pe",
+          "mktcap"
+        ]
+      }
+    },
+    {
+      "name": "盘口: #sdBook 五档与夹具 orderBook 一致或 .sd-book-empty 真实提示",
+      "pass": true,
+      "detail": {
+        "matchedBids": 5,
+        "matchedAsks": 5,
+        "rows": 10
+      }
+    },
+    {
+      "name": "盘口: 无真实五档时整块收起（无占位文案，图表占满宽度）",
+      "pass": true,
+      "detail": {
+        "beforeWidth": 952,
+        "afterWidth": 1174,
+        "columns": "1176px"
+      }
+    },
+    {
+      "name": "周期: trend 切换（接口查询 + .active + 图表刷新）",
+      "pass": true,
+      "detail": {
+        "view": "可见 09:30 — 15:00 · 241 / 241 点",
+        "active": "trend",
+        "canvas": "1174x470"
+      }
+    },
+    {
+      "name": "周期: m1 切换（接口查询 + .active + 图表刷新）",
+      "pass": true,
+      "detail": {
+        "view": "可见 2026-11-05 13:01 — 2026-11-05 15:00 · 120 / 1200 根",
+        "active": "m1",
+        "canvas": "1174x470"
+      }
+    },
+    {
+      "name": "周期: m5 切换（接口查询 + .active + 图表刷新）",
+      "pass": true,
+      "detail": {
+        "view": "可见 2026-11-03 13:05 — 2026-11-05 15:00 · 120 / 240 根",
+        "active": "m5",
+        "canvas": "1174x470"
+      }
+    },
+    {
+      "name": "周期: m15 切换（接口查询 + .active + 图表刷新）",
+      "pass": true,
+      "detail": {
+        "view": "可见 2026-10-30 09:45 — 2026-11-05 15:00 · 80 / 80 根",
+        "active": "m15",
+        "canvas": "1174x470"
+      }
+    },
+    {
+      "name": "周期: m30 切换（接口查询 + .active + 图表刷新）",
+      "pass": true,
+      "detail": {
+        "view": "可见 2026-10-30 10:00 — 2026-11-05 15:00 · 40 / 40 根",
+        "active": "m30",
+        "canvas": "1174x470"
+      }
+    },
+    {
+      "name": "周期: m60 切换（接口查询 + .active + 图表刷新）",
+      "pass": true,
+      "detail": {
+        "view": "可见 2026-10-30 10:30 — 2026-11-05 15:00 · 20 / 20 根",
+        "active": "m60",
+        "canvas": "1174x470"
+      }
+    },
+    {
+      "name": "周期: day 切换（接口查询 + .active + 图表刷新）",
+      "pass": true,
+      "detail": {
+        "view": "可见 2026-05-22 — 2026-11-05 · 120 / 160 根",
+        "active": "day",
+        "canvas": "1174x470"
+      }
+    },
+    {
+      "name": "周期: week 切换（接口查询 + .active + 图表刷新）",
+      "pass": true,
+      "detail": {
+        "view": "可见 2026-03-27 — 2026-11-05 · 33 / 33 根",
+        "active": "week",
+        "canvas": "1174x470"
+      }
+    },
+    {
+      "name": "周期: month 切换（接口查询 + .active + 图表刷新）",
+      "pass": true,
+      "detail": {
+        "view": "可见 2026-03-31 — 2026-11-05 · 9 / 9 根",
+        "active": "month",
+        "canvas": "1174x470"
+      }
+    },
+    {
+      "name": "十字光标: 切换到日K 准备",
+      "pass": true,
+      "detail": "可见 2026-05-22 — 2026-11-05 · 120 / 160 根"
+    },
+    {
+      "name": "十字光标: 不同悬停位置日期与 OHLC 变化",
+      "pass": true,
+      "detail": {
+        "positions": [
+          "2026-07-14",
+          "2026-08-27",
+          "2026-10-09"
+        ]
+      }
+    },
+    {
+      "name": "十字光标: OHLC 数据条与夹具 K 线一致",
+      "pass": true,
+      "detail": {
+        "date": "2026-08-27",
+        "bar": {
+          "o": 100.68,
+          "h": 101.18,
+          "l": 98.96,
+          "c": 99.46
+        }
+      }
+    },
+    {
+      "name": "十字光标: 主图 MA 图例值与 Node 预计算一致",
+      "pass": true,
+      "detail": {
+        "main": "MA",
+        "params": [
+          5,
+          10,
+          20
+        ],
+        "index": 109,
+        "locatedBy": "ohlc",
+        "values": [
+          "MA5=102.072",
+          "MA10=105.525",
+          "MA20=109.672"
+        ]
+      }
+    },
+    {
+      "name": "十字光标: MACD 图例值与 Node 预计算一致",
+      "pass": true,
+      "detail": {
+        "fast": 12,
+        "slow": 26,
+        "signal": 9,
+        "index": 109,
+        "locatedBy": "ohlc",
+        "values": [
+          "DIF=-1.224",
+          "DEA=0.536",
+          "MACD=-3.52"
+        ]
+      }
+    },
+    {
+      "name": "十字光标: 成交量图例随悬停变化（三窗联动）",
+      "pass": true,
+      "detail": {
+        "first": [
+          "1,075手",
+          "1,433手",
+          "1,473手"
+        ],
+        "second": [
+          "1,359手",
+          "1,267手",
+          "1,442手"
+        ],
+        "third": [
+          "1,606手",
+          "1,514手",
+          "1,374手"
+        ]
+      }
+    },
+    {
+      "name": "十字光标: 仅一个 #sdViewInfo 窗口信息 + canvas 十字光标绘制证据",
+      "pass": true,
+      "detail": {
+        "view": "可见 2026-05-22 — 2026-11-05 · 120 / 160 根",
+        "viewCount": 1
+      }
+    },
+    {
+      "name": "拖动: 连续拖动后 #sdViewInfo 区间前移",
+      "pass": true,
+      "detail": {
+        "before": "可见 2026-05-22 — 2026-11-05 · 120 / 160 根",
+        "after": "可见 2026-03-27 — 2026-09-10 · 120 / 160 根"
+      }
+    },
+    {
+      "name": "拖动: 拖动期间 0 个 /api 数据请求",
+      "pass": true,
+      "detail": {
+        "requests": 0,
+        "backgroundPolls": 0
+      }
+    },
+    {
+      "name": "拖动: 无 console/page error 且无文字选中",
+      "pass": true,
+      "detail": "selection empty"
+    },
+    {
+      "name": "滑动: 触控板双指横向滑动平移时间轴（deltaX，不改变缩放）",
+      "pass": true,
+      "detail": {
+        "before": "可见 2026-03-27 — 2026-09-10 · 120 / 160 根",
+        "right": "可见 2026-05-22 — 2026-11-05 · 120 / 160 根",
+        "left": "可见 2026-03-27 — 2026-09-10 · 120 / 160 根"
+      }
+    },
+    {
+      "name": "缩放: 切换到日K 准备",
+      "pass": true,
+      "detail": "可见 2026-05-22 — 2026-11-05 · 120 / 160 根"
+    },
+    {
+      "name": "缩放: 滚轮后 #sdViewInfo 根数变化",
+      "pass": true,
+      "detail": {
+        "before": 120,
+        "afterZoomIn": 56,
+        "afterZoomOut": 120,
+        "view": "可见 2026-07-08 — 2026-09-24 · 56 / 160 根"
+      }
+    },
+    {
+      "name": "缩放: 指针处日期保持 ±1 根",
+      "pass": true,
+      "detail": {
+        "beforeIndex": 102,
+        "afterIndex": 102
+      }
+    },
+    {
+      "name": "缩放: #sdZoomIn / #sdZoomOut 按钮改变根数",
+      "pass": true,
+      "detail": {
+        "before": 120,
+        "afterZoomIn": 96,
+        "afterZoomOut": 120
+      }
+    },
+    {
+      "name": "回到最新: 重新加载并切换到日K",
+      "pass": true,
+      "detail": "可见 2026-05-22 — 2026-11-05 · 120 / 160 根"
+    },
+    {
+      "name": "回到最新: #sdLatest 回到最新区间",
+      "pass": true,
+      "detail": {
+        "latest": "可见 2026-05-22 — 2026-11-05 · 120 / 160 根"
+      }
+    },
+    {
+      "name": "重置: #sdReset 恢复默认视图",
+      "pass": true,
+      "detail": {
+        "reset": "可见 2026-05-22 — 2026-11-05 · 120 / 160 根"
+      }
+    },
+    {
+      "name": "主图参数: 修改 MA 周期后图例值随之更新且与预计算一致",
+      "pass": true,
+      "detail": {
+        "main": "MA",
+        "params": [
+          7,
+          10,
+          20
+        ],
+        "index": 159,
+        "locatedBy": "ohlc",
+        "values": [
+          "MA7=98.369",
+          "MA10=99.301",
+          "MA20=104.677"
+        ]
+      }
+    },
+    {
+      "name": "主图参数: 非法输入标记 aria-invalid 且有提示",
+      "pass": true,
+      "detail": {
+        "ariaInvalid": "true",
+        "hint": "主图指标参数无效：周期需为 2–250 的互不相同整数。"
+      }
+    },
+    {
+      "name": "MACD 参数: 修改 fast 后 DIF/DEA/MACD 与预计算一致",
+      "pass": true,
+      "detail": {
+        "fast": 10,
+        "slow": 26,
+        "signal": 9,
+        "index": 159,
+        "locatedBy": "ohlc",
+        "values": [
+          "DIF=-3.911",
+          "DEA=-3.054",
+          "MACD=-1.715"
+        ]
+      }
+    },
+    {
+      "name": "MACD 参数: 非法输入标记 aria-invalid 且提示，不崩溃",
+      "pass": true,
+      "detail": {
+        "ariaInvalid": "true",
+        "hint": "MACD 参数无效：需满足 快线<慢线 且取值范围正确。"
+      }
+    },
+    {
+      "name": "主图指标: 默认 MA 且菜单 5 个选项（.active/aria-selected）",
+      "pass": true,
+      "detail": {
+        "name": "MA",
+        "options": [
+          "MA",
+          "EMA",
+          "BOLL",
+          "BBI",
+          "SMA"
+        ]
+      }
+    },
+    {
+      "name": "主图指标: MA 切换无错误且图例/参数更新",
+      "pass": true,
+      "detail": {
+        "key": "MA",
+        "legend": [
+          "MA5 98.07",
+          "MA10 99.30",
+          "MA20 104.68"
+        ],
+        "params": [
+          "ma0",
+          "ma1",
+          "ma2"
+        ]
+      }
+    },
+    {
+      "name": "主图指标: EMA 切换无错误且图例/参数更新",
+      "pass": true,
+      "detail": {
+        "key": "EMA",
+        "legend": [
+          "EMA5 98.46",
+          "EMA10 100.02",
+          "EMA20 102.96"
+        ],
+        "params": [
+          "ema0",
+          "ema1",
+          "ema2"
+        ]
+      }
+    },
+    {
+      "name": "主图指标: BOLL 切换无错误且图例/参数更新",
+      "pass": true,
+      "detail": {
+        "key": "BOLL",
+        "legend": [
+          "上轨 116.86",
+          "中轨 104.68",
+          "下轨 92.49"
+        ],
+        "params": [
+          "bollPeriod",
+          "bollMult"
+        ]
+      }
+    },
+    {
+      "name": "主图指标: BBI 切换无错误且图例/参数更新",
+      "pass": true,
+      "detail": {
+        "key": "BBI",
+        "legend": [
+          "BBI 100.77"
+        ],
+        "params": []
+      }
+    },
+    {
+      "name": "主图指标: SMA 切换无错误且图例/参数更新",
+      "pass": true,
+      "detail": {
+        "key": "SMA",
+        "legend": [
+          "SMA(5,1) 99.66"
+        ],
+        "params": [
+          "smaPeriod",
+          "smaWeight"
+        ]
+      }
+    },
+    {
+      "name": "主图指标: BOLL 图例值与 Node 预计算一致",
+      "pass": true,
+      "detail": {
+        "main": "BOLL",
+        "params": [
+          20,
+          2
+        ],
+        "index": 103,
+        "locatedBy": "ohlc",
+        "values": [
+          "上轨=117.317",
+          "中轨=111.291",
+          "下轨=105.264"
+        ]
+      }
+    },
+    {
+      "name": "主图指标: 恢复默认 MA",
+      "pass": true,
+      "detail": "MA"
+    },
+    {
+      "name": "副图指标: 默认 MACD 且 #sdMacdParams 可见",
+      "pass": true,
+      "detail": {
+        "count": "1",
+        "height": 470
+      }
+    },
+    {
+      "name": "副图指标: 增加 KDJ 得到 2 个副图（sd-panes-2，canvas 增高）",
+      "pass": true,
+      "detail": {
+        "count": "2",
+        "height": 566,
+        "chartCls": "sd-chart sd-panes-2"
+      }
+    },
+    {
+      "name": "副图指标: 增加 RSI 得到 3 个副图（sd-panes-3，canvas 继续增高）",
+      "pass": true,
+      "detail": {
+        "count": "3",
+        "height": 662,
+        "chartCls": "sd-chart sd-panes-3"
+      }
+    },
+    {
+      "name": "副图指标: 第 4 个被拦截（最多 3 个）",
+      "pass": true,
+      "detail": {
+        "count": "3",
+        "hint": "副图指标最多选择 3 个，请先取消一个。"
+      }
+    },
+    {
+      "name": "副图指标: 菜单 aria-checked/.active 与数量同步",
+      "pass": true,
+      "detail": {
+        "active": [
+          "MACD",
+          "KDJ",
+          "RSI"
+        ]
+      }
+    },
+    {
+      "name": "副图指标: KDJ/RSI 图例值与 Node 预计算一致",
+      "pass": true,
+      "detail": {
+        "index": 103,
+        "locatedBy": "ohlc",
+        "values": {
+          "KDJ": [
+            "K=16.715",
+            "D=33.939",
+            "J=-17.733"
+          ],
+          "RSI": [
+            "RSI6=17.066",
+            "RSI12=41.862",
+            "RSI24=52.221"
+          ]
+        }
+      }
+    },
+    {
+      "name": "副图指标: 副图 pane 十字光标联动图例（滚动后悬停）",
+      "pass": true,
+      "detail": {
+        "first": "2026-07-23",
+        "second": "2026-09-24",
+        "chartCls": "sd-chart sd-panes-3"
+      }
+    },
+    {
+      "name": "副图指标: 移除 MACD 后 #sdMacdParams 隐藏，重新添加恢复",
+      "pass": true,
+      "detail": {
+        "afterRemove": [
+          "KDJ",
+          "RSI"
+        ],
+        "afterAdd": [
+          "KDJ",
+          "RSI",
+          "MACD"
+        ]
+      }
+    },
+    {
+      "name": "副图指标: 恢复默认仅 MACD",
+      "pass": true,
+      "detail": {
+        "height": 470
+      }
+    },
+    {
+      "name": "更多口径: 报价成功后按钮可见且 12 口径齐全",
+      "pass": true,
+      "detail": {
+        "text": "更多口径（12/12）",
+        "keys": [
+          "average",
+          "volumeRatio",
+          "limitUp",
+          "limitDown",
+          "totalShares",
+          "floatShares",
+          "bps",
+          "peDynamic",
+          "peStatic",
+          "peTTM",
+          "pb",
+          "roe"
+        ]
+      }
+    },
+    {
+      "name": "更多口径: 点击展开数值与夹具 quote 一致，再点收起",
+      "pass": true,
+      "detail": {
+        "text": "更多口径（12/12）",
+        "extras": 12
+      }
+    },
+    {
+      "name": "指标交互: 主图切换/副图增删/悬停/更多口径期间 0 /api 请求、0 pageerror",
+      "pass": true,
+      "detail": {
+        "requests": 0,
+        "backgroundPolls": 0,
+        "pageErrors": 0
+      }
+    },
+    {
+      "name": "主题: 深色切换无错误且 #sdTerminal 可见",
+      "pass": true,
+      "detail": {
+        "theme": "dark",
+        "bodyBg": "rgb(18, 18, 18)"
+      }
+    },
+    {
+      "name": "主题: 恢复浅色",
+      "pass": true,
+      "detail": "light"
+    },
+    {
+      "name": "自选速览: #sdRailToggle 展开/收起左侧自选栏",
+      "pass": true,
+      "detail": {
+        "before": "sd-grid",
+        "opened": "sd-grid sd-rail-open",
+        "closed": "sd-grid"
+      }
+    },
+    {
+      "name": "#sdAddWatch: 点击加入自选不报错",
+      "pass": true,
+      "detail": "clicked"
+    },
+    {
+      "name": "错误态: 切换到日K 后注入 kline 503",
+      "pass": true,
+      "detail": "day"
+    },
+    {
+      "name": "错误态: kline 503 显示 .sd-chart-error 与 #sdRetry",
+      "pass": true,
+      "detail": {
+        "error": "真实行情暂不可用fixture forced 503。该周期不会用模拟数据代替。重试不会改用模拟数据"
+      }
+    },
+    {
+      "name": "错误态: 恢复后 #sdRetry 重试成功",
+      "pass": true,
+      "detail": "retry ok: 可见 2026-05-22 — 2026-11-05 · 120 / 160 根"
+    },
+    {
+      "name": "布局 1440x900: 无横向溢出、图表宽度>0、控件不重叠",
+      "pass": true,
+      "detail": {
+        "chart": {
+          "left": 239,
+          "top": 444.59375,
+          "right": 1191,
+          "bottom": 914.59375,
+          "width": 952,
+          "height": 470
+        },
+        "canvas": {
+          "width": 952,
+          "height": 470,
+          "css": {
+            "left": 239,
+            "top": 444.59375,
+            "right": 1191,
+            "bottom": 914.59375,
+            "width": 952,
+            "height": 470
+          }
+        },
+        "rail": {
+          "visible": false,
+          "cls": "sd-rail"
+        }
+      }
+    },
+    {
+      "name": "布局 1280x800: 无横向溢出、图表宽度>0、控件不重叠",
+      "pass": true,
+      "detail": {
+        "chart": {
+          "left": 239,
+          "top": 444.59375,
+          "right": 1031,
+          "bottom": 814.59375,
+          "width": 792,
+          "height": 370
+        },
+        "canvas": {
+          "width": 792,
+          "height": 370,
+          "css": {
+            "left": 239,
+            "top": 444.59375,
+            "right": 1031,
+            "bottom": 814.59375,
+            "width": 792,
+            "height": 370
+          }
+        },
+        "rail": {
+          "visible": false,
+          "cls": "sd-rail"
+        }
+      }
+    },
+    {
+      "name": "布局 390x844: 无横向溢出、图表宽度>0、控件不重叠、自选速览默认隐藏",
+      "pass": true,
+      "detail": {
+        "chart": {
+          "left": 15,
+          "top": 701.5,
+          "right": 375,
+          "bottom": 1081.5,
+          "width": 360,
+          "height": 380
+        },
+        "canvas": {
+          "width": 360,
+          "height": 380,
+          "css": {
+            "left": 15,
+            "top": 701.5,
+            "right": 375,
+            "bottom": 1081.5,
+            "width": 360,
+            "height": 380
+          }
+        },
+        "rail": {
+          "visible": false,
+          "cls": "sd-rail"
+        }
+      }
+    },
+    {
+      "name": "移动端 390x844: tap 周期 + pointer/touch 拖动 + 指标菜单可操作",
+      "pass": true,
+      "detail": "tap=m5, touch-drag view changed, mobile indicator menus ok"
+    },
+    {
+      "name": "性能观察: 切换到日K",
+      "pass": true,
+      "detail": "可见 2026-05-22 — 2026-11-05 · 120 / 160 根"
+    },
+    {
+      "name": "性能观察: 1.5s 拖动 + 90 次 wheel 的 rAF 帧间隔/网络请求/childList 变更（如实记录）",
+      "pass": true,
+      "detail": {
+        "drag": {
+          "label": "drag-1.5s",
+          "durationMs": 2270,
+          "frameCount": 136,
+          "intervalCount": 135,
+          "avgFrameMs": 16.67,
+          "p95FrameMs": 16.7,
+          "maxFrameMs": 16.8,
+          "childListMutations": 303,
+          "networkRequests": 0,
+          "networkUrls": [],
+          "backgroundPollRequests": 0,
+          "backgroundPollUrls": [],
+          "pageErrorsDuring": 0
+        },
+        "wheel": {
+          "label": "wheel-90",
+          "durationMs": 3214,
+          "frameCount": 193,
+          "intervalCount": 192,
+          "avgFrameMs": 16.67,
+          "p95FrameMs": 16.8,
+          "maxFrameMs": 16.8,
+          "childListMutations": 233,
+          "networkRequests": 0,
+          "networkUrls": [],
+          "backgroundPollRequests": 1,
+          "backgroundPollUrls": [
+            "/api/market/quote?code=600519"
+          ],
+          "pageErrorsDuring": 0
+        },
+        "note": "quote/snapshot 30s 后台轮询单独计入 backgroundPollRequests，不算交互请求"
+      }
+    },
+    {
+      "name": "看板回归: 1440x900 关键元素几何与改造前基线一致",
+      "pass": true,
+      "detail": {
+        "selectors": 7,
+        "indexCards": 4,
+        "universeRows": 3
+      }
+    },
+    {
+      "name": "看板回归: 1280x800 关键元素几何与改造前基线一致",
+      "pass": true,
+      "detail": {
+        "selectors": 7,
+        "indexCards": 4,
+        "universeRows": 3
+      }
+    },
+    {
+      "name": "看板: 点击股票行进入个股详情",
+      "pass": true,
+      "detail": {
+        "hash": "#/stock/600519",
+        "rowCode": "600519"
+      }
+    },
+    {
+      "name": "改造前后对照: 旧个股页 before 截图（git HEAD 路由还原，加分项）",
+      "pass": true,
+      "detail": {
+        "rendered": "HEAD old P.stock",
+        "sdTerminal": false
+      }
+    },
+    {
+      "name": "全局: 无外部网络请求",
+      "pass": true,
+      "detail": "external requests = 0"
+    },
+    {
+      "name": "全局: 无 console/page error",
+      "pass": true,
+      "detail": "errors = 0"
+    }
+  ],
+  "consoleErrors": [],
+  "pageErrors": [],
+  "screenshots": [
+    "run-2026-11-05T10-04-22/screenshots/desktop-light-1440x900.png",
+    "run-2026-11-05T10-04-22/screenshots/crosshair-canvas.png",
+    "run-2026-11-05T10-04-22/screenshots/desktop-crosshair.png",
+    "run-2026-11-05T10-04-22/screenshots/desktop-after-drag.png",
+    "run-2026-11-05T10-04-22/screenshots/zoom-before.png",
+    "run-2026-11-05T10-04-22/screenshots/zoom-after.png",
+    "run-2026-11-05T10-04-22/screenshots/desktop-main-boll.png",
+    "run-2026-11-05T10-04-22/screenshots/desktop-3-subs.png",
+    "run-2026-11-05T10-04-22/screenshots/desktop-more-metrics.png",
+    "run-2026-11-05T10-04-22/screenshots/desktop-dark-1440x900.png",
+    "run-2026-11-05T10-04-22/screenshots/desktop-light-final.png",
+    "run-2026-11-05T10-04-22/screenshots/orderbook.png",
+    "run-2026-11-05T10-04-22/screenshots/error-state.png",
+    "run-2026-11-05T10-04-22/screenshots/retry-success.png",
+    "run-2026-11-05T10-04-22/screenshots/layout-1440x900.png",
+    "run-2026-11-05T10-04-22/screenshots/layout-1280x800.png",
+    "run-2026-11-05T10-04-22/screenshots/layout-390x844.png",
+    "run-2026-11-05T10-04-22/screenshots/mobile-indicators.png",
+    "run-2026-11-05T10-04-22/screenshots/mobile-390x844.png",
+    "run-2026-11-05T10-04-22/screenshots/dashboard-after-1440x900.png",
+    "run-2026-11-05T10-04-22/screenshots/dashboard-after-1280x800.png",
+    "run-2026-11-05T10-04-22/screenshots/before-old-stock-page-1440x900.png"
+  ],
+  "layoutRecords": {
+    "1440x900": {
+      "overflow": {
+        "docWidth": 1440,
+        "innerWidth": 1440,
+        "main": {
+          "scrollWidth": 1228,
+          "clientWidth": 1228
+        },
+        "terminal": {
+          "scrollWidth": 1176,
+          "clientWidth": 1176
+        }
+      },
+      "chart": {
+        "left": 239,
+        "top": 444.59375,
+        "right": 1191,
+        "bottom": 914.59375,
+        "width": 952,
+        "height": 470
+      },
+      "canvas": {
+        "width": 952,
+        "height": 470,
+        "css": {
+          "left": 239,
+          "top": 444.59375,
+          "right": 1191,
+          "bottom": 914.59375,
+          "width": 952,
+          "height": 470
+        }
+      },
+      "quote": {
+        "price": "98.36",
+        "change": "+0.36 +0.37%",
+        "status": "交易中",
+        "time": "报价时间 14:56:00"
+      },
+      "periods": [
+        {
+          "period": "trend",
+          "active": false
+        },
+        {
+          "period": "m1",
+          "active": false
+        },
+        {
+          "period": "m5",
+          "active": false
+        },
+        {
+          "period": "m15",
+          "active": false
+        },
+        {
+          "period": "m30",
+          "active": false
+        },
+        {
+          "period": "m60",
+          "active": false
+        },
+        {
+          "period": "day",
+          "active": true
+        },
+        {
+          "period": "week",
+          "active": false
+        },
+        {
+          "period": "month",
+          "active": false
+        }
+      ],
+      "rail": {
+        "visible": false,
+        "cls": "sd-rail"
+      },
+      "theme": "light"
+    },
+    "1280x800": {
+      "overflow": {
+        "docWidth": 1280,
+        "innerWidth": 1280,
+        "main": {
+          "scrollWidth": 1068,
+          "clientWidth": 1068
+        },
+        "terminal": {
+          "scrollWidth": 1016,
+          "clientWidth": 1016
+        }
+      },
+      "chart": {
+        "left": 239,
+        "top": 444.59375,
+        "right": 1031,
+        "bottom": 814.59375,
+        "width": 792,
+        "height": 370
+      },
+      "canvas": {
+        "width": 792,
+        "height": 370,
+        "css": {
+          "left": 239,
+          "top": 444.59375,
+          "right": 1031,
+          "bottom": 814.59375,
+          "width": 792,
+          "height": 370
+        }
+      },
+      "quote": {
+        "price": "98.36",
+        "change": "+0.36 +0.37%",
+        "status": "交易中",
+        "time": "报价时间 14:56:00"
+      },
+      "periods": [
+        {
+          "period": "trend",
+          "active": false
+        },
+        {
+          "period": "m1",
+          "active": false
+        },
+        {
+          "period": "m5",
+          "active": false
+        },
+        {
+          "period": "m15",
+          "active": false
+        },
+        {
+          "period": "m30",
+          "active": false
+        },
+        {
+          "period": "m60",
+          "active": false
+        },
+        {
+          "period": "day",
+          "active": true
+        },
+        {
+          "period": "week",
+          "active": false
+        },
+        {
+          "period": "month",
+          "active": false
+        }
+      ],
+      "rail": {
+        "visible": false,
+        "cls": "sd-rail"
+      },
+      "theme": "light"
+    },
+    "390x844": {
+      "overflow": {
+        "docWidth": 390,
+        "innerWidth": 390,
+        "main": {
+          "scrollWidth": 390,
+          "clientWidth": 390
+        },
+        "terminal": {
+          "scrollWidth": 362,
+          "clientWidth": 362
+        }
+      },
+      "chart": {
+        "left": 15,
+        "top": 701.5,
+        "right": 375,
+        "bottom": 1081.5,
+        "width": 360,
+        "height": 380
+      },
+      "canvas": {
+        "width": 360,
+        "height": 380,
+        "css": {
+          "left": 15,
+          "top": 701.5,
+          "right": 375,
+          "bottom": 1081.5,
+          "width": 360,
+          "height": 380
+        }
+      },
+      "quote": {
+        "price": "98.36",
+        "change": "+0.36 +0.37%",
+        "status": "交易中",
+        "time": "报价时间 14:56:00"
+      },
+      "periods": [
+        {
+          "period": "trend",
+          "active": false
+        },
+        {
+          "period": "m1",
+          "active": false
+        },
+        {
+          "period": "m5",
+          "active": false
+        },
+        {
+          "period": "m15",
+          "active": false
+        },
+        {
+          "period": "m30",
+          "active": false
+        },
+        {
+          "period": "m60",
+          "active": false
+        },
+        {
+          "period": "day",
+          "active": true
+        },
+        {
+          "period": "week",
+          "active": false
+        },
+        {
+          "period": "month",
+          "active": false
+        }
+      ],
+      "rail": {
+        "visible": false,
+        "cls": "sd-rail"
+      },
+      "theme": "light"
+    },
+    "dashboard-1440x900": {
+      "geometry": {
+        "#main": {
+          "left": 212,
+          "top": 60,
+          "right": 1440,
+          "bottom": 900,
+          "width": 1228,
+          "height": 840
+        },
+        ".live-index-grid": {
+          "left": 238,
+          "top": 220.13,
+          "right": 1414,
+          "bottom": 365.63,
+          "width": 1176,
+          "height": 145.5
+        },
+        ".live-overview-grid": {
+          "left": 238,
+          "top": 381.63,
+          "right": 1414,
+          "bottom": 613.11,
+          "width": 1176,
+          "height": 231.48
+        },
+        ".live-lists-grid": {
+          "left": 238,
+          "top": 629.11,
+          "right": 1414,
+          "bottom": 1097.61,
+          "width": 1176,
+          "height": 468.5
+        },
+        ".live-universe-panel": {
+          "left": 238,
+          "top": 1113.61,
+          "right": 1414,
+          "bottom": 1405.61,
+          "width": 1176,
+          "height": 292
+        },
+        "#liveUniverse": {
+          "left": 239,
+          "top": 1169.61,
+          "right": 1413,
+          "bottom": 1404.61,
+          "width": 1174,
+          "height": 235
+        },
+        "#liveUniverse table": {
+          "left": 239,
+          "top": 1169.61,
+          "right": 1413,
+          "bottom": 1355.61,
+          "width": 1174,
+          "height": 186
+        }
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900,
+        "dpr": 1
+      },
+      "scroll": {
+        "x": 0,
+        "y": 0,
+        "docWidth": 1440,
+        "docHeight": 900
+      },
+      "text": {
+        "title": "行情看板 · Orsight 观序",
+        "indexCards": 4,
+        "universeRows": 3
+      }
+    },
+    "dashboard-1280x800": {
+      "geometry": {
+        "#main": {
+          "left": 212,
+          "top": 60,
+          "right": 1280,
+          "bottom": 800,
+          "width": 1068,
+          "height": 740
+        },
+        ".live-index-grid": {
+          "left": 238,
+          "top": 237.75,
+          "right": 1254,
+          "bottom": 383.25,
+          "width": 1016,
+          "height": 145.5
+        },
+        ".live-overview-grid": {
+          "left": 238,
+          "top": 399.25,
+          "right": 1254,
+          "bottom": 627.25,
+          "width": 1016,
+          "height": 228
+        },
+        ".live-lists-grid": {
+          "left": 238,
+          "top": 643.25,
+          "right": 1254,
+          "bottom": 1111.75,
+          "width": 1016,
+          "height": 468.5
+        },
+        ".live-universe-panel": {
+          "left": 238,
+          "top": 1127.75,
+          "right": 1254,
+          "bottom": 1419.75,
+          "width": 1016,
+          "height": 292
+        },
+        "#liveUniverse": {
+          "left": 239,
+          "top": 1183.75,
+          "right": 1253,
+          "bottom": 1418.75,
+          "width": 1014,
+          "height": 235
+        },
+        "#liveUniverse table": {
+          "left": 239,
+          "top": 1183.75,
+          "right": 1253,
+          "bottom": 1369.75,
+          "width": 1014,
+          "height": 186
+        }
+      },
+      "viewport": {
+        "width": 1280,
+        "height": 800,
+        "dpr": 1
+      },
+      "scroll": {
+        "x": 0,
+        "y": 0,
+        "docWidth": 1280,
+        "docHeight": 800
+      },
+      "text": {
+        "title": "行情看板 · Orsight 观序",
+        "indexCards": 4,
+        "universeRows": 3
+      }
+    }
+  },
+  "performance": {
+    "note": "headless Chromium 观测值，如实记录，不宣称 60fps；frame 间隔单位 ms",
+    "drag": {
+      "label": "drag-1.5s",
+      "durationMs": 2270,
+      "frameCount": 136,
+      "intervalCount": 135,
+      "avgFrameMs": 16.67,
+      "p95FrameMs": 16.7,
+      "maxFrameMs": 16.8,
+      "childListMutations": 303,
+      "networkRequests": 0,
+      "networkUrls": [],
+      "backgroundPollRequests": 0,
+      "backgroundPollUrls": [],
+      "pageErrorsDuring": 0
+    },
+    "wheel": {
+      "label": "wheel-90",
+      "durationMs": 3214,
+      "frameCount": 193,
+      "intervalCount": 192,
+      "avgFrameMs": 16.67,
+      "p95FrameMs": 16.8,
+      "maxFrameMs": 16.8,
+      "childListMutations": 233,
+      "networkRequests": 0,
+      "networkUrls": [],
+      "backgroundPollRequests": 1,
+      "backgroundPollUrls": [
+        "/api/market/quote?code=600519"
+      ],
+      "pageErrorsDuring": 0
+    },
+    "measuredAt": "2026-11-05T10:05:02.856Z"
+  }
+}

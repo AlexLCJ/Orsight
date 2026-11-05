@@ -95,12 +95,64 @@ async function checkLayout(base, width, height) {
     assert.ok(geometry.dock.bottom <= height + 1, 'composer must remain within the viewport');
     assert.ok(geometry.compose.width <= 754, 'composer must use the narrower shared content column');
     assert.ok(Math.abs(geometry.heading.left - geometry.compose.left) <= 2, 'welcome and composer must align');
-    if (width >= 1024 && height >= 468) {
-      assert.ok(geometry.lastPrompt.bottom <= geometry.feed.bottom + 1, 'laptop welcome examples must fit above the composer');
-    }
     await noOverflow(page);
+    const prompt = await page.evaluate(() => {
+      const buttons = [...document.querySelectorAll('.ag-prompt-list button')];
+      const questions = [...document.querySelectorAll('.ag-prompt-question')];
+      const feed = document.querySelector('#agFeed').getBoundingClientRect();
+      const dock = document.querySelector('.ag-compose-dock').getBoundingClientRect();
+      return {
+        count: questions.length,
+        questions: questions.map((node, index) => {
+          const rect = node.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          const button = buttons[index];
+          return { display: style.display, whiteSpace: style.whiteSpace, visibility: style.visibility,
+            height: rect.height, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth,
+            scrollHeight: node.scrollHeight, clientHeight: node.clientHeight,
+            text: node.textContent.trim(), expected: button ? (button.getAttribute('data-example') || '').trim() : '' };
+        }),
+        feed: { top: feed.top, bottom: feed.bottom }, dock: { top: dock.top, bottom: dock.bottom },
+      };
+    });
+    assert.equal(prompt.count, 3, 'three recommendation questions must be present');
+    prompt.questions.forEach((item, index) => {
+      assert.notEqual(item.display, 'none', 'recommendation question ' + index + ' must not be display:none');
+      assert.notEqual(item.visibility, 'hidden', 'recommendation question ' + index + ' must not be visibility:hidden');
+      assert.ok(item.height > 0, 'recommendation question ' + index + ' must have a positive height');
+      assert.equal(item.whiteSpace, 'normal', 'recommendation question ' + index + ' must wrap naturally');
+      assert.ok(item.scrollWidth <= item.clientWidth + 1, 'recommendation question ' + index + ' must not be horizontally clipped');
+      assert.ok(item.scrollHeight <= item.clientHeight + 1, 'recommendation question ' + index + ' must not be vertically clipped');
+      assert.equal(item.text, item.expected, 'recommendation question ' + index + ' must expose its full text');
+    });
     await page.locator('.ag-prompt-list button').last().scrollIntoViewIfNeeded();
     assert.equal(await page.locator('.ag-prompt-list button').last().isVisible(), true);
+    const lastPrompt = await page.evaluate(() => {
+      const rect = document.querySelector('.ag-prompt-list button:last-child').getBoundingClientRect();
+      const feed = document.querySelector('#agFeed').getBoundingClientRect();
+      const dock = document.querySelector('.ag-compose-dock').getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, feedTop: feed.top, feedBottom: feed.bottom, dockTop: dock.top };
+    });
+    assert.ok(lastPrompt.top >= lastPrompt.feedTop - 1, 'the last recommendation must scroll into the feed');
+    assert.ok(lastPrompt.bottom <= lastPrompt.feedBottom + 1, 'the last recommendation must be visible in the feed');
+    assert.ok(lastPrompt.bottom <= lastPrompt.dockTop + 1, 'the composer must not cover the last recommendation');
+    snapshot.readability = Object.assign({}, prompt, { lastPrompt: lastPrompt });
+    fs.writeFileSync(path.join(ARTIFACTS, 'layout-' + width + 'x' + height + '.json'), JSON.stringify(snapshot, null, 2));
+    if ((width === 390 && height === 600) || (width === 1440 && height === 960)) {
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+      await page.waitForTimeout(80);
+      const dark = await page.evaluate(() => {
+        const nodes = [...document.querySelectorAll('.ag-prompt-question')];
+        return { count: nodes.length, visible: nodes.every(node => {
+          const rect = node.getBoundingClientRect(); const style = getComputedStyle(node);
+          return style.display !== 'none' && style.visibility !== 'hidden' && rect.height > 0;
+        }) };
+      });
+      assert.equal(dark.count, 3, 'dark mode must keep all three recommendation questions');
+      assert.equal(dark.visible, true, 'dark mode must keep recommendation questions readable');
+      await page.screenshot({ path: path.join(ARTIFACTS, 'layout-dark-' + width + 'x' + height + '.png') });
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+    }
     await page.locator('#agQuestion').fill('LONG_DRAFT '.repeat(80));
     await page.waitForFunction(() => {
       const input = document.querySelector('#agQuestion'), dock = document.querySelector('.ag-compose-dock');
