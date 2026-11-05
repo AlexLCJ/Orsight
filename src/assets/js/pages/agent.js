@@ -4,11 +4,20 @@
   var TA = global.TA;
   var P = TA.pages = TA.pages || {};
 
-  var EXAMPLES = [
-    { icon: 'activity', title: '市场发生了什么', text: '今天半导体板块为什么下跌？有哪些支持和反对的解释？' },
-    { icon: 'fileText', title: '研究一家公司', text: '帮我研究宁德时代最近的财报和公告，列出主要风险。' },
-    { icon: 'sliders', title: '验证投资想法', text: '低估值、高 ROE 的选股方法过去有效吗？先形成规则再回测。' }
-  ];
+  function recommended(snapshot, sessions, batch) {
+    return TA.agentSuggestions.build({ snapshot: snapshot, records: records(), sessions: sessions,
+      watchlists: TA.store.get('watchlists', []), follows: TA.store.get('follows', {}), batch: batch });
+  }
+  function suggestionsHtml(pack) {
+    return '<div class="ag-prompt-head"><span class="ag-prompt-label">可以试着问</span>' +
+      '<button type="button" class="ag-prompt-refresh" data-suggestions-next aria-label="换一组推荐问题">换一组' + TA.icon('refresh', 'sm') + '</button></div>' +
+      '<p class="ag-prompt-context">' + TA.esc(pack.notice) + '</p><div class="ag-prompt-list" role="group" aria-label="推荐问题">' +
+      pack.items.map(function (suggestion) {
+        return '<button type="button" data-example="' + TA.esc(suggestion.text) + '" title="' + TA.esc(suggestion.text) + '"><span>' +
+          '<b>' + TA.esc(suggestion.title) + '</b><small class="ag-prompt-question">' + TA.esc(suggestion.text) + '</small>' +
+          '<small class="ag-prompt-reason">' + TA.esc(suggestion.reason) + '</small></span>' + TA.icon('chevronRight', 'sm') + '</button>';
+      }).join('') + '</div>';
+  }
   // 模型提供方预设：均按 OpenAI 兼容接口接入；地址可改，模型名以各平台控制台为准。
   var PROVIDER_PRESETS = [
     { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', example: 'deepseek-chat' },
@@ -157,12 +166,14 @@
     (Array.isArray(meta.toolsUsed) ? meta.toolsUsed : []).forEach(function (item) {
       if (!item || typeof item.name !== 'string') return;
       var stocks = Array.isArray(item.stocks) ? item.stocks.map(function (s) { return s && typeof s.name === 'string' ? s.name : ''; }).filter(Boolean) : [];
-      tags.push('工具 · ' + item.name + (item.status === 'ok' ? (stocks.length ? '（' + stocks.slice(0, 5).join('、') + '）' : '') : '（暂不可用，未附行情）'));
+      tags.push('工具 · ' + item.name + (item.status === 'ok' ? (stocks.length ? '（' + stocks.slice(0, 5).join('、') + '）' : '')
+        : '（' + (item.reason || (item.status === 'partial' ? '部分资料未取得' : '暂未取得数据')) + '）'));
     });
     if (typeof meta.contextRunId === 'string') tags.push('引用专家团报告');
     if (meta.contextRestored) tags.push('已从本机记录恢复上下文');
     if (meta.replayed) tags.push('同一消息的已保存结果，未重复调用模型');
-    return tags.length ? '<div class="ag-used">' + tags.map(function (tag) { return '<span>' + TA.esc(tag) + '</span>'; }).join('') + '</div>' : '';
+    return tags.length ? '<details class="ag-used"><summary>查看资料与方法' + TA.icon('chevronDown', 'sm') + '</summary><div>' +
+      tags.map(function (tag) { return '<span>' + TA.esc(tag) + '</span>'; }).join('') + '</div></details>' : '';
   }
   function reportHtml(report, meta) {
     if (!hasAnswer(report)) return '';
@@ -275,14 +286,11 @@
     if (message.kind === 'pending') return '<div class="ag-answer-title">请求已提交</div><p>服务已接收请求，等待研究任务返回。接入后可在这里显示步骤与证据。</p>';
     return '<div class="ag-answer-title">回复</div><p>' + TA.esc(message.text || '') + '</p>';
   }
-  function feedHtml(record, busy) {
+  function feedHtml(record, busy, progress, suggestions) {
     if (!record) return '<div class="ag-chat-welcome"><div class="ag-brand-eyebrow"><span class="orsight-symbol" aria-hidden="true"></span><span class="ag-brand-wordmark"><span>ORSIGHT</span><span>观序</span></span></div>' +
       '<h1>看见规律，判断有据。</h1>' +
       '<p>AI Research. Informed Decisions.<br><span>今天想研究什么？从一个问题开始，找到值得相信的证据。</span></p>' +
-      '<div class="ag-prompt-label">可以试着问</div><div class="ag-prompt-list">' + EXAMPLES.map(function (example) {
-        return '<button type="button" data-example="' + TA.esc(example.text) + '"><span>' +
-          '<b>' + example.title + '</b><small>' + TA.esc(example.text) + '</small></span>' + TA.icon('chevronRight', 'sm') + '</button>';
-      }).join('') + '</div></div>';
+      '<div class="ag-suggested" id="agSuggested">' + suggestionsHtml(suggestions || recommended(null, [], 0)) + '</div></div>';
     var messages = recordMessages(record).slice();
     if (busy && (!messages.length || messages[messages.length - 1].kind !== 'stream')) messages.push({ role: 'assistant', kind: 'loading' });
     var latestDrafts = latestDraftIndexes(messages);
@@ -291,7 +299,8 @@
         if (message.role === 'user') return '<div class="ag-turn ag-turn-user"><div class="ag-user-message">' + TA.esc(message.text) +
           '</div>' + chosenHtml(message.capabilities, message.harnessId, message.modelName, message.executorName, message.skillNames) + '</div>';
         return '<div class="ag-turn ag-turn-assistant"><span class="ag-agent-avatar">研</span><div class="ag-agent-message">' +
-          (message.kind === 'loading' ? '<div class="ag-loading"><i></i><i></i><i></i></div>' : assistantHtml(message, index, latestDrafts)) + '</div></div>';
+          (message.kind === 'loading' ? '<div class="ag-response-status" role="status"><span class="ag-status-dot" aria-hidden="true"></span><span id="agResponseStatus">' +
+            TA.esc(progress || '正在准备回答…') + '</span></div>' : assistantHtml(message, index, latestDrafts)) + '</div></div>';
       }).join('') + '</div>';
   }
   function modelMenuHtml(selectedModel, effort, options) {
@@ -321,6 +330,9 @@
         : { type: 'agent', id: 'default-assistant', name: '投研智能助手' });
     var initialModel = selected && selected.modelId || TA.store.get('agentDemoModel', '');
     var initialEffort = selected && selected.reasoningEffort || TA.store.get('agentDemoEffort', 'standard');
+    var suggestionSnapshot = TA.marketLive ? TA.marketLive.snapshot() : null;
+    var suggestionBatch = 0;
+    var suggestions = recommended(suggestionSnapshot, [], suggestionBatch);
     if (!Object.prototype.hasOwnProperty.call(EFFORT_LEVEL, initialEffort)) initialEffort = 'standard';
     var html = '<div class="ag-stage" id="agStage"><aside class="ag-history-rail" id="agHistoryRail" aria-label="对话历史">' +
       '<div class="ag-rail-head"><div><b>历史对话</b><span>问答同步保存在本机服务</span></div>' +
@@ -336,7 +348,7 @@
       '<div class="ag-chat-head-actions"><a class="ag-ai-config-link ag-market-shortcut" href="#/agent/market?tab=teams" aria-label="能力市场">' + TA.icon('grid', 'sm') + '<span>能力市场</span></a>' +
       '<a class="ag-ai-config-link" href="#/agent/config" aria-label="AI 配置" title="配置模型 API">' + TA.icon('settings', 'sm') + '<span>AI 配置</span></a>' +
       '<button type="button" class="ag-new-chat" id="agHeaderNew">' + TA.icon('plus', 'sm') + '新对话</button></div></header>' +
-      '<div class="ag-chat-feed" id="agFeed" aria-live="polite">' + feedHtml(selected, false) + '</div>' +
+      '<div class="ag-chat-feed" id="agFeed" aria-live="polite">' + feedHtml(selected, false, '', suggestions) + '</div>' +
       '<div class="ag-compose-dock"><div class="ag-compose">' +
       '<label class="ag-compose-label" for="agQuestion">输入你的投研问题</label><textarea id="agQuestion" rows="1" maxlength="1000" placeholder="向投研助手提问，或描述你的投资想法…">' + TA.esc(preset) + '</textarea>' +
       '<div class="ag-submit-notice" id="agSubmitNotice" role="alert" hidden></div>' +
@@ -369,11 +381,36 @@
       var modelOptions = [];
       var effort = initialEffort;
       var busy = false;
+      var responseStatus = '';
       var modelLoadError = null;
       var activeSkills = [];
       var skillRequest = 0;
       var skillModes = {};
       var serverSessions = [];
+      function updateSuggestions(force) {
+        if (!isActive() || selected || params.run || params.draft) return;
+        var node = root.querySelector('#agSuggested');
+        var focused = node && node.contains && global.document && node.contains(global.document.activeElement);
+        if (focused && !force) return;
+        suggestions = recommended(suggestionSnapshot, serverSessions, suggestionBatch);
+        if (node) {
+          node.innerHTML = suggestionsHtml(suggestions);
+          if (force && node.querySelector) node.querySelector('[data-suggestions-next]').focus();
+        }
+      }
+      function refreshSuggestionMarket() {
+        if (!isActive() || selected || params.run || params.draft || !TA.marketLive) return;
+        var request = global.document && global.document.hidden ? Promise.resolve() : TA.marketLive.ensure().then(function (snapshot) {
+          suggestionSnapshot = snapshot;
+          updateSuggestions();
+        }).catch(function () {
+          if (suggestionSnapshot) suggestionSnapshot = Object.assign({}, suggestionSnapshot, { stale: true });
+          updateSuggestions();
+        });
+        request.finally(function () {
+          if (isActive() && !selected) setTimeout(refreshSuggestionMarket, 180000);
+        });
+      }
       var followRun = null;
       var followBacktest = null;
       var historyMedia = global.matchMedia('(max-width: 960px)');
@@ -479,10 +516,31 @@
           return { close: true };
         });
       }
+      var overviewRequests = {};
+      function hydrateOverviews() {
+        if (!selected || !isActive()) return;
+        recordMessages(selected).forEach(function (message) {
+          var run = message && message.kind === 'research' ? message.run : null;
+          if (!run || typeof run.id !== 'string' || run.overview || overviewRequests[run.id] ||
+              !TA.agentResearch.isTerminal(run)) return;
+          overviewRequests[run.id] = true;
+          TA.services.call('research.run.get', { id: run.id }).then(function (data) {
+            if (!isActive() || !data || !data.run || !data.run.overview || !selected) return;
+            var current = recordMessages(selected).filter(function (item) {
+              return item && item.kind === 'research' && item.run && item.run.id === run.id;
+            })[0];
+            if (!current) return;
+            current.run = data.run;
+            saveRecord(selected);
+            renderFeed();
+          }).catch(function () {});
+        });
+      }
       function renderFeed() {
         var follow = !feed.clientHeight || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 100;
-        feed.innerHTML = feedHtml(selected, busy);
+        feed.innerHTML = feedHtml(selected, busy, responseStatus, suggestions);
         requestAnimationFrame(function () { if (isActive() && follow) feed.scrollTop = feed.scrollHeight; });
+        hydrateOverviews();
       }
       function renderHarness() {
         var team = TA.agentResearch.isTeam(executor);
@@ -490,10 +548,11 @@
         var picked = !deep && !team ? chosenSkills() : [];
         var data = picked.some(function (skill) { return skill.kind === 'data'; });
         var methods = picked.filter(function (skill) { return skill.kind === 'method'; });
-        root.querySelector('#agModeName').textContent = team ? '专家团' : '普通问答';
+        root.querySelector('#agModeName').textContent = team ? executor.name : '普通问答';
+        modeButton.title = team ? executor.name + ' · 切换对话方式' : '切换对话方式';
         modeButton.classList.toggle('active', team);
         input.placeholder = team ? '输入公司名称或股票代码…' : '向投研助手提问，或描述你的投资想法…';
-        root.querySelector('#agHarnessLabel').textContent = team ? '完整投研专家团 · TradingAgents 四团队'
+        root.querySelector('#agHarnessLabel').textContent = team ? executor.name
           : (deep ? executor.name + ' · 待接入' : (followBacktest ? '追问真实回测结果 · ' + followBacktest.id
             : (followRun ? '追问专家团报告' : (data ? '基础问答 · 先查 NeoData 金融数据' : '基础问答 · 模型回答'))) +
             (methods.length ? ' · 方法：' + methods.map(function (m) { return m.name; }).join('、') : ''));
@@ -876,6 +935,7 @@
         saveRecord(record);
         renderHistory();
         busy = true;
+        responseStatus = '正在准备回答…';
         renderComposer(); resizeInput(); renderFeed(); closeMenus();
         // 后端接入点：服务端校验模型与能力 ID；API 密钥只保存在服务端。同一 clientMessageId 不会重复执行。
         var payload = {
@@ -916,7 +976,12 @@
           if (keep) partial.kind = 'partial';
           else record.messages = record.messages.filter(function (item) { return item !== partial; });
         }
-        TA.services.call('agent.message.send', payload, { onDelta: onDelta }).then(function (result) {
+        TA.services.call('agent.message.send', payload, { onDelta: onDelta, onStatus: function (status) {
+          if (finished || !isActive() || !selected || selected.id !== record.id || !status || typeof status.label !== 'string') return;
+          responseStatus = status.label;
+          var node = feed.querySelector('#agResponseStatus');
+          if (node) node.textContent = responseStatus;
+        } }).then(function (result) {
           if (result && result.sessionId) record.sessionId = result.sessionId;
           if (record.fromStrategyDraft) record.fromStrategyDraft = false;
           if (result && result.strategyDraft && result.strategyDraft.draftId) {
@@ -1002,7 +1067,7 @@
       });
       modeButton.addEventListener('click', function (event) {
         event.stopPropagation(); var opening = toolsMenu.hidden; closeMenus();
-        if (opening) { picker.open(TA.agentResearch.isTeam(executor) ? 'agents' : 'teams'); modeButton.setAttribute('aria-expanded', 'true'); }
+        if (opening) { picker.open('teams'); modeButton.setAttribute('aria-expanded', 'true'); }
       });
       modelButton.addEventListener('click', function (event) {
         event.stopPropagation(); var opening = modelMenu.hidden; closeMenus();
@@ -1095,8 +1160,17 @@
         modelMenu.innerHTML = modelMenuHtml(modelId, effort, modelOptions);
       });
       TA.on(stage, 'click', '[data-example]', function (event, button) {
-        input.value = button.getAttribute('data-example'); TA.agentContext.saveDraft(composerParams, input.value); resizeInput(); input.focus();
+        if (busy) return;
+        var question = button.getAttribute('data-example');
+        var draft = input.value, record = selected;
+        var confirm = draft.trim() && draft !== question ? TA.ui.confirm({ title: '替换当前草稿？',
+          message: '输入框中已有未发送的内容。选择这个问题会替换草稿。', okText: '使用推荐问题' }) : Promise.resolve(true);
+        confirm.then(function (ok) {
+          if (!ok || !isActive() || busy || selected !== record || input.value !== draft) return;
+          input.value = question; TA.agentContext.saveDraft(composerParams, input.value); resizeInput(); input.focus();
+        });
       });
+      TA.on(stage, 'click', '[data-suggestions-next]', function () { suggestionBatch += 1; updateSuggestions(true); });
       historySearch.addEventListener('input', renderHistory);
       historyToggle.addEventListener('click', function () {
         setHistoryOpen(isNarrow() ? !stage.classList.contains('ag-history-open') : stage.classList.contains('ag-history-collapsed'));
@@ -1159,10 +1233,12 @@
         if (!isActive()) return;
         serverSessions = Array.isArray(list) ? list : [];
         renderHistory();
+        updateSuggestions();
       }).catch(function () {});
       if (!selected && typeof params.run === 'string' && /^srv-[\w-]{1,64}$/.test(params.run)) loadServerRecord(params.run.slice(4));
       if (!selected && typeof params.draft === 'string' && /^sd_[0-9a-f]{12}$/.test(params.draft)) loadDraftRecord(params.draft);
-      renderComposer(); resizeInput(); pollResearch(); pollDrafts();
+      renderComposer(); resizeInput(); hydrateOverviews(); pollResearch(); pollDrafts();
+      updateSuggestions(); refreshSuggestionMarket();
     } };
   };
 

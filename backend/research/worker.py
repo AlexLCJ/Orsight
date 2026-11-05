@@ -131,7 +131,7 @@ def make_usage_handler(base_handler, limit, secret, token_limit=0):
 
 
 GAP_PATTERN = re.compile(r"no data|not found|not available|unavailable|error|failed|exception|"
-                         r"暂无|没有(?:找到|数据|返回)|未找到|失败|无法|不可用|无数据", re.I)
+                         r"NO_DISCLOSURE|NO_DATA_AVAILABLE|暂无|没有(?:找到|数据|返回)|未找到|失败|无法|不可用|无数据", re.I)
 
 
 def make_trace_handler(base_handler, secret):
@@ -270,12 +270,20 @@ def run(job):
     from tradingagents.graph.trading_graph import TradingAgentsGraph, _validate_trade_date
     from tradingagents.llm_clients.api_key_env import get_api_key_env
 
-    from backend.data import cn_market
+    from backend.data import cn_market, cn_research
 
     provider, config = build_config(job, workdir, build_default_config())
     trade_date = _validate_trade_date(job["tradeDate"])
     for category in cn_market.install(trade_date, bool(job.get("useNeodata"))):
         config["data_vendors"][category] = "neodata," + config["data_vendors"][category]
+    # A-share research must not fall through to SEC EDGAR/Yahoo/FRED for the
+    # company and macro tools. Install the China public-data vendor only on the
+    # A-share path; non-A-share runs keep their existing vendor chains.
+    if cn_market.a_share(job["ticker"]):
+        for category in cn_research.install():
+            existing = config["data_vendors"].get(category, "default")
+            config["data_vendors"][category] = ("neodata,cn_eastmoney" if existing.startswith("neodata,")
+                                                else "cn_eastmoney")
     key_env = get_api_key_env(provider)
     if key_env and secret:
         os.environ[key_env] = secret

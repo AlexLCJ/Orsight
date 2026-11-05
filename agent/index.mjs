@@ -1031,6 +1031,17 @@ async function main() {
   if (process.platform === "win32") {
     process.on("SIGBREAK", () => shutdown("SIGBREAK"));
   }
+  // 托管模式（启动器设置 TA_AGENT_PARENT_STDIN=1 并接通 stdin 管道）：父进程一旦结束
+  // （Ctrl+C 清理、关闭终端、崩溃或被强杀），stdin 写端随之关闭并收到 EOF，本进程随即
+  // 退出，不会成为占着端口却无人管理的孤儿。独立启动 `node agent/index.mjs` 时不设该
+  // 变量，不读取也不依赖 stdin，行为与之前一致。
+  if (process.env.TA_AGENT_PARENT_STDIN === "1") {
+    const parentGone = () => shutdown("launcher exit");
+    process.stdin.on("end", parentGone);
+    process.stdin.on("close", parentGone);
+    process.stdin.on("error", parentGone);
+    process.stdin.resume();
+  }
 }
 
 const invokedScript = process.argv[1] ? path.resolve(process.argv[1]) : "";

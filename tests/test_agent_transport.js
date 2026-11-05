@@ -33,6 +33,19 @@ test('a truncated stream fails instead of treating partial text as a complete an
   } }) }));
   await assert.rejects(api.call('agent.message.send', {}, { onDelta() {} }), error => error.code === 'AGENT_BAD_RESPONSE');
 });
+
+test('data progress arrives independently of answer text and still completes the response', async () => {
+  const updates=[], deltas=[];
+  const api=services(async()=>({ok:true,headers:{get:()=> 'application/x-ndjson'},body:new ReadableStream({start(c){
+    c.enqueue(Buffer.from('{"type":"status","phase":"retrieving","label":"正在查找财报与公告"}\n'));
+    c.enqueue(Buffer.from('{"type":"delta","text":"回答正文"}\n'));
+    c.enqueue(Buffer.from('{"type":"result","data":{"status":"complete"}}\n')); c.close();
+  }})}));
+  const result=await api.call('agent.message.send',{}, {onDelta:t=>deltas.push(t),onStatus:s=>updates.push(s)});
+  assert.equal(result.status,'complete');
+  assert.deepEqual(deltas,['回答正文']);
+  assert.equal(updates[0].label,'正在查找财报与公告');
+});
 test('terminal stream errors and legacy JSON responses use the existing error/result contract', async () => {
   const api = services(async () => ({ ok:true, headers:{ get:()=> 'application/x-ndjson' }, body:new ReadableStream({ start(c) {
     c.enqueue(Buffer.from('{"type":"error","status":502,"data":{"code":"PROVIDER_UNAVAILABLE","message":"safe"}}\n')); c.close();

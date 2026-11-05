@@ -78,6 +78,7 @@ class ManagedProcess:
             if self.process and self.process.poll() is None:
                 self.process.kill()
                 self.process.wait()
+            self._close_stdin()
             if self.job:
                 self.job.close()
             raise
@@ -102,11 +103,16 @@ class ManagedProcess:
                         self.process.terminate()
             else:
                 self._signal_group(signal.SIGTERM)
+            # Closing the parent end of a managed stdin pipe also tells the child that
+            # the launcher is going away (EOF), so it can exit even if the signal is
+            # delayed or ignored.
+            self._close_stdin()
             try:
                 self.process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 pass
         finally:
+            self._close_stdin()
             if self.job:
                 self.job.close()
             elif os.name != "nt":
@@ -114,6 +120,13 @@ class ManagedProcess:
             if self.process.poll() is None:
                 self.process.kill()
             self.process.wait()
+
+    def _close_stdin(self):
+        if self.process and self.process.stdin is not None:
+            try:
+                self.process.stdin.close()
+            except OSError:
+                pass
 
     def _signal_group(self, sig):
         try:

@@ -20,6 +20,7 @@ import time
 
 from backend import paths
 from backend.paths import ROOT
+from backend.research import overview
 from backend.runtime.process import ManagedProcess
 
 
@@ -326,6 +327,10 @@ class RunManager:
                 run["missingRoles"] = [r for r in event.get("missingRoles") or [] if r in ROLES]
                 run["dataSources"] = [clean(item, 120) for item in (event.get("dataSources") or [])[:30]
                                       if isinstance(item, str)]
+                built = overview.build(run)
+                if built:
+                    built["historicalFallback"] = False
+                    run["overview"] = built
             elif kind == "error":
                 code = event.get("code") if isinstance(event.get("code"), str) else "RUN_FAILED"
                 run["error"] = {"code": re.sub(r"[^A-Z_]", "", code)[:40] or "RUN_FAILED",
@@ -350,8 +355,13 @@ class RunManager:
 
 
 def public_run(run):
-    """Strip internal-only fields before a run reaches the browser."""
-    return {k: v for k, v in run.items() if k not in ("errorDetail", "cancelRequested", "timeoutRequested", "finalSeen")}
+    """Strip internal-only fields and add a derived overview when old runs lack one."""
+    public = {k: v for k, v in run.items() if k not in ("errorDetail", "cancelRequested", "timeoutRequested", "finalSeen")}
+    if isinstance(run, dict):
+        derived = overview.ensure(run)
+        if derived:
+            public["overview"] = derived
+    return public
 
 
 class _Child:

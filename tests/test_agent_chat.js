@@ -108,6 +108,11 @@ function harness(options = {}) {
     assert.equal(name, 'agent.message.send');
     return new Promise((resolve, reject) => requests.push({ payload, options: streamOptions, resolve, reject }));
   }};
+  if (options.snapshot || options.deferSnapshot) TA.marketLive = {
+    snapshot: () => options.snapshot || null,
+    ensure: () => options.deferSnapshot || Promise.resolve(options.snapshot)
+  };
+  vm.runInContext(read('src/assets/js/core/agent-suggestions.js'), context);
   vm.runInContext(read('src/assets/js/core/agent-picker.js'), context);
   vm.runInContext(read('src/assets/js/pages/agent-research.js'), context);
   vm.runInContext(read('src/assets/js/pages/strategy-draft.js'), context);
@@ -153,6 +158,44 @@ function answer(detail, sources = [{ title: 'Mock model', type: 'model' }]) {
   return { status: 'complete', sessionId: 'review-session',
     report: { summary: 'SUMMARY_ONLY', detail, sources } };
 }
+
+test('welcome recommendations use market breadth, saved watchlists and history without a model call', async () => {
+  const app = harness({ snapshot: { source:'腾讯财经',retrievedAt:new Date().toISOString(),
+    indices:[{name:'上证指数',pct:2}],summary:{up:4667,down:779,flat:132},
+    stocks:[{code:'600519',name:'贵州茅台',pct:-2},{code:'300750',name:'宁德时代',pct:4}] },
+    stored:{watchlists:[{items:['600519']}]},
+    sessions:[{sessionId:'old',title:'宁德时代财报',updatedAt:new Date().toISOString()}] });
+  const view=app.mount(); await flush();
+  const html=view.nodes['#agSuggested'].innerHTML;
+  assert.match(html,/4667/); assert.match(html,/贵州茅台/); assert.match(html,/宁德时代/);
+  assert.doesNotMatch(html,/半导体板块为什么下跌/);
+  assert.equal(app.requests.length,0);
+  view.nodes['#agQuestion'].value='KEEP_DRAFT';
+  view.root.delegated['[data-suggestions-next]']();
+  assert.equal(view.nodes['#agQuestion'].value,'KEEP_DRAFT');
+  assert.notEqual(view.nodes['#agSuggested'].innerHTML,html);
+});
+
+test('a recommended question only fills the composer and replacing a draft requires confirmation',async()=>{
+  const app=harness({confirm:false});const view=app.mount();await flush();
+  const button={getAttribute:()=> '建议问题'};
+  view.root.delegated['[data-example]']({},button);await flush();
+  assert.equal(view.nodes['#agQuestion'].value,'建议问题');
+  view.nodes['#agQuestion'].value='我的草稿';
+  view.root.delegated['[data-example]']({},button);await flush();
+  assert.equal(app.confirms.length,1);
+  assert.equal(view.nodes['#agQuestion'].value,'我的草稿');
+  assert.equal(app.requests.length,0);
+});
+
+test('a late market response never replaces a conversation that has already started',async()=>{
+  let resolve;const app=harness({deferSnapshot:new Promise(r=>resolve=r)});
+  const view=app.mount();await flush(); view.send('已经发送的问题');
+  const before=view.feed();
+  resolve({source:'腾讯财经',retrievedAt:new Date().toISOString(),indices:[],stocks:[],summary:{up:4000,down:500}});
+  await flush(); assert.equal(view.feed(),before); assert.equal(app.requests.length,1);
+  app.requests[0].resolve(answer('完成'));await flush();
+});
 
 test('full answers stay readable while the composer omits permanent footer copy', async () => {
   const app = harness();
@@ -557,7 +600,11 @@ test('inline executor selection stays on the page, preserves the draft and waits
   let navigations = 0; app.TA.router.go = () => navigations++;
   view.nodes['#agQuestion'].value = 'UNSENT_TICKER';
   await view.pick('teams', 'full-research');
-  assert.equal(view.nodes['#agModeName'].textContent, '专家团');
+  assert.equal(view.nodes['#agModeName'].textContent, '完整投研专家团');
+  assert.equal(view.nodes['#agToolsMenu'].hidden, true);
+  view.nodes['#agHarness'].fire('click', { stopPropagation() {} });
+  assert.match(view.nodes['#agToolsMenu'].innerHTML, /id="agPicker-teams"/);
+  assert.doesNotMatch(view.nodes['#agToolsMenu'].innerHTML, /id="agPicker-agents"/);
   assert.equal(view.nodes['#agQuestion'].value, 'UNSENT_TICKER');
   assert.ok(!view.page.html.includes('agTradeDate'));
   assert.equal(navigations, 0);
@@ -573,7 +620,7 @@ test('switching an existing conversation inline confirms and preserves the old c
     view.nodes['#agQuestion'].value = 'KEEP_MY_DRAFT';
     await view.pick('teams', 'full-research');
     assert.equal(app.confirms.length, 1);
-    assert.equal(view.nodes['#agModeName'].textContent, accepted ? '专家团' : '普通问答');
+    assert.equal(view.nodes['#agModeName'].textContent, accepted ? '完整投研专家团' : '普通问答');
     assert.equal(view.nodes['#agQuestion'].value, 'KEEP_MY_DRAFT');
     assert.equal(app.stored.agentResearchRuns[0].id, 'old-chat');
     assert.equal(app.requests.length + app.research.length, 0);
@@ -785,7 +832,7 @@ test('a finished expert-team report can be followed up by the default assistant 
   view.root.delegated['[data-followup-run]']({}, { getAttribute: name => name === 'data-followup-run' ? 'run-0123456789abcdef' : '600519.SS' });
   assert.ok(view.nodes['#agToolsMenu'].innerHTML.includes('引用报告 · 600519.SS'));
   view.send('为什么给持有？');
-  assert.equal(app.research.length, 0, 'a follow-up never starts a new run');
+  assert.equal(app.research.filter(item => item.name === 'research.run.create').length, 0, 'a follow-up never starts a new run');
   assert.equal(app.requests[0].payload.contextRunId, 'run-0123456789abcdef');
   assert.equal(app.requests[0].payload.executorId, 'default-assistant');
   view.root.delegated['[data-clear-followup]']();
@@ -1144,4 +1191,64 @@ test('the draft card selects and confirms the 沪深300 index benchmark', async 
   assert.equal(app.confirms.length, 1);
   assert.match(app.confirms[0].message, /指数基准 沪深300/);
   assert.equal(app.draftCalls[0].payload.params.benchmark, 'csi300');
+});
+
+test('research cards show a default-open overview before member reports, including data limits', () => {
+  const app = harness();
+  const overview = {
+    ratingLabel: '减持', limited: true, historicalFallback: true,
+    conclusion: '先压缩敞口，不追高。',
+    keyEvidence: ['结构仍在 10EMA 上方。', '赔率账不占优。'],
+    risks: ['14 处资料缺口；缺失资料不能解读为没有风险。'],
+    coverage: '本次有 14 处资料缺口，结论只能作为受限判断。',
+    watch: ['跌破 617.03 再评估。', '财报后观察。'],
+    notice: '由最终经理判断与已保存报告提炼；未新增事实或模型调用。'
+  };
+  const run = teamRun('complete', 12, {
+    rating: 'Underweight', decision: '**Rating**: Underweight\n\n经理原始判断，不改变原文。',
+    overview, dataGaps: [{ tool: 'get_news', reason: '返回为空' }]
+  });
+  const html = app.TA.agentResearch.cardHtml(run);
+  assert.match(html, /class="ar-overview limited"/);
+  assert.match(html, /研究总览/);
+  assert.match(html, /最终评级：减持/);
+  assert.match(html, /先压缩敞口，不追高/);
+  assert.match(html, /关键依据/);
+  assert.match(html, /资料完整性与结论边界/);
+  assert.match(html, /历史报告缺少结构化总览/);
+  assert.match(html, /查看经理原始判断（未改写）/);
+  assert.match(html, /经理原始判断，不改变原文/);
+  assert.ok(html.indexOf('class="ar-overview') < html.indexOf('ar-team'),
+    'overview must precede member reports');
+});
+
+test('a stored historical run without overview fetches it on refresh', async () => {
+  const oldRun = teamRun('complete', 12, { rating: 'Underweight', decision: 'MANAGER_RAW' });
+  const record = { id: 'old-research', question: '旧专家团报告', executor: { type: 'team', id: 'full-research', name: '完整投研专家团' },
+    createdAt: 'now', status: 'complete', messages: [{ role: 'user', text: '688836' }, { role: 'assistant', kind: 'research', run: oldRun }] };
+  const app = harness({ stored: { agentResearchRuns: [record] } });
+  const view = app.mount({ run: 'old-research' });
+  await flush();
+  const request = app.research.filter(item => item.name === 'research.run.get')[0];
+  assert.ok(request, 'the old card must request its saved run');
+  request.resolve({ run: Object.assign({}, oldRun, {
+    overview: { ratingLabel: '减持', limited: true, conclusion: '历史总览已恢复。', keyEvidence: ['依据'], risks: ['风险'],
+      coverage: '资料受限', watch: ['观察'], historicalFallback: true }
+  }) });
+  await flush();
+  assert.match(view.feed(), /历史总览已恢复/);
+  assert.match(view.feed(), /研究受限/);
+});
+
+test('a complete research card without detected gaps does not show the limited badge', () => {
+  const app = harness();
+  const run = teamRun('complete', 12, { rating: 'Overweight', decision: '**Rating**: Overweight\n\n经理结论。',
+    overview: { ratingLabel: '增持', limited: false, conclusion: '结论。', keyEvidence: ['依据'],
+      risks: ['风险'], coverage: '未识别到资料缺口，仍受公开数据覆盖限制。', watch: ['观察'],
+      notice: '由最终经理判断提炼；未新增事实。' } });
+  const html = app.TA.agentResearch.cardHtml(run);
+  assert.match(html, /class="ar-overview"/);
+  assert.doesNotMatch(html, /class="ar-overview limited"/);
+  assert.doesNotMatch(html, /研究受限/);
+  assert.match(html, /未识别到资料缺口/);
 });

@@ -83,11 +83,10 @@
   R.add('/trade/records', h(P.tradeRecords), { module: 'tracking', nav: 'tradeRecords', title: '交易记录' });
   R.add('/trade/analysis', h(P.tradeAnalysis), { module: 'tracking', nav: 'tradeAnalysis', title: '盈亏分析' });
 
-  /* ---------------- 研究 ---------------- */
-  R.add('/research', h(P.researchReports), { module: 'research', nav: 'researchReports', title: '研报中心' });
-  R.add('/research/news', h(P.researchNews), { module: 'research', nav: 'researchNews', title: '新闻舆情' });
-  R.add('/research/qa', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
-  R.add('/research/follows', h(P.researchFollow), { module: 'research', nav: 'researchFollow', title: '我的关注' });
+  /* ---------------- 研究（已移除） ---------------- */
+  // 独立「研究」模块已移除：研报中心/新闻舆情/我的关注不再有页面，旧收藏统一回到投研智能助手。
+  R.add('/research', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
+  R.add('/research/:page', redirect('/agent'), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
 
   /* ---------------- 系统 ---------------- */
   R.add('/settings', h(P.settings), { nav: 'settings', title: '设置' });
