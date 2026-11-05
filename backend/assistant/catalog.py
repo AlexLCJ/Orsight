@@ -278,9 +278,11 @@ def _public_entry(kind, entry, configured, runtime_ready, skills_ready=None, res
     elif kind == "mcp":
         reason = "尚未连接；不会读取或发送真实邮件。"
     elif kind == "tools" and entry.get("implemented"):
-        item["permissions"] = ["只读本机行情缓存（腾讯财经公开行情）", "不下单、不访问账户", "不读写其他文件"]
-        status, reason = ("available", "已启用；默认助手回答涉及 A 股个股的问题时自动附上行情快照。") if enabled \
-            else ("disabled", "已停用；默认助手不会附带行情快照。")
+        disclosure = entry["id"] in ("company-facts", "search-documents")
+        item["permissions"] = ["只读东方财富公司公开财务/公告资讯" if disclosure else "只读本机行情缓存（腾讯财经公开行情）",
+                               "不下单、不访问账户", "不读取凭证或其他文件"]
+        reason = "已启用；普通问答涉及相关 A 股公司时自动检索，返回来源、时间及资料缺口。" if disclosure else "已启用；默认助手回答涉及 A 股个股的问题时自动附上行情快照。"
+        status, reason = ("available", reason) if enabled else ("disabled", "已停用；新问题不会使用该数据工具。")
     item.update(status=status, statusLabel=STATUSES[status], statusReason=reason,
                 available=status == "available", selectable=status == "available")
     if kind == "agents":

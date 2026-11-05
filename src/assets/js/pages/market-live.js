@@ -5,7 +5,6 @@
   var state = { snapshot: null, error: '', promise: null, pollPromise: null, loadedAt: 0 };
   var ranks = { kind: 'up', expanded: false };
   var dashboardView = { query: '', tableState: null };
-  var stockChartView = null;
   var AUTO_CHECK_MS = 60000;
 
   TA.services.configure({ mode: 'http', apiBase: '/api' });
@@ -13,7 +12,9 @@
     return context.http('market/snapshot', { timeout: 60000 });
   });
   TA.services.register('market.kline', function (p, context) {
-    return context.http('market/kline?code=' + encodeURIComponent(p.code) + '&period=' + encodeURIComponent(p.period));
+    var url = 'market/kline?code=' + encodeURIComponent(p.code) + '&period=' + encodeURIComponent(p.period);
+    if (p && p.freq) url += '&freq=' + encodeURIComponent(p.freq);
+    return context.http(url);
   });
 
   function ensure(force) {
@@ -189,6 +190,41 @@
     root.querySelector('#liveRankMore').textContent = ranks.expanded ? '收起榜单 ↑' : '查看前十 ↓';
   }
 
+  function bindBreadthLabels(root) {
+    var track = root.querySelector('.live-breadth-track');
+    var foot = root.querySelector('.live-breadth-foot');
+    var labels = foot.querySelectorAll('span');
+    var leaders = foot.querySelectorAll('i');
+    var observer;
+    function layout() {
+      if (!track.isConnected) { if (observer) observer.disconnect(); return; }
+      var bounds = track.getBoundingClientRect();
+      var lanes = [], height = 0;
+      // Anchor to the rendered segment, including fractional pixels and responsive widths.
+      Array.from(track.children).forEach(function (segment, index) {
+        var rect = segment.getBoundingClientRect();
+        var label = labels[index], leader = leaders[index];
+        label.hidden = leader.hidden = rect.width === 0;
+        if (label.hidden) return;
+        var anchor = rect.left + rect.width / 2 - bounds.left;
+        var width = label.getBoundingClientRect().width;
+        var left = Math.max(0, Math.min(anchor - width / 2, bounds.width - width));
+        var lane = 0;
+        while (lanes[lane] !== undefined && left < lanes[lane] + 8) lane++;
+        lanes[lane] = left + width;
+        label.style.left = left + 'px';
+        label.style.top = (8 + lane * 24) + 'px';
+        leader.style.left = anchor + 'px';
+        leader.style.height = (6 + lane * 24) + 'px';
+        height = Math.max(height, 8 + lane * 24 + label.offsetHeight);
+      });
+      foot.style.height = height + 'px';
+    }
+    layout();
+    observer = new ResizeObserver(layout);
+    observer.observe(track);
+  }
+
   P.dashboard = function () {
     var snapshot = state.snapshot;
     if (!snapshot) return state.error ? unavailablePage('行情看板') : loadingPage('行情看板', TA.router.routePath());
@@ -229,7 +265,7 @@
       '<i class="live-up" style="width:' + (summary.up / snapshot.quotedStocks * 100 || 0) + '%"></i>' +
       '<i class="live-flat" style="width:' + (summary.flat / snapshot.quotedStocks * 100 || 0) + '%"></i>' +
       '<i class="live-down" style="width:' + (summary.down / snapshot.quotedStocks * 100 || 0) + '%"></i></div>' +
-      '<div class="live-breadth-foot"><span>上涨</span><span>平盘</span><span>下跌</span></div></section>' +
+      '<div class="live-breadth-foot" aria-hidden="true"><i></i><i></i><i></i><span>上涨</span><span>平盘</span><span>下跌</span></div></section>' +
       '<section class="live-panel live-exchange-panel" aria-labelledby="liveExchangeTitle">' +
       '<div class="live-panel-heading"><div><span class="live-eyebrow">COVERAGE / 02</span><h2 id="liveExchangeTitle">交易所覆盖</h2></div>' +
       '<span class="live-panel-caption">沪 · 深 · 京</span></div><div class="live-exchange-grid">' +
@@ -253,6 +289,7 @@
       '<div class="tb-right"><input class="input" id="liveSearch" placeholder="搜索代码或名称" aria-label="搜索 A 股"></div></div>' +
       '<div id="liveUniverse"></div></section>';
     return { html: html, mount: function (root) {
+      bindBreadthLabels(root);
       bindStockRows(root);
       renderRank(root, snapshot);
       root.querySelector('#liveSearch').value = dashboardView.query;
@@ -353,111 +390,6 @@
     } };
   };
 
-  P.stock = function (params) {
-    var code = params.code;
-    var savedChart = stockChartView && stockChartView.code === code ? stockChartView : null;
-    var snapshot = state.snapshot;
-    if (!snapshot) return state.error ? unavailablePage('个股详情') : loadingPage('个股详情', '/stock/' + code);
-    var stock = stockOf(code);
-    if (!stock) return { html: '<div class="notice danger">行情源中未找到 ' + TA.esc(code) + '。可在行情看板搜索沪深京 A 股。</div>' };
-    var pct = stock.pct;
-    var html = '<div class="crumbs"><a href="#/market/dashboard">行情</a><span class="sep">/</span>' + TA.esc(stock.name) + '</div>' +
-      '<div class="page-head"><div class="ph-left"><div class="page-title">' + TA.esc(stock.name) + ' <span class="text-sm muted">' + stock.code + ' · ' + stock.exchange + '</span></div>' +
-      '<div class="page-sub">' + timeLabel(snapshot) + '</div></div><div class="page-actions"><button class="btn btn-default" id="liveAddWatch">加入自选</button></div></div>' +
-      '<div class="row gap16 mb16"><span class="' + (pct === null ? '' : fmt.dir(pct)) + '" style="font-size:34px;font-weight:700">' + price(stock.price) + '</span>' +
-      '<span class="' + (pct === null ? '' : fmt.dir(pct)) + '">' + percent(pct) + ' · ' + price(stock.change) + '</span>' +
-      '<span class="muted">' + stock.quoteStatus + '</span></div>' +
-      '<div class="quote-grid mb16">' + [
-        ['今开', price(stock.open)], ['最高', price(stock.high)], ['最低', price(stock.low)],
-        ['昨收', price(stock.prev)], ['成交额', money(stock.amount)], ['成交量', stock.volumeHands === null ? '—' : fmt.num(stock.volumeHands) + ' 手'],
-        ['换手率', stock.turnover === null ? '—' : stock.turnover + '%'], ['总市值', money(stock.mktcap)],
-        ['动态 PE / PB', price(stock.pe) + ' / ' + price(stock.pb)]
-      ].map(function (x) { return '<div class="q"><div class="k">' + x[0] + '</div><div class="v">' + x[1] + '</div></div>'; }).join('') + '</div>' +
-      '<div class="card"><div class="card-head"><div class="chart-toolbar" style="margin:0"><div class="segmented" id="livePeriods">' +
-      [['day', '日'], ['week', '周'], ['month', '月'], ['minute', '分钟']].map(function (x) {
-        return '<button data-period="' + x[0] + '" class="' + (x[0] === (savedChart ? savedChart.period : 'day') ? 'active' : '') + '">' + x[1] + '</button>';
-      }).join('') + '</div><span class="spacer"></span>' +
-      '<button class="btn btn-default btn-sm" id="liveZoomOut" aria-label="缩小 K 线">−</button>' +
-      '<button class="btn btn-default btn-sm" id="liveZoomIn" aria-label="放大 K 线">+</button>' +
-      '<button class="btn btn-ghost btn-sm" id="liveKReset">重置</button></div></div>' +
-      '<div class="card-body"><div class="text-xs muted mb8" id="liveKMeta">正在读取真实 K 线…</div>' +
-      '<div id="liveKBox" style="height:360px"></div><div class="text-xs muted mt8">拖动看历史；滚轮或按钮缩放。分钟线由来源提供近期数据。</div></div></div>' +
-      '<div class="notice mt16"><span class="n-icon">' + TA.icon('info') + '</span><div>本页只展示已接入的行情字段。资金流、财报、公告和研报尚未接入真实数据，不展示模拟数值。</div></div>';
-    return { html: html, mount: function (root) {
-      var chart = { period: savedChart ? savedChart.period : 'day', bars: [], size: 120, end: 0, request: 0, meta: null };
-      root.querySelector('#liveAddWatch').onclick = function () {
-        TA.store.update('watchlists', function (lists) {
-          if (lists[0] && lists[0].items.indexOf(code) < 0) lists[0].items.push(code);
-          return lists;
-        });
-        TA.shell.refreshSidebarBadges(); TA.ui.toast({ title: '已加入自选', type: 'success' });
-      };
-      function draw() {
-        if (!chart.bars.length) return;
-        var start = chart.end - chart.size;
-        var visible = chart.bars.slice(start, chart.end);
-        root.querySelector('#liveKMeta').textContent = chart.meta.source + ' · ' + chart.meta.adjustment + ' · ' +
-          visible[0].d + ' — ' + visible[visible.length - 1].d + ' · ' + visible.length + ' 根 · 成交量单位：手';
-        TA.charts.kline(root.querySelector('#liveKBox'), { data: visible, height: 360, volume: true,
-          previousClose: start ? chart.bars[start - 1].c : null,
-          onPan: function (bars) {
-            var end = TA.clamp(chart.end + bars, chart.size, chart.bars.length);
-            if (end !== chart.end) { chart.end = end; draw(); }
-          },
-          onZoom: function (direction, fraction) {
-            var size = TA.clamp(Math.round(chart.size * (direction > 0 ? 0.8 : 1.25)), 16, chart.bars.length);
-            if (size === chart.size) return;
-            fraction = fraction === undefined ? 0.5 : fraction;
-            var anchor = chart.end - chart.size + chart.size * fraction;
-            chart.size = size;
-            chart.end = TA.clamp(Math.round(anchor + size * (1 - fraction)), size, chart.bars.length);
-            draw();
-          } });
-        stockChartView = { code: code, period: chart.period, size: chart.size,
-          tail: chart.bars.length - chart.end };
-      }
-      function load(period, restore) {
-        chart.period = period; chart.bars = []; chart.request++;
-        var requestId = chart.request;
-        root.querySelector('#liveKMeta').textContent = '正在读取 ' + ({ day: '日', week: '周', month: '月', minute: '分钟' }[period]) + ' K 线…';
-        root.querySelector('#liveKBox').innerHTML = '';
-        root.querySelectorAll('#livePeriods button').forEach(function (button) {
-          button.classList.toggle('active', button.getAttribute('data-period') === period);
-        });
-        TA.services.call('market.kline', { code: code, period: period }).then(function (result) {
-          if (!root.isConnected || requestId !== chart.request) return;
-          chart.meta = result; chart.bars = result.bars; chart.end = chart.bars.length;
-          chart.size = Math.min(period === 'day' ? 120 : period === 'minute' ? 100 : 80, chart.end);
-          if (restore && restore.period === period) {
-            chart.size = TA.clamp(restore.size, 1, chart.bars.length);
-            chart.end = TA.clamp(chart.bars.length - restore.tail, chart.size, chart.bars.length);
-          }
-          draw();
-        }).catch(function (error) {
-          if (!root.isConnected || requestId !== chart.request) return;
-          root.querySelector('#liveKMeta').textContent = '真实 K 线不可用：' + (error.message || '来源失败');
-          root.querySelector('#liveKBox').innerHTML = '<div class="tbl-empty">没有可显示的真实 K 线</div>';
-        });
-      }
-      root.querySelectorAll('#livePeriods button').forEach(function (button) {
-        button.onclick = function () { load(button.getAttribute('data-period')); };
-      });
-      root.querySelector('#liveZoomIn').onclick = function () { if (chart.bars.length) {
-        var callback = root.querySelector('#liveKBox').__klineOptions.onZoom; callback(1, 1);
-      } };
-      root.querySelector('#liveZoomOut').onclick = function () { if (chart.bars.length) {
-        var callback = root.querySelector('#liveKBox').__klineOptions.onZoom; callback(-1, 1);
-      } };
-      root.querySelector('#liveKReset').onclick = function () {
-        if (!chart.bars.length) return;
-        chart.end = chart.bars.length;
-        chart.size = Math.min(chart.period === 'day' ? 120 : chart.period === 'minute' ? 100 : 80, chart.end);
-        draw();
-      };
-      load(chart.period, savedChart);
-    } };
-  };
-
   P.heatmap = function () {
     var snapshot = state.snapshot;
     if (!snapshot) return state.error ? unavailablePage('市场分布') : loadingPage('市场分布', '/market/heatmap');
@@ -470,5 +402,6 @@
     return { html: html };
   };
 
-  TA.marketLive = { ensure: ensure, snapshot: function () { return state.snapshot; }, stock: stockOf, search: search };
+  TA.marketLive = { ensure: ensure, snapshot: function () { return state.snapshot; }, stock: stockOf, search: search,
+    error: function () { return state.error; }, timeLabel: timeLabel };
 })(window);

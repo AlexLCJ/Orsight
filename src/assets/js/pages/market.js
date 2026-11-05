@@ -615,7 +615,8 @@
               '<span class="tag ' + (r.rating === '买入' ? 'red' : (r.rating === '增持' ? 'warn' : 'gray')) + '">' + r.rating + '</span>' +
             '</div></div>';
         }).join('') +
-        '<div class="mt12"><a class="btn btn-ghost btn-sm" href="#/research">查看全部研报' + TA.icon('chevronRight') + '</a></div>',
+        '<div class="mt12"><button class="btn btn-ghost btn-sm" type="button" data-ask-stock="' + TA.esc(code) + '">' +
+          TA.icon('message') + '向助手提问' + TA.icon('chevronRight') + '</button></div>',
       news:
         '<div class="tl-news">' + anns.map(function (a) {
           return '<div class="n ' + (a.type === 'important' ? 'important' : '') + '">' +
@@ -753,28 +754,6 @@
               center: { value: cons.cover, label: '家机构覆盖' }
             });
           }
-          if (key === 'report') {
-            TA.on(body, 'click', '[data-sum]', function (e, t) {
-              var id = t.getAttribute('data-sum');
-              var r = TA.mock.stockReports(code).filter(function (x) { return x.id === id; })[0];
-              if (!r) return;
-              TA.ui.modal({
-                title: 'AI 研报速读', size: 'lg',
-                sub: r.org + ' · ' + r.date + ' · ' + TA.esc(r.title),
-                body: TA.ui.pending({
-                  title: 'AI 摘要能力待接入',
-                  desc: '接入后将自动给出：核心观点 / 目标价 / 评级 / 关键假设 / 风险提示。当前版本保留入口与展示框架。',
-                  action: '<div class="mt16">' +
-                    '<div class="notice info" style="text-align:left"><span class="n-icon">' + TA.icon('fileText') + '</span>' +
-                    '<div><b>研报原文摘要（静态示例）</b><br>' + TA.esc(r.summary) +
-                    '<br>关键假设：' + r.assumptions.map(TA.esc).join('；') +
-                    '<br>风险提示：' + r.risks.map(TA.esc).join('；') + '</div></div></div>'
-                }),
-                foot: '<button class="btn btn-default" onclick="TA.ui.close()">关闭</button>' +
-                  '<a class="btn btn-primary" href="#/research">去研报中心</a>'
-              });
-            });
-          }
         }
 
         drawK();
@@ -801,6 +780,11 @@
         TA.on(root, 'click', '#stockTabs .tab', function (e, t) {
           root.querySelectorAll('#stockTabs .tab').forEach(function (x) { x.classList.toggle('active', x === t); });
           drawTab(t.getAttribute('data-t'));
+        });
+        // 独立“研究”模块已移除：把个股研报上下文带进投研智能助手，而不是跳到不存在的旧页面。
+        TA.on(root, 'click', '[data-ask-stock]', function () {
+          TA.agentContext.saveDraft({}, '帮我梳理 ' + s.name + '（' + code + '）近期的券商研报观点、评级和目标价变化，并注明来源与时间。');
+          TA.router.go('/agent');
         });
 
         var wb = root.querySelector('#wlBtn');

@@ -95,12 +95,64 @@ async function checkLayout(base, width, height) {
     assert.ok(geometry.dock.bottom <= height + 1, 'composer must remain within the viewport');
     assert.ok(geometry.compose.width <= 754, 'composer must use the narrower shared content column');
     assert.ok(Math.abs(geometry.heading.left - geometry.compose.left) <= 2, 'welcome and composer must align');
-    if (width >= 1024 && height >= 468) {
-      assert.ok(geometry.lastPrompt.bottom <= geometry.feed.bottom + 1, 'laptop welcome examples must fit above the composer');
-    }
     await noOverflow(page);
+    const prompt = await page.evaluate(() => {
+      const buttons = [...document.querySelectorAll('.ag-prompt-list button')];
+      const questions = [...document.querySelectorAll('.ag-prompt-question')];
+      const feed = document.querySelector('#agFeed').getBoundingClientRect();
+      const dock = document.querySelector('.ag-compose-dock').getBoundingClientRect();
+      return {
+        count: questions.length,
+        questions: questions.map((node, index) => {
+          const rect = node.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          const button = buttons[index];
+          return { display: style.display, whiteSpace: style.whiteSpace, visibility: style.visibility,
+            height: rect.height, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth,
+            scrollHeight: node.scrollHeight, clientHeight: node.clientHeight,
+            text: node.textContent.trim(), expected: button ? (button.getAttribute('data-example') || '').trim() : '' };
+        }),
+        feed: { top: feed.top, bottom: feed.bottom }, dock: { top: dock.top, bottom: dock.bottom },
+      };
+    });
+    assert.equal(prompt.count, 3, 'three recommendation questions must be present');
+    prompt.questions.forEach((item, index) => {
+      assert.notEqual(item.display, 'none', 'recommendation question ' + index + ' must not be display:none');
+      assert.notEqual(item.visibility, 'hidden', 'recommendation question ' + index + ' must not be visibility:hidden');
+      assert.ok(item.height > 0, 'recommendation question ' + index + ' must have a positive height');
+      assert.equal(item.whiteSpace, 'normal', 'recommendation question ' + index + ' must wrap naturally');
+      assert.ok(item.scrollWidth <= item.clientWidth + 1, 'recommendation question ' + index + ' must not be horizontally clipped');
+      assert.ok(item.scrollHeight <= item.clientHeight + 1, 'recommendation question ' + index + ' must not be vertically clipped');
+      assert.equal(item.text, item.expected, 'recommendation question ' + index + ' must expose its full text');
+    });
     await page.locator('.ag-prompt-list button').last().scrollIntoViewIfNeeded();
     assert.equal(await page.locator('.ag-prompt-list button').last().isVisible(), true);
+    const lastPrompt = await page.evaluate(() => {
+      const rect = document.querySelector('.ag-prompt-list button:last-child').getBoundingClientRect();
+      const feed = document.querySelector('#agFeed').getBoundingClientRect();
+      const dock = document.querySelector('.ag-compose-dock').getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, feedTop: feed.top, feedBottom: feed.bottom, dockTop: dock.top };
+    });
+    assert.ok(lastPrompt.top >= lastPrompt.feedTop - 1, 'the last recommendation must scroll into the feed');
+    assert.ok(lastPrompt.bottom <= lastPrompt.feedBottom + 1, 'the last recommendation must be visible in the feed');
+    assert.ok(lastPrompt.bottom <= lastPrompt.dockTop + 1, 'the composer must not cover the last recommendation');
+    snapshot.readability = Object.assign({}, prompt, { lastPrompt: lastPrompt });
+    fs.writeFileSync(path.join(ARTIFACTS, 'layout-' + width + 'x' + height + '.json'), JSON.stringify(snapshot, null, 2));
+    if ((width === 390 && height === 600) || (width === 1440 && height === 960)) {
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+      await page.waitForTimeout(80);
+      const dark = await page.evaluate(() => {
+        const nodes = [...document.querySelectorAll('.ag-prompt-question')];
+        return { count: nodes.length, visible: nodes.every(node => {
+          const rect = node.getBoundingClientRect(); const style = getComputedStyle(node);
+          return style.display !== 'none' && style.visibility !== 'hidden' && rect.height > 0;
+        }) };
+      });
+      assert.equal(dark.count, 3, 'dark mode must keep all three recommendation questions');
+      assert.equal(dark.visible, true, 'dark mode must keep recommendation questions readable');
+      await page.screenshot({ path: path.join(ARTIFACTS, 'layout-dark-' + width + 'x' + height + '.png') });
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+    }
     await page.locator('#agQuestion').fill('LONG_DRAFT '.repeat(80));
     await page.waitForFunction(() => {
       const input = document.querySelector('#agQuestion'), dock = document.querySelector('.ag-compose-dock');
@@ -192,7 +244,7 @@ async function checkTeam(base, width) {
     await page.locator('[data-use-entry]').click();
     await page.locator('#agHarness.active').waitFor();
     assert.equal(await page.locator('#agTradeDate').count(), 0);
-    assert.ok((await page.locator('#agHarnessLabel').innerText()).includes('TradingAgents'));
+    assert.equal(await page.locator('#agHarnessLabel').innerText(), '完整投研专家团');
     await page.locator('#agQuestion').fill('600519');
     await page.locator('#agSend').click();
     await page.locator('.modal [data-yes]').click();
@@ -262,6 +314,8 @@ async function checkSkillsAndConfiguration(base) {
     const before = await counts();
     await page.locator('#agSend').click();
     await page.locator('.ag-used').waitFor();
+    assert.equal(await page.locator('.ag-used').getAttribute('open'), null, 'evidence details are collapsed initially');
+    await page.locator('.ag-used summary').click();
     assert.ok((await page.locator('.ag-used').innerText()).includes('方法 Skill · 财报业绩解读'));
     const after = await counts();
     assert.equal(after.calls, before.calls + 1);
@@ -519,7 +573,7 @@ async function checkBacktest(base, width) {
   try {
     await page.goto(base + '/#/backtest', { waitUntil: 'networkidle' });
     await page.locator('#btJobsHost').waitFor();
-    assert.ok((await page.locator('body').innerText()).includes('演示数据 · 合成'), 'legacy demos stay isolated and labelled');
+    assert.ok(!(await page.locator('body').innerText()).includes('演示数据 · 合成'), 'the legacy synthetic demo list is removed');
 
     await page.locator('#goNew').click();
     await page.locator('#btDataScope').waitFor();
@@ -591,11 +645,12 @@ async function checkBacktest(base, width) {
     assert.ok((await page.locator('#btLog').innerText()).includes('DATA_UNAVAILABLE'),
       'the failed report must render the run log');
 
-    // The legacy demo report is explicitly labelled and never merges with real results.
+    // Legacy demo ids explain that the synthetic example was removed; they must not render as real results.
     await page.goto(base + '/#/backtest/report/bt_1', { waitUntil: 'networkidle' });
-    await page.getByText('这是合成数据演示，不是真实回测').waitFor({ timeout: 10000 });
+    await page.getByText('旧的合成数据示例').waitFor({ timeout: 10000 });
+    assert.ok((await page.locator('body').innerText()).includes('已从回测列表移除'));
 
-    checks.push({ width, check: 'real backtest create/report/refresh/list, missing-Lab hint, data failure and demo isolation', pass: true });
+    checks.push({ width, check: 'real backtest create/report/refresh/list, missing-Lab hint, data failure and removed demo notice', pass: true });
   } finally {
     await context.close();
   }
@@ -715,7 +770,7 @@ async function checkWidth(base, width) {
     const followup = 'EXISTING_CONVERSATION_DRAFT_' + width;
     await page.locator('#agQuestion').fill(followup);
     await openPicker(page, 'teams');
-    assert.equal(await page.locator('#agPicker-teams [data-picker-entry]').count(), 5);
+    assert.equal(await page.locator('#agPicker-teams [data-picker-entry]').count(), 1);
     assert.equal(page.url(), conversationUrl, 'expanding teams never navigates away');
     await page.keyboard.press('Escape');
     await page.locator('#agQuestion').waitFor();
@@ -751,17 +806,22 @@ async function checkInlineComposer(base, width) {
     await page.locator('#agQuestion').fill('INLINE_DRAFT');
     await openPicker(page, 'teams');
     await page.locator('[data-picker-entry="full-research"]').click();
-    await page.waitForFunction(() => document.querySelector('#agModeName').textContent === '专家团');
+    await page.waitForFunction(() => document.querySelector('#agModeName').textContent === '完整投研专家团');
+    assert.equal(await page.locator('#agToolsMenu').isVisible(), false);
     assert.equal(await page.locator('#agQuestion').inputValue(), 'INLINE_DRAFT');
     assert.equal(page.url(), originalUrl);
+    await page.screenshot({ path: path.join(ARTIFACTS, 'selected-team-' + width + '.png') });
     await page.locator('#agHarness').click();
-    await page.locator('[data-picker-entry="default-assistant"]').click();
+    assert.equal(await page.locator('[data-picker-owner="teams"]').count(), 1);
+    assert.equal(await page.locator('[data-picker-entry="analysts"],[data-picker-entry="ta-fundamentals"]').count(), 0);
+    await page.locator('[data-picker-reset]').click();
     await page.waitForFunction(() => document.querySelector('#agModeName').textContent === '普通问答');
     await openPicker(page, 'skills');
     const method = page.locator('[data-picker-entry="earnings-analysis"]');
     await method.click();
     await page.waitForFunction(() => document.querySelector('[data-picker-entry="earnings-analysis"]').getAttribute('aria-pressed') === 'true');
     await page.screenshot({ path: path.join(ARTIFACTS, 'inline-picker-' + width + '.png') });
+    if (width <= 720) await page.locator('[data-picker-back]').click();
     await page.locator('[data-picker-kind="mcp"]').click();
     await page.locator('[data-picker-entry="qq-mail"]').waitFor();
     assert.equal(await page.locator('[data-picker-entry="qq-mail"]').isDisabled(), true);
@@ -822,6 +882,59 @@ async function checkMarkdownStream(base, width) {
   } finally { await context.close(); }
 }
 
+async function checkContextualSuggestions(base, width) {
+  const context = await browser.newContext({ viewport: { width, height: 960 } });
+  let phase = 'up';
+  await context.addInitScript(() => {
+    localStorage.setItem('ta:watchlists', JSON.stringify([{id:'saved',name:'我的自选',items:['600519']} ]));
+    localStorage.setItem('ta:agentResearchRuns', JSON.stringify([{id:'interest',question:'中国平安最近的财报',
+      updatedAtISO:new Date().toISOString(),status:'complete',messages:[{role:'user',text:'中国平安最近的财报'}]}]));
+  });
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== base) { external.push(route.request().url()); return route.abort(); }
+    if (url.pathname === '/api/market/snapshot') return route.fulfill({json:{source:'测试行情快照',
+      retrievedAt: phase === 'old' ? '2020-01-01T12:00:00+08:00' : new Date().toISOString(),
+      indices:[{name:'上证指数',pct:phase === 'down' ? -2 : 2.16},{name:'创业板指',pct:phase === 'down' ? -4 : 6.4}],
+      stocks:[{code:'600519',name:'贵州茅台',pct:-2.27},{code:'601318',name:'中国平安',pct:3}],
+      summary:phase === 'down' ? {up:500,down:4500,flat:10} : {up:4667,down:779,flat:132}}});
+    return route.continue();
+  });
+  const page=await context.newPage(); page.on('pageerror',e=>errors.push(e.message));
+  const count=async()=> (await (await context.request.get(base+'/api/test/calls')).json()).calls;
+  try {
+    const before=await count();
+    await page.goto(base+'/#/agent',{waitUntil:'networkidle'});
+    await page.locator('.ag-prompt-reason').filter({hasText:'4667'}).waitFor();
+    assert.match(await page.locator('#agSuggested').innerText(),/贵州茅台/);
+    assert.match(await page.locator('#agSuggested').innerText(),/中国平安/);
+    assert.equal(await page.locator('.ag-prompt-list button').count(),3);
+    assert.match(await page.locator('.ag-prompt-list button').first().innerText(),/普涨/);
+    await page.screenshot({path:path.join(ARTIFACTS,'suggestions-up-'+width+'.png')});
+    const first=await page.locator('.ag-prompt-list button').first().getAttribute('data-example');
+    await page.locator('#agQuestion').fill('保留这份草稿');
+    await page.locator('[data-suggestions-next]').click();
+    assert.notEqual(await page.locator('.ag-prompt-list button').first().getAttribute('data-example'),first);
+    assert.equal(await page.locator('#agQuestion').inputValue(),'保留这份草稿');
+    await page.locator('.ag-prompt-list button').first().click();
+    await page.locator('.modal [data-no]').click();
+    assert.equal(await page.locator('#agQuestion').inputValue(),'保留这份草稿');
+    const question=await page.locator('.ag-prompt-list button').first().getAttribute('data-example');
+    await page.locator('.ag-prompt-list button').first().click();
+    await page.locator('.modal [data-yes]').click();
+    assert.equal(await page.locator('#agQuestion').inputValue(),question);
+    assert.equal(await count(),before,'recommendations, rotation and filling never invoke a model');
+    await noOverflow(page);
+    phase='down'; await page.reload({waitUntil:'networkidle'});
+    await page.locator('.ag-prompt-list button').first().filter({hasText:'下跌'}).waitFor();
+    await page.screenshot({path:path.join(ARTIFACTS,'suggestions-down-'+width+'.png')});
+    phase='old'; await page.reload({waitUntil:'networkidle'});
+    await page.locator('.ag-prompt-context').filter({hasText:'缓存或较早'}).waitFor({state:'attached'});
+    assert.match(await page.locator('.ag-prompt-list button').first().innerText(),/回看/);
+    checks.push({width,check:'market-aware and saved-interest questions, batch rotation, draft confirmation, no model call and stale data notice',pass:true});
+  } finally {await context.close();}
+}
+
 (async () => {
   try {
     const base = await ready();
@@ -835,6 +948,8 @@ async function checkMarkdownStream(base, width) {
       await checkBacktest(base, 390);
     }
     if (!layoutOnly && !frameOnly && !backtestOnly) {
+      await checkContextualSuggestions(base, 1440);
+      await checkContextualSuggestions(base, 390);
       await checkInlineComposer(base, 1440);
       await checkInlineComposer(base, 390);
       await checkMarkdownStream(base, 1440);

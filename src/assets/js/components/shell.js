@@ -72,14 +72,6 @@
       groups: [{ label: 'AI 投研', items: [
         { id: 'agentAssistant', name: '投研智能助手', icon: 'message', path: '/agent' }
       ] }]
-    },
-    {
-      key: 'research', name: '研究', icon: 'fileText', defaultPath: '/research',
-      groups: [{ label: '研报与资讯 · 进阶', items: [
-        { id: 'researchReports', name: '研报中心', icon: 'fileText', path: '/research' },
-        { id: 'researchNews', name: '新闻舆情', icon: 'newspaper', path: '/research/news' },
-        { id: 'researchFollow', name: '我的关注', icon: 'bookmark', path: '/research/follows' }
-      ] }]
     }
   ];
 

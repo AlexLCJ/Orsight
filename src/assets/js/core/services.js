@@ -70,11 +70,9 @@
       },
       'simulation.account': function () { return TA.store.account(); },
       'alerts.list': function () { return TA.store.alerts(); },
-      'research.news': function () { return TA.mock.news(); },
       'ai.screener.parse': notConnected('AI_PARSE_NOT_CONNECTED', '自然语言选股接口尚未接入'),
       'ai.factor.generate': notConnected('AI_FACTOR_NOT_CONNECTED', 'AI 因子生成接口尚未接入'),
       'ai.agent.create': notConnected('AI_AGENT_LEGACY', '旧版 Agent 创建接口已停用'),
-      'ai.research.ask': notConnected('AI_QA_NOT_CONNECTED', '研报问答接口尚未接入'),
       'agent.session.create': notConnected('AGENT_NOT_CONNECTED', '会话由首次发送问题时自动创建'),
       // 服务端对话记录：只含问答文本与来源，不含密钥。
       'agent.session.list': function () {
@@ -178,11 +176,10 @@
       // 投研智能助手问答：原样透传页面请求体，字段校验在服务端完成。
       // 超时放宽到 190 秒，避免前端先于服务端的模型超时中断请求。
       'agent.message.send': function (p, context) {
-        return http('agent/message', { method: 'POST', body: p, timeout: 190000, onDelta: context.onDelta });
+        return http('agent/message', { method: 'POST', body: p, timeout: 190000, onDelta: context.onDelta, onStatus: context.onStatus });
       },
       'agent.run.get': notConnected('AGENT_NOT_CONNECTED', '研究任务接口尚未接入'),
       'agent.run.cancel': notConnected('AGENT_NOT_CONNECTED', '研究任务接口尚未接入'),
-      'research.report.get': notConnected('AGENT_NOT_CONNECTED', '证据报告接口尚未接入'),
       // 策略草案：结构化参数由本机服务保存；确认后才调用既有回测任务接口。
       'strategy.draft.create': function (p) {
         p = p || {};
@@ -275,7 +272,7 @@
       signal: controller ? controller.signal : undefined
     }).then(function (res) {
       if (res.ok && options.onDelta && res.headers && /application\/x-ndjson/i.test(res.headers.get('Content-Type') || '')) {
-        return readAgentStream(res, options.onDelta);
+        return readAgentStream(res, options.onDelta, options.onStatus);
       }
       return res.text().then(function (text) {
         var data = null;
@@ -294,7 +291,7 @@
     });
   }
 
-  async function readAgentStream(response, onDelta) {
+  async function readAgentStream(response, onDelta, onStatus) {
     if (!response.body || typeof response.body.getReader !== 'function') throw serviceError('AGENT_BAD_RESPONSE', '流式响应不可读');
     var reader = response.body.getReader(), decoder = new TextDecoder(), buffer = '', size = 0, textSize = 0;
     function parse(line) {
@@ -304,6 +301,9 @@
       if (event.type === 'delta') {
         if (typeof event.text !== 'string' || (textSize += event.text.length) > 200000) throw serviceError('AGENT_BAD_RESPONSE', '流式正文过长或格式不正确');
         onDelta(event.text);
+      } else if (event.type === 'status') {
+        if (typeof event.label !== 'string' || event.label.length > 200) throw serviceError('AGENT_BAD_RESPONSE', '进度格式不正确');
+        if (onStatus) onStatus({ phase: event.phase, label: event.label });
       } else if (event.type === 'error') {
         throw serviceError('HTTP_' + (event.status || 502), '回答生成中断', event.data);
       } else if (event.type === 'result') {
@@ -344,11 +344,9 @@
       backtestsList: 'backtests.list',
       backtestGet: 'backtests.get',
       simulationAccount: 'simulation.account',
-      researchNews: 'research.news',
       aiScreenerParse: 'ai.screener.parse',
       aiFactorGenerate: 'ai.factor.generate',
       aiAgentCreate: 'ai.agent.create',
-      aiResearchAsk: 'ai.research.ask',
       agentSessionCreate: 'agent.session.create',
       agentSessionList: 'agent.session.list',
       agentSessionGet: 'agent.session.get',
@@ -375,7 +373,6 @@
       agentMessageSend: 'agent.message.send',
       agentRunGet: 'agent.run.get',
       agentRunCancel: 'agent.run.cancel',
-      researchReportGet: 'research.report.get',
       strategyDraftCreate: 'strategy.draft.create',
       strategyDraftGet: 'strategy.draft.get',
       strategyDraftList: 'strategy.draft.list',
@@ -412,7 +409,7 @@
       emit({ type: 'start', name: name, payload: payload || {} });
       if (!fn) return Promise.reject(serviceError('SERVICE_NOT_FOUND', '未注册的服务：' + name));
       return Promise.resolve().then(function () {
-        return fn(payload || {}, { config: config, http: http, onDelta: options && options.onDelta });
+        return fn(payload || {}, { config: config, http: http, onDelta: options && options.onDelta, onStatus: options && options.onStatus });
       }).then(function (data) {
         emit({ type: 'success', name: name, duration: Date.now() - startedAt });
         return data;

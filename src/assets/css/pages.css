@@ -234,3 +234,45 @@
   position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--border);
   padding: 12px 0; display: flex; gap: 8px; align-items: center; margin-top: 8px;
 }
+
+/* ================= 通知中心 / 系统设置（共用样式迁入） ================= */
+/* 通知列表沿用 .rs-news-item / .rs-nw-* 类名，保持现有通知中心布局不变。 */
+.rs-news-item {
+  display: flex; align-items: flex-start; gap: 12px; padding: 13px 14px;
+  border-bottom: 1px solid var(--border); background: var(--surface);
+  border-left: 1px solid var(--border); border-right: 1px solid var(--border);
+}
+.rs-news-item:first-child { border-top: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.rs-news-item:last-child { border-bottom: 1px solid var(--border); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+.rs-news-item:hover { background: var(--hover); }
+.rs-nw-title { font-size: 13.5px; line-height: 1.6; }
+.rs-nw-meta { font-size: 11.5px; color: var(--muted-2); margin-top: 4px; }
+
+.nt-unread-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--brand);
+  flex-shrink: 0; margin-top: 7px;
+}
+.rs-news-item.unread { background: var(--brand-soft); }
+
+/* 系统设置（.sy-） */
+.sy-sec-label {
+  font-size: 11px; color: var(--muted-2); letter-spacing: .5px; margin-bottom: 8px;
+}
+.sy-quota-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+.sy-guide-card { text-align: left; }
+.sy-guide-icon {
+  width: 44px; height: 44px; border-radius: 13px; background: var(--brand-soft); color: var(--brand);
+  display: flex; align-items: center; justify-content: center;
+}
+
+.sy-term-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 20px;
+}
+@media (max-width: 1080px) { .sy-term-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .sy-term-grid { grid-template-columns: minmax(0, 1fr); } }
+.sy-term-item {
+  padding: 9px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; line-height: 1.65;
+}
+.sy-term-k { font-weight: 600; color: var(--brand); }
+.sy-term-v { color: var(--muted); margin-top: 2px; }

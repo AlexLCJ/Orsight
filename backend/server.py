@@ -4,7 +4,10 @@
 Run with ``python3 -m backend.server`` and open http://127.0.0.1:8765.
 The market endpoints use public Tencent and East Money web requests. They are not an
 official data contract, so failures are surfaced instead of replaced by demo
-numbers.
+numbers. Realtime detail routes (``/api/market/intraday``, ``/api/market/quote`` and
+minute K-lines via ``/api/market/kline?period=minute&freq=``) live in
+``backend/data/market_detail.py``; ``TA_MARKET_CACHE_DIR`` may isolate only the
+on-disk ``market_snapshot.json`` cache.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import socket
 import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
@@ -30,10 +34,12 @@ from backend.assistant import catalog as agent_catalog
 from backend.assistant import sessions as agent_sessions
 from backend.assistant import skills as agent_skills
 from backend.assistant import stream as agent_stream
+from backend.assistant import evidence as chat_evidence
 from backend.backtest import drafts as strategy_drafts
 from backend.backtest import engine as backtest_engine
 from backend.backtest import jobs as backtest_jobs
 from backend.data import benchmarks
+from backend.data import market_detail
 from backend.data import neodata as neodata_skill
 from backend.paths import ROOT
 from backend.research import runs as research_runs
@@ -42,6 +48,23 @@ from backend.research import runs as research_runs
 PUBLIC = ROOT / "src"
 CACHE_DIR = ROOT / ".cache"
 BACKTEST_ROOT = CACHE_DIR / "backtests"
+
+
+def market_cache_dir():
+    """Directory of market_snapshot.json only; ``TA_MARKET_CACHE_DIR`` isolates it.
+
+    Other caches (sessions, providers, backtests) keep using ``CACHE_DIR`` because the
+    acceptance contract scopes the override to the market snapshot file.
+    """
+    override = os.environ.get("TA_MARKET_CACHE_DIR", "").strip()
+    if not override:
+        return CACHE_DIR
+    path = Path(override)
+    return path if path.is_absolute() else ROOT / path
+
+
+MARKET_CACHE_DIR = market_cache_dir()
+
 BACKTESTS = backtest_jobs.Store(BACKTEST_ROOT)
 BACKTEST_LAB_HINT = ("未找到项目 Lab 环境：先运行一次 `python setup_env.py lab`，" 
                      "然后重新启动 `python main.py`；启动过程不会自动联网安装。")
@@ -63,6 +86,11 @@ TENCENT_PAGE_SIZE = 200
 MAX_TENCENT_DRIFT = 20
 QUOTE_TTL = 180
 HISTORY_TTL = 300
+# Realtime detail caches: intraday bars move once a minute, a single-stock quote is
+# the number the user watches, so quote is kept shortest.
+INTRADAY_TTL = 60
+DETAIL_QUOTE_TTL = 15
+MINUTE_KLINE_TTL = 60
 STOCK_CODE = re.compile(r"^(?:00|30|43|60|68|83|87|92)\d{4}$")
 FIELDS = "f2,f3,f4,f5,f6,f7,f8,f9,f10,f12,f13,f14,f15,f16,f17,f18,f20,f21,f23"
 
@@ -444,11 +472,50 @@ def fetch_sina_kline(code, period):
             "retrievedAt": dt.datetime.now(dt.timezone.utc).isoformat(), "bars": bars}
 
 
-def fetch_kline(code, period):
+def fetch_intraday(code):
+    """Real intraday trend (traded prices + true average) for one stock."""
+    try:
+        return market_detail.fetch_intraday(code)
+    except market_detail.DataUnavailable as exc:
+        raise DataUnavailable(str(exc)) from exc
+
+
+def fetch_quote(code):
+    """Real single-stock quote with a real five-level book when the source has one."""
+    try:
+        return market_detail.fetch_quote(code)
+    except market_detail.DataUnavailable as exc:
+        raise DataUnavailable(str(exc)) from exc
+
+
+def minute_frequency(period, freq):
+    """Normalise the ``freq`` query value; 1/5/15/30/60 only for period=minute."""
+    text = "" if freq is None else str(freq).strip()
+    if not text:
+        return 1 if period == "minute" else None
+    try:
+        frequency = int(text)
+    except ValueError:
+        raise ValueError("分钟频率仅支持 1/5/15/30/60") from None
+    if frequency not in market_detail.MINUTE_FREQUENCIES:
+        raise ValueError("分钟频率仅支持 1/5/15/30/60")
+    if period != "minute":
+        raise ValueError("仅 minute 周期支持 freq 参数")
+    return frequency
+
+
+def fetch_kline(code, period, freq=None):
     if not STOCK_CODE.fullmatch(code):
         raise ValueError("仅支持六位沪深京 A 股代码")
     if period not in ("day", "week", "month", "minute"):
         raise ValueError("不支持的 K 线周期")
+    if period == "minute":
+        try:
+            return market_detail.fetch_minute_kline(code, minute_frequency(period, freq))
+        except market_detail.DataUnavailable as exc:
+            raise DataUnavailable(str(exc)) from exc
+    if freq not in (None, ""):
+        raise ValueError("仅 minute 周期支持 freq 参数")
     if code.startswith(("43", "83", "87", "92")):
         try:
             return fetch_sina_kline(code, period)
@@ -470,11 +537,14 @@ class Cache:
         self.snapshot_at = 0.0
         self.retry_after = 0.0
         self.klines = {}
+        self.intraday = {}
+        self.quotes = {}
         self.refreshing = False
         self.condition = threading.Condition(self.lock)
         CACHE_DIR.mkdir(exist_ok=True)
+        MARKET_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         try:
-            self.snapshot = json.loads((CACHE_DIR / "market_snapshot.json").read_text(encoding="utf-8"))
+            self.snapshot = json.loads((MARKET_CACHE_DIR / "market_snapshot.json").read_text(encoding="utf-8"))
             self.snapshot_at = 0.0  # A disk snapshot is always visibly stale until refreshed.
         except (OSError, ValueError):
             pass
@@ -497,9 +567,9 @@ class Cache:
                 self.snapshot = result
                 self.snapshot_at = time.monotonic()
                 self.retry_after = 0.0
-            temp = CACHE_DIR / "market_snapshot.tmp"
+            temp = MARKET_CACHE_DIR / "market_snapshot.tmp"
             temp.write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-            os.replace(temp, CACHE_DIR / "market_snapshot.json")
+            os.replace(temp, MARKET_CACHE_DIR / "market_snapshot.json")
             return {**result, "stale": False}
         except (DataUnavailable, OSError, ValueError) as exc:
             with self.condition:
@@ -512,15 +582,37 @@ class Cache:
                 self.refreshing = False
                 self.condition.notify_all()
 
-    def get_kline(self, code, period):
-        key = (code, period)
+    def get_kline(self, code, period, freq=None):
+        frequency = minute_frequency(period, freq)
+        key = (code, period, frequency) if frequency is not None else (code, period)
+        ttl = MINUTE_KLINE_TTL if frequency is not None else HISTORY_TTL
         with self.lock:
             item = self.klines.get(key)
-            if item and time.monotonic() - item[0] < HISTORY_TTL:
+            if item and time.monotonic() - item[0] < ttl:
                 return item[1]
-        result = fetch_kline(code, period)
+        result = fetch_kline(code, period, frequency)
         with self.lock:
             self.klines[key] = (time.monotonic(), result)
+        return result
+
+    def get_intraday(self, code):
+        with self.lock:
+            item = self.intraday.get(code)
+            if item and time.monotonic() - item[0] < INTRADAY_TTL:
+                return item[1]
+        result = fetch_intraday(code)
+        with self.lock:
+            self.intraday[code] = (time.monotonic(), result)
+        return result
+
+    def get_quote(self, code):
+        with self.lock:
+            item = self.quotes.get(code)
+            if item and time.monotonic() - item[0] < DETAIL_QUOTE_TTL:
+                return item[1]
+        result = fetch_quote(code)
+        with self.lock:
+            self.quotes[code] = (time.monotonic(), result)
         return result
 
 
@@ -549,6 +641,9 @@ AGENT_SYSTEM_PROMPT = (
     "3. 所有投资相关的输出必须附带声明：“以上内容仅供参考，不构成投资建议”\n"
     "4. 红涨绿跌（A股习惯）\n"
     "5. 如果用户的问题不够明确，请先澄清"
+    "\n6. 当前普通问答由服务端按问题检索已启用的行情、公司财务与公告资讯，检索结果会附在本轮资料中。"
+    "有资料时先直接回答问题，随后解释依据与风险；没有取得的数据须明确说明，不能宣称已查询或让用户以为工具仍在运行。"
+    "研究方法 Skill 仅提供分析步骤，不是数据源。不要声称有任意联网搜索或执行工具；财报数字与新闻事实只使用本轮资料或用户材料。"
 )
 NEODATA_CREDENTIAL_PATH = "/api/agent/skills/neodata-financial-search/credential"
 RESEARCH_PATH = "/api/agent/research/runs"
@@ -889,6 +984,8 @@ def market_overview_lines(snapshot):
 
 def market_quote_block(question):
     """Data block with live quotes for A-shares named in the question, or (None, tool record)."""
+    if not chat_evidence.wants_market(question, (CACHE.snapshot or {}).get("stocks") or []):
+        return None, None
     try:
         snapshot, stocks = resolve_stocks(question, limit=5)
     except DataUnavailable:
@@ -1358,14 +1455,26 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(503, {"message": str(exc), "source": SOURCE})
         if path.path == "/api/market/kline":
             params = parse_qs(path.query)
-            code = params.get("code", [""])[0]
-            period = params.get("period", ["day"])[0]
+            code = params.get("code", [""])[0].strip()
+            period = params.get("period", ["day"])[0].strip()
+            freq = params.get("freq", [None])[0]
             try:
-                return self.send_json(200, CACHE.get_kline(code, period))
+                return self.send_json(200, CACHE.get_kline(code, period, freq))
             except ValueError as exc:
                 return self.send_json(400, {"message": str(exc)})
             except DataUnavailable as exc:
                 return self.send_json(503, {"message": str(exc), "source": SOURCE})
+        if path.path in ("/api/market/intraday", "/api/market/quote"):
+            params = parse_qs(path.query)
+            code = params.get("code", [""])[0].strip()
+            try:
+                payload = (CACHE.get_intraday(code) if path.path == "/api/market/intraday"
+                           else CACHE.get_quote(code))
+                return self.send_json(200, payload)
+            except ValueError as exc:
+                return self.send_json(400, {"message": str(exc)})
+            except DataUnavailable as exc:
+                return self.send_json(503, {"message": str(exc)})
         if path.path.startswith("/api/"):
             return self.send_json(404, {"message": "接口不存在"})
         return super().do_GET()
@@ -1740,6 +1849,14 @@ class Handler(SimpleHTTPRequestHandler):
                 (methods.append(method) if method else missing.append(skill_id))
         if missing:
             return self.agent_error(409, "SKILL_UNAVAILABLE", "所选研究方法 Skill 文件不可用，请到能力市场检查；未调用模型")
+        streaming = 'application/x-ndjson' in self.headers.get('Accept', '')
+
+        def progress(label, phase="retrieving"):
+            if streaming:
+                self.agent_stream_event('status', phase=phase, label=label)
+
+        if streaming:
+            self.agent_stream_event('start', sessionId=session_id)
         data_blocks, sources, skills_used, tools_used = [], [], [], []
         backtest_id = payload.get("contextBacktestId")
         if not backtest_id and strategy_drafts.is_result_question(message):
@@ -1763,6 +1880,7 @@ class Handler(SimpleHTTPRequestHandler):
         if neodata_skill.SKILL_ID in selection["skillIds"]:
             # Retrieve before the model call; any failure stops here instead of answering from memory.
             try:
+                progress("正在查询 NeoData 金融资料…")
                 retrieved = neodata_skill.query(message)
             except neodata_skill.NeoDataError as exc:
                 return self.agent_error(exc.status, exc.code, exc.message)
@@ -1771,7 +1889,10 @@ class Handler(SimpleHTTPRequestHandler):
             sources += retrieved["sources"]
             skills_used.append({"id": neodata_skill.SKILL_ID, "name": "NeoData 金融数据", "kind": "data",
                                 "retrievedAt": retrieved["retrievedAt"]})
+        record = None
         if agent_catalog.is_enabled(agent_catalog.MARKET_TOOL):
+            if chat_evidence.wants_market(message, (CACHE.snapshot or {}).get("stocks") or []):
+                progress("正在查看行情…")
             block, record = market_quote_block(message)
             if block:
                 data_blocks.append(block)
@@ -1779,14 +1900,28 @@ class Handler(SimpleHTTPRequestHandler):
                                 "type": "data", "url": "https://gu.qq.com/"})
             if record:
                 tools_used.append(record)
+        if chat_evidence.wants_disclosures(message) and not context_run and not backtest_id:
+            # Methods used to receive only a quote. Reuse the China data adapters
+            # here so ordinary Q&A can actually read financials and disclosures.
+            stocks = (record or {}).get("stocks") or []
+            if record is None and (agent_catalog.is_enabled("company-facts") or agent_catalog.is_enabled("search-documents")):
+                try:
+                    stocks = resolve_stocks(message, limit=3)[1]
+                except DataUnavailable:
+                    stocks = []
+            progress("正在查找财报与公告…")
+            blocks, evidence_sources, outcomes = chat_evidence.collect(message, stocks, agent_catalog.is_enabled)
+            data_blocks.extend(blocks)
+            sources.extend(evidence_sources)
+            tools_used.extend(outcomes)
         for method in methods:
             skills_used.append({"id": method["id"], "name": method["name"], "kind": "method",
                                 "version": method.get("version") or "", "imported": method.get("imported", False)})
         prompt = agent_skills.build_prompt(message, methods, data_blocks, context_block)
         history = SESSIONS.history(session_id)
         try:
-            if 'application/x-ndjson' in self.headers.get('Accept', ''):
-                self.agent_stream_event('start', sessionId=session_id)
+            progress("正在整理回答…", "answering")
+            if streaming:
                 reply = forward_agent_message(provider, model_name, prompt, session_id, reasoning_effort, history,
                                               on_delta=lambda text: self.agent_stream_event('delta', text=text))
             else:

@@ -133,10 +133,54 @@ class FeatureTests(unittest.TestCase):
         return self.request("/api/agent/message", "POST", {"message": "问题", "modelId": "p1:deepseek-chat", **fields})
 
     # -- method Skills and quotes ------------------------------------------------------------
+    def test_ordinary_chat_retrieves_company_financials_and_news_before_answering(self):
+        from backend.data import cn_research
+        pi = self.use_pi((200, pi_report()))
+        server.save_provider(make_provider())
+        with patch.object(cn_research, "get_fundamentals", return_value="FINANCIAL_EVIDENCE"), \
+             patch.object(cn_research, "get_cashflow", return_value="CASHFLOW_EVIDENCE"), \
+             patch.object(cn_research, "get_news", return_value="ANNOUNCEMENT_EVIDENCE"):
+            status, data = self.ask(message="帮我研究贵州茅台最近的财报和公告，列出主要风险。")
+        self.assertEqual(status, 200, data)
+        prompt = pi.requests[0]["body"]["message"]
+        self.assertIn("FINANCIAL_EVIDENCE", prompt)
+        self.assertIn("CASHFLOW_EVIDENCE", prompt)
+        self.assertIn("ANNOUNCEMENT_EVIDENCE", prompt)
+        self.assertEqual({t["id"] for t in data["toolsUsed"]},
+                         {"market-snapshot", "company-facts", "search-documents"})
+        self.assertTrue(all(t["status"] == "ok" for t in data["toolsUsed"]))
+
+    def test_failed_company_source_does_not_drop_answer_or_claim_data_was_retrieved(self):
+        from backend.data import cn_research
+        pi = self.use_pi((200, pi_report()))
+        server.save_provider(make_provider())
+        with patch.object(cn_research, "get_fundamentals", side_effect=OSError("PRIVATE_PROVIDER_DETAIL")), \
+             patch.object(cn_research, "get_cashflow", side_effect=OSError("PRIVATE_PROVIDER_DETAIL")):
+            status, data = self.ask(message="贵州茅台最近财报如何")
+        self.assertEqual(status, 200, data)
+        records = [t for t in data["toolsUsed"] if t["id"] == "company-facts"]
+        self.assertEqual(records[0]["status"], "unavailable")
+        self.assertIn("财务数据暂时未能取得", pi.requests[0]["body"]["message"])
+        self.assertNotIn("PRIVATE_PROVIDER_DETAIL", json.dumps(data, ensure_ascii=False))
+        self.assertFalse(any("东方财富" in s["title"] for s in data["report"]["sources"]))
+
+    def test_disabled_company_tools_and_non_financial_chat_do_not_fetch_external_disclosures(self):
+        from backend.data import cn_research
+        self.use_pi((200, pi_report()))
+        server.save_provider(make_provider())
+        with patch.object(cn_research, "get_fundamentals", side_effect=AssertionError("must not fetch")), \
+             patch.object(cn_research, "get_news", side_effect=AssertionError("must not fetch")):
+            agent_catalog.set_enabled("tools", "company-facts", False)
+            agent_catalog.set_enabled("tools", "search-documents", False)
+            self.assertEqual(self.ask(message="贵州茅台财报和公告")[0], 200)
+            with patch.object(server.CACHE, "get_snapshot", side_effect=AssertionError("greeting fetched market")):
+                self.assertEqual(self.ask(message="你好，解释一下复利")[0], 200)
+
     def test_method_skill_and_live_quote_are_quoted_into_the_prompt(self):
         pi = self.use_pi((200, pi_report()))
         server.save_provider(make_provider())
-        status, data = self.ask(message="贵州茅台三季报怎么样", skillIds=["earnings-analysis"])
+        with patch.object(server.chat_evidence, "collect", return_value=([], [], [])):
+            status, data = self.ask(message="贵州茅台三季报怎么样", skillIds=["earnings-analysis"])
         self.assertEqual(status, 200, data)
         prompt = pi.requests[0]["body"]["message"]
         self.assertIn("【研究方法 Skill：财报业绩解读 1.0.0-ta】", prompt)
