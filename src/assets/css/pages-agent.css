@@ -91,7 +91,7 @@ html[data-theme="dark"] .ag-stage {
 .ag-prompt-refresh:hover { color: var(--ag-text); background: var(--ag-soft); }
 .ag-prompt-refresh .si { width: 12px; height: 12px; }
 .ag-prompt-context { margin-top: 2px; color: var(--ag-subtle); font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
-.ag-prompt-list .ag-prompt-question { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.6; }
+.ag-prompt-list .ag-prompt-question { white-space: normal; overflow: visible; overflow-wrap: anywhere; word-break: break-word; text-overflow: clip; line-height: 1.6; }
 .ag-prompt-list .ag-prompt-reason { margin-top: 4px; color: var(--ag-subtle); font-size: 10px; font-weight: 400; }
 .ag-prompt-list button { min-height: 76px; transition: color .14s, background .14s; border-radius: 0; }
 .ag-prompt-list button:hover { background: var(--ag-soft); }
@@ -101,9 +101,13 @@ html[data-theme="dark"] .ag-stage {
   .ag-prompt-list .ag-prompt-reason { line-height: 1.4; margin-top: 2px; }
 }
 @media (max-height: 680px) {
-  .ag-prompt-head { margin-top: 12px; }
+  .ag-chat-welcome { justify-content: flex-start; padding-top: 10px; padding-bottom: 12px; }
+  .ag-brand-eyebrow { margin-bottom: 8px; }
+  .ag-prompt-head { margin-top: 10px; }
   .ag-prompt-context { display: none; }
-  .ag-prompt-list .ag-prompt-question { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ag-prompt-list { margin-top: 4px; }
+  .ag-prompt-list button { min-height: 0; padding-top: 8px; padding-bottom: 8px; }
+  .ag-prompt-list .ag-prompt-question { white-space: normal; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; }
   .ag-prompt-list .ag-prompt-reason { display: none; }
 }
 .ag-conversation { width: min(100%, var(--ag-content-w)); margin: 0 auto; padding: 28px var(--ag-content-gutter) 36px; }
@@ -433,15 +437,18 @@ html[data-theme="dark"] .ag-stage {
   .ag-prompt-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 6px; border: 0; }
   .ag-prompt-list button { min-height: 44px; padding: 9px 10px; border: 1px solid var(--ag-line); border-radius: 8px; }
   .ag-prompt-list b { font-size: 12px; }
-  .ag-prompt-list small, .ag-prompt-list button > .si { display: none; }
+  .ag-prompt-list .ag-prompt-reason, .ag-prompt-list button > .si { display: none; }
 }
 @media (max-height: 680px) and (max-width: 760px) {
-  .ag-chat-welcome { padding-top: 16px; padding-bottom: 16px; }
-  .ag-chat-welcome h1 { font-size: 26px; }
-  .ag-chat-welcome > p { margin-top: 8px; font-size: 13px; }
-  .ag-prompt-label { margin-top: 14px; }
-  .ag-prompt-list button { min-height: 40px; padding-top: 7px; padding-bottom: 7px; }
-  .ag-prompt-list small { display: none; }
+  .ag-chat-welcome { justify-content: flex-start; padding-top: 10px; padding-bottom: 12px; }
+  .ag-chat-welcome h1 { font-size: 24px; }
+  .ag-chat-welcome > p { margin-top: 4px; font-size: 12px; }
+  .ag-brand-eyebrow { margin-bottom: 8px; }
+  .ag-prompt-label { margin-top: 10px; }
+  .ag-prompt-head { margin-top: 8px; }
+  .ag-prompt-list { margin-top: 4px; }
+  .ag-prompt-list button { min-height: 0; padding-top: 8px; padding-bottom: 8px; }
+  .ag-prompt-list .ag-prompt-reason { display: none; }
 }
 @media (max-height: 420px) and (min-width: 761px) {
   .ag-chat-welcome { padding-top: 8px; padding-bottom: 8px; }

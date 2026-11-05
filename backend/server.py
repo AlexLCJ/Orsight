@@ -4,7 +4,10 @@
 Run with ``python3 -m backend.server`` and open http://127.0.0.1:8765.
 The market endpoints use public Tencent and East Money web requests. They are not an
 official data contract, so failures are surfaced instead of replaced by demo
-numbers.
+numbers. Realtime detail routes (``/api/market/intraday``, ``/api/market/quote`` and
+minute K-lines via ``/api/market/kline?period=minute&freq=``) live in
+``backend/data/market_detail.py``; ``TA_MARKET_CACHE_DIR`` may isolate only the
+on-disk ``market_snapshot.json`` cache.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import socket
 import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
@@ -35,6 +39,7 @@ from backend.backtest import drafts as strategy_drafts
 from backend.backtest import engine as backtest_engine
 from backend.backtest import jobs as backtest_jobs
 from backend.data import benchmarks
+from backend.data import market_detail
 from backend.data import neodata as neodata_skill
 from backend.paths import ROOT
 from backend.research import runs as research_runs
@@ -43,6 +48,23 @@ from backend.research import runs as research_runs
 PUBLIC = ROOT / "src"
 CACHE_DIR = ROOT / ".cache"
 BACKTEST_ROOT = CACHE_DIR / "backtests"
+
+
+def market_cache_dir():
+    """Directory of market_snapshot.json only; ``TA_MARKET_CACHE_DIR`` isolates it.
+
+    Other caches (sessions, providers, backtests) keep using ``CACHE_DIR`` because the
+    acceptance contract scopes the override to the market snapshot file.
+    """
+    override = os.environ.get("TA_MARKET_CACHE_DIR", "").strip()
+    if not override:
+        return CACHE_DIR
+    path = Path(override)
+    return path if path.is_absolute() else ROOT / path
+
+
+MARKET_CACHE_DIR = market_cache_dir()
+
 BACKTESTS = backtest_jobs.Store(BACKTEST_ROOT)
 BACKTEST_LAB_HINT = ("未找到项目 Lab 环境：先运行一次 `python setup_env.py lab`，" 
                      "然后重新启动 `python main.py`；启动过程不会自动联网安装。")
@@ -64,6 +86,11 @@ TENCENT_PAGE_SIZE = 200
 MAX_TENCENT_DRIFT = 20
 QUOTE_TTL = 180
 HISTORY_TTL = 300
+# Realtime detail caches: intraday bars move once a minute, a single-stock quote is
+# the number the user watches, so quote is kept shortest.
+INTRADAY_TTL = 60
+DETAIL_QUOTE_TTL = 15
+MINUTE_KLINE_TTL = 60
 STOCK_CODE = re.compile(r"^(?:00|30|43|60|68|83|87|92)\d{4}$")
 FIELDS = "f2,f3,f4,f5,f6,f7,f8,f9,f10,f12,f13,f14,f15,f16,f17,f18,f20,f21,f23"
 
@@ -445,11 +472,50 @@ def fetch_sina_kline(code, period):
             "retrievedAt": dt.datetime.now(dt.timezone.utc).isoformat(), "bars": bars}
 
 
-def fetch_kline(code, period):
+def fetch_intraday(code):
+    """Real intraday trend (traded prices + true average) for one stock."""
+    try:
+        return market_detail.fetch_intraday(code)
+    except market_detail.DataUnavailable as exc:
+        raise DataUnavailable(str(exc)) from exc
+
+
+def fetch_quote(code):
+    """Real single-stock quote with a real five-level book when the source has one."""
+    try:
+        return market_detail.fetch_quote(code)
+    except market_detail.DataUnavailable as exc:
+        raise DataUnavailable(str(exc)) from exc
+
+
+def minute_frequency(period, freq):
+    """Normalise the ``freq`` query value; 1/5/15/30/60 only for period=minute."""
+    text = "" if freq is None else str(freq).strip()
+    if not text:
+        return 1 if period == "minute" else None
+    try:
+        frequency = int(text)
+    except ValueError:
+        raise ValueError("分钟频率仅支持 1/5/15/30/60") from None
+    if frequency not in market_detail.MINUTE_FREQUENCIES:
+        raise ValueError("分钟频率仅支持 1/5/15/30/60")
+    if period != "minute":
+        raise ValueError("仅 minute 周期支持 freq 参数")
+    return frequency
+
+
+def fetch_kline(code, period, freq=None):
     if not STOCK_CODE.fullmatch(code):
         raise ValueError("仅支持六位沪深京 A 股代码")
     if period not in ("day", "week", "month", "minute"):
         raise ValueError("不支持的 K 线周期")
+    if period == "minute":
+        try:
+            return market_detail.fetch_minute_kline(code, minute_frequency(period, freq))
+        except market_detail.DataUnavailable as exc:
+            raise DataUnavailable(str(exc)) from exc
+    if freq not in (None, ""):
+        raise ValueError("仅 minute 周期支持 freq 参数")
     if code.startswith(("43", "83", "87", "92")):
         try:
             return fetch_sina_kline(code, period)
@@ -471,11 +537,14 @@ class Cache:
         self.snapshot_at = 0.0
         self.retry_after = 0.0
         self.klines = {}
+        self.intraday = {}
+        self.quotes = {}
         self.refreshing = False
         self.condition = threading.Condition(self.lock)
         CACHE_DIR.mkdir(exist_ok=True)
+        MARKET_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         try:
-            self.snapshot = json.loads((CACHE_DIR / "market_snapshot.json").read_text(encoding="utf-8"))
+            self.snapshot = json.loads((MARKET_CACHE_DIR / "market_snapshot.json").read_text(encoding="utf-8"))
             self.snapshot_at = 0.0  # A disk snapshot is always visibly stale until refreshed.
         except (OSError, ValueError):
             pass
@@ -498,9 +567,9 @@ class Cache:
                 self.snapshot = result
                 self.snapshot_at = time.monotonic()
                 self.retry_after = 0.0
-            temp = CACHE_DIR / "market_snapshot.tmp"
+            temp = MARKET_CACHE_DIR / "market_snapshot.tmp"
             temp.write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-            os.replace(temp, CACHE_DIR / "market_snapshot.json")
+            os.replace(temp, MARKET_CACHE_DIR / "market_snapshot.json")
             return {**result, "stale": False}
         except (DataUnavailable, OSError, ValueError) as exc:
             with self.condition:
@@ -513,15 +582,37 @@ class Cache:
                 self.refreshing = False
                 self.condition.notify_all()
 
-    def get_kline(self, code, period):
-        key = (code, period)
+    def get_kline(self, code, period, freq=None):
+        frequency = minute_frequency(period, freq)
+        key = (code, period, frequency) if frequency is not None else (code, period)
+        ttl = MINUTE_KLINE_TTL if frequency is not None else HISTORY_TTL
         with self.lock:
             item = self.klines.get(key)
-            if item and time.monotonic() - item[0] < HISTORY_TTL:
+            if item and time.monotonic() - item[0] < ttl:
                 return item[1]
-        result = fetch_kline(code, period)
+        result = fetch_kline(code, period, frequency)
         with self.lock:
             self.klines[key] = (time.monotonic(), result)
+        return result
+
+    def get_intraday(self, code):
+        with self.lock:
+            item = self.intraday.get(code)
+            if item and time.monotonic() - item[0] < INTRADAY_TTL:
+                return item[1]
+        result = fetch_intraday(code)
+        with self.lock:
+            self.intraday[code] = (time.monotonic(), result)
+        return result
+
+    def get_quote(self, code):
+        with self.lock:
+            item = self.quotes.get(code)
+            if item and time.monotonic() - item[0] < DETAIL_QUOTE_TTL:
+                return item[1]
+        result = fetch_quote(code)
+        with self.lock:
+            self.quotes[code] = (time.monotonic(), result)
         return result
 
 
@@ -1364,14 +1455,26 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(503, {"message": str(exc), "source": SOURCE})
         if path.path == "/api/market/kline":
             params = parse_qs(path.query)
-            code = params.get("code", [""])[0]
-            period = params.get("period", ["day"])[0]
+            code = params.get("code", [""])[0].strip()
+            period = params.get("period", ["day"])[0].strip()
+            freq = params.get("freq", [None])[0]
             try:
-                return self.send_json(200, CACHE.get_kline(code, period))
+                return self.send_json(200, CACHE.get_kline(code, period, freq))
             except ValueError as exc:
                 return self.send_json(400, {"message": str(exc)})
             except DataUnavailable as exc:
                 return self.send_json(503, {"message": str(exc), "source": SOURCE})
+        if path.path in ("/api/market/intraday", "/api/market/quote"):
+            params = parse_qs(path.query)
+            code = params.get("code", [""])[0].strip()
+            try:
+                payload = (CACHE.get_intraday(code) if path.path == "/api/market/intraday"
+                           else CACHE.get_quote(code))
+                return self.send_json(200, payload)
+            except ValueError as exc:
+                return self.send_json(400, {"message": str(exc)})
+            except DataUnavailable as exc:
+                return self.send_json(503, {"message": str(exc)})
         if path.path.startswith("/api/"):
             return self.send_json(404, {"message": "接口不存在"})
         return super().do_GET()
