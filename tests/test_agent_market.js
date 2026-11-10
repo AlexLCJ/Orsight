@@ -360,5 +360,5 @@ test('the Skills list offers a controlled import panel', async () => {
     executor: 'method', status: 'available', available: true, selectable: true, toggleable: true, enabled: true })]));
   await flush();
   assert.ok(view.html().includes('id="amImportFile"'));
-  assert.ok(view.html().includes('脚本不会被保存或执行'));
+  assert.ok(view.html().includes('ZIP · 不超过 1 MB · 包含 SKILL.md'));
 });

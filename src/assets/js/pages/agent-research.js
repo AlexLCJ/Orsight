@@ -129,7 +129,7 @@
     if (!TERMINAL[status]) html += '<button type="button" class="ar-cancel" data-cancel-run="' + TA.esc(run.id) + '">停止研究</button>';
     else if (done) html += '<button type="button" class="ar-followup" data-followup-run="' + TA.esc(run.id) + '" data-followup-label="' +
       TA.esc(text(run.ticker)) + '">' + TA.icon('message', 'sm') + '基于此报告追问</button>';
-    return html + '<p class="ar-disclaimer">由 TradingAgents 原生四团队流程生成，以上内容仅供参考，不构成投资建议。</p></div>';
+    return html + '</div>';
   }
 
   TA.agentResearch = {

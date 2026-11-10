@@ -1,5 +1,7 @@
 # ADR 0002：回测任务、数据快照与 Notebook 产物契约
 
+> 2026-11-05 review 注记：本 ADR 保留现有实现及历史决策。[ADR 0004（提议）](./0004-backtest-workbench-and-run-artifacts.md)讨论工作台直接展示/编辑代码、源代码执行与新增结果账本；尚未实施，不据此改变本 ADR 的当前行为或旧产物。
+
 - 日期：2026-10-27
 - 状态：已实施（首个纵向切片），供独立测试会话验收
 - 关联：[PRD 7.2.5](../PRD.md)、[AI Solution 第 13 章](../AI%20Solution.md)、[JupyterLab 接入方案](../JupyterLab接入方案.md)

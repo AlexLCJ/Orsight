@@ -85,14 +85,15 @@
     if (state === 'queued' || state === 'running') {
       return '<div class="sd-job">' + head + '<div class="sd-progress" role="status"><span class="spinner"></span>' +
         (state === 'queued' ? '任务已排队，等待取数与计算…' : '正在取数并计算真实回测结果…') +
-        '<span class="sd-muted">页面会自动刷新，不编造进度百分比。</span></div></div>';
+        '</div></div>';
     }
     if (state === 'failed' || state === 'cancelled') {
       var error = job.error || {};
       return '<div class="sd-job">' + head + '<div class="ag-answer-error" role="alert"><div class="ag-answer-title">' +
         (state === 'cancelled' ? '任务已取消' : '回测未完成') + '</div><p>' + TA.esc(error.message || '任务没有生成结果') +
         (error.code ? '（' + TA.esc(error.code) + '）' : '') + '</p></div>' +
-        '<div class="sd-actions"><a class="btn btn-default btn-sm" href="#/backtest/report/' + jobId + '">查看任务日志</a></div></div>';
+        '<div class="sd-actions"><button type="button" class="btn btn-default btn-sm" data-wb-open="' + jobId + '">查看运行详情</button>' +
+        '<a class="btn btn-default btn-sm" href="#/backtest/report/' + jobId + '">旧版任务日志</a></div></div>';
     }
     var summary = job.summary || {};
     return '<div class="sd-job">' + head +
@@ -109,10 +110,12 @@
         '<div><span>胜率</span><b>' + pct(summary.winRate, 1) + '</b></div>' +
         '<div><span>期末权益</span><b>' + money(summary.finalEquity) + '</b></div>' +
       '</div>' +
-      '<p class="sd-muted">指标由本机确定性引擎计算，来自该任务保存的结果；不含样本外检验，不构成投资建议。</p>' +
+
       '<div class="sd-actions">' +
-        '<a class="btn btn-primary btn-sm" href="#/backtest/report/' + jobId + '">查看完整报告</a>' +
-        '<a class="btn btn-default btn-sm" href="#/backtest/code/' + jobId + '">代码查看</a>' +
+        '<button type="button" class="btn btn-primary btn-sm" data-wb-open="' + jobId + '">查看完整结果</button>' +
+        '<a class="btn btn-default btn-sm" href="#/backtest/workbench?job=' + jobId + '">展开工作台</a>' +
+        '<a class="btn btn-ghost btn-sm" href="#/backtest/report/' + jobId + '">查看完整报告</a>' +
+        '<a class="btn btn-ghost btn-sm" href="#/backtest/code/' + jobId + '">代码查看</a>' +
         '<button type="button" class="btn btn-default btn-sm" data-followup-backtest="' + jobId + '" data-followup-label="' +
           TA.esc(text(job.code) || jobId) + '">' + TA.icon('message', 'sm') + '基于这次结果追问</button>' +
       '</div></div>';

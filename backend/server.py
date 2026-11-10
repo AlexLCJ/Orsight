@@ -21,6 +21,7 @@ import math
 import os
 import re
 import signal
+import sqlite3
 import socket
 import threading
 import time
@@ -38,7 +39,11 @@ from backend.assistant import evidence as chat_evidence
 from backend.backtest import drafts as strategy_drafts
 from backend.backtest import engine as backtest_engine
 from backend.backtest import jobs as backtest_jobs
+from backend.backtest import strategy_store as workbench_strategies
+from backend.backtest.paper_account import PaperAccount
 from backend.data import benchmarks
+from backend.data.workspace import Workspace, WorkspaceError
+from backend.data import factors as real_factors
 from backend.data import market_detail
 from backend.data import neodata as neodata_skill
 from backend.paths import ROOT
@@ -534,7 +539,7 @@ class Cache:
     def __init__(self):
         self.lock = threading.Lock()
         self.snapshot = None
-        self.snapshot_at = 0.0
+        self.snapshot_at = None
         self.retry_after = 0.0
         self.klines = {}
         self.intraday = {}
@@ -545,21 +550,21 @@ class Cache:
         MARKET_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         try:
             self.snapshot = json.loads((MARKET_CACHE_DIR / "market_snapshot.json").read_text(encoding="utf-8"))
-            self.snapshot_at = 0.0  # A disk snapshot is always visibly stale until refreshed.
+            self.snapshot_at = None  # A disk snapshot has no live monotonic timestamp.
         except (OSError, ValueError):
             pass
 
     def get_snapshot(self):
         now = time.monotonic()
         with self.condition:
-            if self.snapshot is not None and now - self.snapshot_at < QUOTE_TTL:
+            if self.snapshot is not None and self.snapshot_at is not None and now - self.snapshot_at < QUOTE_TTL:
                 return {**self.snapshot, "stale": False}
             if self.snapshot is not None and now < self.retry_after:
                 return {**self.snapshot, "stale": True, "refreshError": "数据源刷新失败，稍后重试"}
             if self.refreshing:
                 self.condition.wait_for(lambda: not self.refreshing, timeout=45)
                 if self.snapshot is not None:
-                    return {**self.snapshot, "stale": time.monotonic() - self.snapshot_at >= QUOTE_TTL}
+                    return {**self.snapshot, "stale": self.snapshot_at is None or time.monotonic() - self.snapshot_at >= QUOTE_TTL}
             self.refreshing = True
         try:
             result = fetch_universe()
@@ -1301,6 +1306,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+        return True
 
     def send_notebook(self, path):
         data = path.read_bytes()
@@ -1311,6 +1317,17 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+        return True
+
+    def send_csv(self, filename, data):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", 'attachment; filename="%s"' % filename)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+        return True
 
     def backtest_api(self, path, query):
         """Backtest job API: the Python service is the only authority for state/results."""
@@ -1343,6 +1360,50 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(501, {"code": "JUPYTERLAB_NOT_CONNECTED", "status": "unavailable",
                                             "backtestId": backtest_id, "hint": BACKTEST_LAB_HINT,
                                             "message": BACKTEST_LAB_HINT})
+            if path == "/api/backtest/workbench/status" and self.command == "GET":
+                payload = BACKTESTS.workbench_status()
+                lab_available = bool(LAB_DEMO and LAB_DEMO.process.poll() is None)
+                payload["lab"] = {"available": lab_available,
+                                  "hint": "" if lab_available else BACKTEST_LAB_HINT}
+                payload["notebook"] = {"export": True,
+                                       "format": "ipynb",
+                                       "labRequired": False,
+                                       "note": "Notebook 是导出/高级研究格式，不是工作台主流程"}
+                return self.send_json(200, payload)
+            if path == "/api/backtest/strategies":
+                if self.command == "GET":
+                    items = BACKTESTS.strategies.list()
+                    if not items:
+                        BACKTESTS.strategies.ensure_default()
+                        items = BACKTESTS.strategies.list()
+                    return self.send_json(200, {"strategies": items,
+                                                "template": workbench_strategies.DEFAULT_TEMPLATE,
+                                                "limits": {"maxSourceBytes":
+                                                           workbench_strategies.MAX_SOURCE_BYTES}})
+                if self.command == "POST":
+                    body = self.read_json(256 * 1024)
+                    return self.send_json(201, {"strategy": BACKTESTS.strategies.create(body)})
+                raise backtest_jobs.JobError(405, "METHOD_NOT_ALLOWED",
+                                             "该策略接口不支持此请求方式")
+            if path == "/api/backtest/validate" and self.command == "POST":
+                body = self.read_json(256 * 1024)
+                return self.send_json(200, self._validate_strategy_source(body))
+            if path == "/api/backtest/workbench/jobs" and self.command == "POST":
+                return self.send_json(201, {"job": BACKTESTS.create_workbench(self.read_json(256 * 1024))})
+            if path.startswith("/api/backtest/strategies/"):
+                parts = path[len("/api/backtest/strategies/"):].split("/")
+                strategy_id = parts[0]
+                if len(parts) == 1 and self.command == "GET":
+                    return self.send_json(200, {"strategy": BACKTESTS.strategies.get(strategy_id)})
+                if len(parts) == 2 and parts[1] == "versions" and self.command == "POST":
+                    result = BACKTESTS.strategies.add_version(
+                        strategy_id, self.read_json(256 * 1024))
+                    return self.send_json(201, result)
+                if len(parts) == 3 and parts[1] == "versions" and self.command == "GET":
+                    return self.send_json(200, {"version": BACKTESTS.strategies.get_version(
+                        strategy_id, parts[2])})
+                raise backtest_jobs.JobError(405, "METHOD_NOT_ALLOWED",
+                                             "该策略接口不支持此请求方式")
             if path == "/api/backtest/jobs" and self.command == "GET":
                 limit = params.get("limit", ["50"])[0]
                 if not limit.isdigit():
@@ -1357,7 +1418,20 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(200, {"job": BACKTESTS.get(job_id)})
                 if action == "result" and self.command == "GET":
                     job, result = BACKTESTS.result(job_id, params.get("version", [None])[0])
-                    return self.send_json(200, {"job": job, "result": result})
+                    payload = {"job": job, "result": result,
+                               "availability": job.get("availability")
+                               or backtest_jobs.legacy_availability()}
+                    if isinstance(result.get("ledger"), dict):
+                        payload["ledger"] = result["ledger"]
+                    return self.send_json(200, payload)
+                if action == "workbench" and self.command == "GET":
+                    return self.send_json(200, BACKTESTS.workbench(job_id))
+                if action == "market" and self.command == "GET":
+                    return self.send_json(200, BACKTESTS.market_snapshot(job_id))
+                if action == "export" and self.command == "GET":
+                    kind = params.get("kind", [""])[0]
+                    filename, data = BACKTESTS.export_csv(job_id, kind)
+                    return self.send_csv(filename, data)
                 if action == "experiments" and self.command == "POST":
                     job, experiment = BACKTESTS.import_experiment(job_id)
                     return self.send_json(200, {"job": job, "experiment": experiment})
@@ -1378,12 +1452,100 @@ class Handler(SimpleHTTPRequestHandler):
                 raise backtest_jobs.JobError(405, "METHOD_NOT_ALLOWED", "该回测接口不支持此请求方式")
         except backtest_jobs.JobError as exc:
             return self.send_json(exc.status, {"code": exc.code, "message": exc.message})
+        except workbench_strategies.StrategyError as exc:
+            payload = {"code": exc.code, "message": exc.message}
+            if exc.errors:
+                payload["errors"] = exc.errors
+            return self.send_json(exc.status, payload)
+        except InvalidInput as exc:
+            return self.send_json(400, {"code": "INVALID_INPUT", "message": str(exc)})
         except (OSError, ValueError):
             return self.send_json(500, {"code": "BACKTEST_FAILED", "message": "回测接口处理失败"})
         return None
 
+    def _validate_strategy_source(self, body):
+        """Static compile/interface/import validation; ``ok`` is not a run promise."""
+        if not isinstance(body, dict):
+            raise backtest_jobs.JobError(400, "INVALID_INPUT", "校验请求需为对象")
+        unknown = sorted(set(body) - {"code", "params"})
+        if unknown:
+            raise backtest_jobs.JobError(400, "INVALID_INPUT",
+                                         "校验请求包含不支持的字段：%s" % "、".join(unknown))
+        result = workbench_strategies.validate_source(body.get("code"))
+        result["interface"].setdefault("on_bar", False)
+        if "params" in body:
+            try:
+                normalized = backtest_jobs.normalize_workbench_params(body.get("params"))
+            except backtest_jobs.backtest_engine.BacktestInputError as exc:
+                result["ok"] = False
+                result["errors"] = list(result["errors"]) + [{"code": exc.code,
+                                                             "message": exc.message}]
+            else:
+                result["params"] = normalized
+                result["paramsDigest"] = backtest_jobs.workbench_params_digest(normalized)
+                if result["ok"]:
+                    result["confirmation"] = {
+                        "codeSha256": result["codeSha256"],
+                        "paramsDigest": result["paramsDigest"],
+                    }
+        return result
+
+    def workspace_api(self, path):
+        """Single-user workspace and paper ledger. Reuse the local origin boundary."""
+        if not self.same_origin():
+            return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台访问用户数据"})
+        try:
+            store = Workspace(os.environ.get("TA_WORKSPACE_DB") or CACHE_DIR / "workspace" / "workspace.sqlite3")
+            if os.environ.get("TA_WORKSPACE_EXAMPLES", "1") != "0":
+                store.seed_examples()
+            if path.path == "/api/workspace" and self.command == "GET":
+                return self.send_json(200, store.snapshot())
+            if path.path == "/api/workspace/import-legacy" and self.command == "POST":
+                body = self.read_json(limit=4_200_000)
+                if not isinstance(body, dict) or set(body) != {"documents"}:
+                    raise InvalidInput("旧工作区请求字段不正确")
+                return self.send_json(200, store.import_legacy(body["documents"]))
+            if path.path == "/api/workspace/reset" and self.command == "POST":
+                if self.read_json() != {"confirmed": True}:
+                    raise InvalidInput("请确认重置示例数据")
+                store.seed_examples(reset=True)
+                return self.send_json(200, store.snapshot())
+            if path.path.startswith("/api/workspace/documents/") and self.command == "PUT":
+                body = self.read_json(limit=600_000)
+                if not isinstance(body, dict) or set(body) != {"value", "revision"}:
+                    raise InvalidInput("工作区请求字段不正确")
+                return self.send_json(200, {"document": store.put(path.path.rsplit("/", 1)[-1], body["value"], body["revision"])})
+            if path.path == "/api/workspace/export" and self.command == "GET":
+                payload = store.snapshot()
+                payload["paper"] = PaperAccount(store, CACHE.get_quote).read()
+                return self.send_json(200, payload)
+            if path.path == "/api/paper/account":
+                paper = PaperAccount(store, CACHE.get_quote)
+                if self.command == "GET":
+                    return self.send_json(200, paper.read())
+                if self.command == "POST":
+                    return self.send_json(201, paper.create(self.read_json()))
+            if path.path == "/api/paper/orders" and self.command == "POST":
+                return self.send_json(200, PaperAccount(store, CACHE.get_quote).order(self.read_json()))
+            if path.path == "/api/factors/calculate" and self.command == "GET":
+                code = parse_qs(path.query).get("code", [""])[0]
+                if not STOCK_CODE.fullmatch(code):
+                    raise InvalidInput("请输入六位 A 股代码")
+                return self.send_json(200, real_factors.calculate(CACHE.get_kline(code, "day"), code))
+            if path.path == "/api/factors/definitions" and self.command == "GET":
+                return self.send_json(200, {"definitions": real_factors.DEFINITIONS})
+            return self.send_json(405, {"code": "METHOD_NOT_ALLOWED", "message": "该数据接口不支持此操作"})
+        except (WorkspaceError, InvalidInput) as exc:
+            return self.send_json(getattr(exc, "status", 400), {"code": getattr(exc, "code", "INVALID_INPUT"), "message": str(exc)})
+        except (DataUnavailable, market_detail.DataUnavailable) as exc:
+            return self.send_json(502, {"code": "SOURCE_UNAVAILABLE", "message": str(exc)})
+        except (OSError, sqlite3.Error):
+            return self.send_json(503, {"code": "WORKSPACE_UNAVAILABLE", "message": "用户数据读写失败，请检查存储权限或稍后重试；旧账本未覆盖"})
+
     def do_GET(self):
         path = urlparse(self.path)
+        if path.path.startswith(("/api/workspace", "/api/paper/", "/api/factors/")):
+            return self.workspace_api(path)
         if path.path.startswith(("/api/agent/", "/jupyter/", "/api/backtest/")) and not self.same_origin():
             return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台访问助手和 Notebook"})
         if path.path.startswith('/jupyter/') and LAB_DEMO:
@@ -1958,6 +2120,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path.startswith(("/api/workspace", "/api/paper/", "/api/factors/")):
+            return self.workspace_api(urlparse(self.path))
         if path.startswith('/jupyter/') and LAB_DEMO:
             if not self.same_origin():
                 return self.send_json(403, {"code": "FORBIDDEN", "message": "只允许本机工作台访问 Notebook"})

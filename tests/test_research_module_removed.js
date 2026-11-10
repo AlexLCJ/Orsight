@@ -21,7 +21,7 @@ test('the top navigation no longer offers 研究 while Agent stays', () => {
   const shell = read('src/assets/js/components/shell.js');
   assert.ok(!/key:\s*'research'/.test(shell), 'research must not be a first-level module');
   for (const label of ['研报中心', '新闻舆情', '我的关注']) assert.ok(!shell.includes(label), label + ' must leave the navigation');
-  assert.match(shell, /key:\s*'agent', name: 'Agent'/);
+  assert.match(shell, /key:\s*'agent', name: '智能助手'/);
   assert.match(shell, /name: '投研智能助手'/);
 });
 

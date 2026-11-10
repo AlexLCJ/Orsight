@@ -249,7 +249,7 @@
       return '<div class="ag-answer-title">能力设置</div><p>' + TA.esc(message.text || '') + '</p>' +
         (typeof message.link === 'string' && /^#\/agent\/market[\w/?=&%.-]*$/.test(message.link)
           ? '<a class="ag-inline-link" href="' + TA.esc(message.link) + '">' + TA.esc(message.linkText || '打开能力市场') + TA.icon('chevronRight', 'sm') + '</a>' : '') +
-        '<p class="ag-config-note">只修改本机能力开关，未调用模型。</p>';
+        '';
     }
     if (message.kind === 'choose') {
       var list = Array.isArray(message.candidates) ? message.candidates.filter(function (c) {
@@ -279,7 +279,7 @@
       }
       return '<div class="ag-answer-title">策略草案</div>' + lead +
         TA.strategyDraft.cardHtml(draft, index) +
-        '<p class="sd-disclaimer">参数、计算与结果都由本机服务保存；确认前不运行回测，也不产生模型费用。</p>';
+        '';
     }
     if (message.kind === 'report') return '<div class="ag-answer-title">模型回答</div>' + reportHtml(message.report, message);
     if (message.kind === 'research') return TA.agentResearch.cardHtml(message.run, index);
@@ -289,7 +289,7 @@
   function feedHtml(record, busy, progress, suggestions) {
     if (!record) return '<div class="ag-chat-welcome"><div class="ag-brand-eyebrow"><span class="orsight-symbol" aria-hidden="true"></span><span class="ag-brand-wordmark"><span>ORSIGHT</span><span>观序</span></span></div>' +
       '<h1>看见规律，判断有据。</h1>' +
-      '<p>AI Research. Informed Decisions.<br><span>今天想研究什么？从一个问题开始，找到值得相信的证据。</span></p>' +
+      '<p>AI Research. Informed Decisions.</p>' +
       '<div class="ag-suggested" id="agSuggested">' + suggestionsHtml(suggestions || recommended(null, [], 0)) + '</div></div>';
     var messages = recordMessages(record).slice();
     if (busy && (!messages.length || messages[messages.length - 1].kind !== 'stream')) messages.push({ role: 'assistant', kind: 'loading' });
@@ -335,12 +335,12 @@
     var suggestions = recommended(suggestionSnapshot, [], suggestionBatch);
     if (!Object.prototype.hasOwnProperty.call(EFFORT_LEVEL, initialEffort)) initialEffort = 'standard';
     var html = '<div class="ag-stage" id="agStage"><aside class="ag-history-rail" id="agHistoryRail" aria-label="对话历史">' +
-      '<div class="ag-rail-head"><div><b>历史对话</b><span>问答同步保存在本机服务</span></div>' +
+      '<div class="ag-rail-head"><div><b>历史对话</b></div>' +
       '<button type="button" class="ag-rail-collapse" id="agRailCollapse" aria-label="收起历史对话" title="收起历史对话">' + TA.icon('layout', 'sm') + '</button></div>' +
       '<button type="button" class="ag-rail-new" id="agNew">' + TA.icon('plus', 'sm') + '新对话</button>' +
       '<label class="ag-rail-search">' + TA.icon('search', 'sm') + '<input id="agHistorySearch" type="search" placeholder="搜索对话" autocomplete="off" aria-label="搜索历史对话"></label>' +
       '<div class="ag-history-list" id="agHistoryList">' + historyListHtml(selected && selected.id, '') + '</div>' +
-      '<div class="ag-rail-foot"><a class="ag-market-entry" href="#/agent/market?tab=teams">' + TA.icon('grid', 'sm') + '<b>能力市场</b></a><span>问答保存在本机 .cache，换浏览器也能找回</span></div></aside>' +
+      '<div class="ag-rail-foot"><a class="ag-market-entry" href="#/agent/market?tab=teams">' + TA.icon('grid', 'sm') + '<b>能力市场</b></a></div></aside>' +
       '<button type="button" class="ag-history-scrim" id="agHistoryScrim" aria-label="关闭历史对话" hidden></button>' +
       '<div class="ag-chat-panel"><header class="ag-chat-header"><div class="ag-chat-heading">' +
       '<button type="button" class="ag-history-toggle" id="agHistoryToggle" aria-label="收起历史对话" aria-controls="agHistoryRail" aria-expanded="true" title="收起历史对话">' + TA.icon('layout') + '</button>' +
@@ -1104,6 +1104,12 @@
       TA.on(stage, 'click', '[data-sd-confirm]', function (event, button) {
         confirmDraft(Number(button.getAttribute('data-sd-confirm')), button);
       });
+      TA.on(stage, 'click', '[data-wb-open]', function (event, button) {
+        event.preventDefault();
+        if (TA.backtestWorkbench && typeof TA.backtestWorkbench.openPanel === 'function') {
+          TA.backtestWorkbench.openPanel(button.getAttribute('data-wb-open'));
+        }
+      });
       TA.on(stage, 'click', '[data-sd-edit]', function (event, button) {
         reopenDraft(Number(button.getAttribute('data-sd-edit')), button);
       });
@@ -1255,7 +1261,7 @@
   }
   function providerListHtml(list) {
     if (!list.length) return '<div class="ag-provider-empty">' + TA.icon('cpu') + '<div><b>还没有配置模型</b>' +
-      '<p>在下方选择 DeepSeek、通义千问、Kimi、智谱 GLM 或自定义接口，填写模型名称后保存。</p></div></div>';
+      '</div></div>';
     return list.map(function (item) {
       return '<div class="ag-provider-item"><span class="ag-provider-mark">' + TA.icon(item.type === 'custom' ? 'server' : 'cpu', 'sm') + '</span>' +
         '<div class="ag-provider-item-main"><div class="ag-provider-item-title"><b>' + TA.esc(item.name) + '</b>' +
@@ -1272,26 +1278,26 @@
   }
   function providerFormHtml(editing) {
     var preset = presetOf(editing ? editing.type : PROVIDER_PRESETS[0].id);
-    return '<div class="ag-config-section-title"><b>' + (editing ? '编辑：' + TA.esc(editing.name) : '添加模型 API') + '</b><span>均按 OpenAI 兼容接口接入</span></div>' +
+    return '<div class="ag-config-section-title"><b>' + (editing ? '编辑：' + TA.esc(editing.name) : '添加模型 API') + '</b></div>' +
       '<div class="ag-provider-list ag-provider-grid" role="radiogroup" aria-label="模型提供方">' + PROVIDER_PRESETS.map(function (item) {
         var active = item.id === preset.id;
         return '<button type="button" class="ag-provider' + (active ? ' selected' : '') + '" role="radio" aria-checked="' + active + '" data-provider="' + item.id + '">' +
           '<span class="ag-provider-mark">' + TA.icon(item.id === 'custom' ? 'server' : 'cpu', 'sm') + '</span><span class="ag-provider-copy"><b>' + item.name +
-          '</b><small>' + (item.baseUrl ? '官方地址已预填' : '本地 / 自部署') + '</small></span><span class="ag-provider-check">' + TA.icon('check', 'sm') + '</span></button>';
+          '</b><small>' + (item.baseUrl ? '' : '本地 / 自部署') + '</small></span><span class="ag-provider-check">' + TA.icon('check', 'sm') + '</span></button>';
       }).join('') + '</div>' +
       '<label>显示名称<input id="agCfgName" type="text" maxlength="40" value="' + TA.esc(editing ? editing.name : preset.name) + '" autocomplete="off"></label>' +
       '<label>API 地址<input id="agCfgBaseUrl" type="url" maxlength="200" value="' + TA.esc(editing ? editing.baseUrl : preset.baseUrl) +
         '" placeholder="例如 http://127.0.0.1:8000/v1" autocomplete="off"></label>' +
       '<label>模型名称<textarea id="agCfgModels" rows="3" placeholder="每行一个，例如 ' + TA.esc(preset.example) + '">' +
-        TA.esc(editing ? editing.models.join('\n') : '') + '</textarea><small>同一提供方可填多个模型，以平台控制台显示的名称为准；对话页会逐个列出。</small></label>' +
+        TA.esc(editing ? editing.models.join('\n') : '') + '</textarea></label>' +
       '<label>API 密钥<input id="agCfgKey" type="password" maxlength="500" autocomplete="new-password" spellcheck="false" placeholder="' +
-        (editing && editing.hasKey ? '已保存（' + TA.esc(editing.keyHint) + '），留空则保持不变' : '粘贴平台提供的 API Key；本地模型不需要可留空') + '">' +
-        '<small>密钥只保存在你本机的 TradingAssistant/.cache/agent_providers.json（不进 Git），不写入浏览器存储，保存后页面不再显示明文。</small></label>' +
+        (editing && editing.hasKey ? '已保存（' + TA.esc(editing.keyHint) + '），留空则保持不变' : 'API Key') + '">' +
+        '</label>' +
       (editing && editing.hasKey ? '<label class="ag-config-check"><input type="checkbox" id="agCfgClearKey">清除已保存的密钥</label>' : '') +
       '<p class="ag-config-error" id="agCfgError" role="alert" hidden></p>' +
       '<div class="ag-config-actions"><button type="button" class="ag-config-save" id="agCfgSave">' + (editing ? '保存修改' : '保存') + '</button>' +
       (editing ? '<button type="button" class="ag-config-cancel" id="agCfgCancel">取消编辑</button>' : '') + '</div>' +
-      '<p>保存配置不会调用模型。保存后可在上方列表“测试连接”（读取模型列表，通常免费）或“对话测试”（一次 1 Token 请求）。</p>';
+      '';
   }
 
   P.agentConfig = function (params) {
@@ -1299,16 +1305,13 @@
       return { html: '', mount: function () { TA.router.go('/agent/market?tab=tools', true); } };
     }
     var html = crumbs('AI 配置') +
-      '<div class="ag-config-page"><div class="ag-config-title"><div><h1>AI 配置</h1><p>在这里添加大模型 API，例如 DeepSeek、通义千问、智谱 GLM。这里配置了哪些模型，对话页的「选择模型」就只列出哪些。</p></div>' +
+      '<div class="ag-config-page"><div class="ag-config-title"><div><h1>AI 配置</h1></div>' +
       '<div class="ag-config-title-actions"><a href="#' + TA.esc(TA.agentContext.returnPath()) + '" class="ag-config-back">' + TA.icon('arrowLeft', 'sm') + '返回对话</a></div></div>' +
       '<div class="ag-config-layout"><section class="ag-config-main" aria-label="模型 API 设置">' +
       '<div class="ag-config-section"><div class="ag-config-section-title"><b>已配置的模型</b><span id="agProviderCount"></span></div>' +
       '<div class="ag-provider-saved" id="agProviderList"></div></div>' +
       '<div class="ag-config-section ag-config-fields" id="agProviderForm"></div></section>' +
-      '<aside class="ag-config-aside"><div class="ag-config-aside-icon">' + TA.icon('cpu') + '</div><h2>模型 API 共用一套</h2>' +
-      '<p>这里仅维护模型提供方、接口地址、密钥与模型名称。保存后，在对话页选择对应模型。</p>' +
-      '<p>密钥只保存在本机，不随对话或能力目录回传。修改模型配置后，后续请求使用新的配置。</p>' +
-      '<small>保存成功不等于连接可用：请用“测试连接”确认地址与密钥，再用“对话测试”确认模型名称可用。</small></aside></div></div>';
+      '</div></div>';
     return { html: html, mount: function (root) {
       var providers = [];
       var editing = null;

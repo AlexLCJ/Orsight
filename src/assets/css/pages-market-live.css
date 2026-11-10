@@ -15,6 +15,16 @@
   box-shadow: 0 0 0 3px var(--success-soft);
 }
 .live-auto-indicator.stale i { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.live-dashboard-head { align-items: center; }
+.live-dashboard-head .page-actions { align-items: center; gap: 16px; }
+.live-updated-at { font-size: 13px; gap: 6px; }
+.live-updated-at i { margin-right: 3px; }
+.live-updated-at time { font-variant-numeric: tabular-nums; }
+.live-snapshot-state { color: var(--warn); }
+@media (max-width: 600px) {
+  .live-dashboard-head .page-actions { gap: 10px; flex-wrap: wrap; }
+  .live-updated-at { font-size: 12px; }
+}
 .live-index-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .live-overview-grid,
 .live-lists-grid {

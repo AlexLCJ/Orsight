@@ -10,7 +10,7 @@
   function head(title, sub, actions) {
     return '<div class="page-head"><div class="ph-left">' +
       '<div class="page-title">' + title + '</div>' +
-      '<div class="page-sub">' + sub + '</div>' +
+
       '</div><div class="page-actions">' + (actions || '') + '</div></div>';
   }
   function delayChip() {
@@ -267,7 +267,7 @@
       '</div>';
 
     html += '<div class="table-wrap"><div class="table-bar">' +
-      '<div class="tb-left"><span class="text-sm muted">拖拽行可调整顺序 · 点击行进入个股详情</span></div>' +
+      '<div class="tb-left"></div>' +
       '<div class="tb-right"><button class="btn btn-default btn-sm" id="exportWl">' + TA.icon('download') + '导出</button></div>' +
       '</div><div id="wlTable"></div></div>';
 
@@ -885,8 +885,6 @@
 
     html += '<div class="table-wrap"><div id="alertList"></div></div>';
 
-    html += '<div class="notice mt16"><span class="n-icon">' + TA.icon('info') + '</span>' +
-      '<div>预警依赖行情源轮询，实际触发可能有 1~3 分钟延迟；微信通道需先在<b>设置 → 通知设置</b>中绑定。</div></div>';
 
     return {
       html: html,
