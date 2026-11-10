@@ -104,6 +104,26 @@ class InputTests(unittest.TestCase):
             self.assertEqual(emitted.call_count, 2)
 
 
+class ProxyTests(unittest.TestCase):
+    def test_macos_system_proxy_is_detected_for_cli_workers(self):
+        sample = '''<dictionary> {
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7890
+  HTTPSProxy : 127.0.0.1
+}'''
+        env = runs._proxy_from_scutil(sample)
+        self.assertEqual(env["HTTP_PROXY"], "http://127.0.0.1:7890")
+        self.assertEqual(env["HTTPS_PROXY"], "http://127.0.0.1:7890")
+        self.assertIn("127.0.0.1", env["NO_PROXY"])
+
+    def test_disabled_or_incomplete_proxy_is_ignored(self):
+        self.assertEqual(runs._proxy_from_scutil(""), {})
+        self.assertEqual(runs._proxy_from_scutil("<dictionary> { HTTPEnable : 0 }"), {})
+
+
 class EnvironmentIsolationTests(unittest.TestCase):
     def test_dotenv_discovery_and_loading_are_disabled_before_upstream_import(self):
         find = Mock(side_effect=AssertionError("must not search for host credentials"))

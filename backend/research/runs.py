@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import sys
 import threading
 import time
 
@@ -45,6 +46,44 @@ TERMINAL = {"complete", "partial", "failed", "cancelled"}
 ENV_ALLOW = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATH", "PATHEXT", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA",
              "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
              "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+
+
+def _proxy_from_scutil(text):
+    """Parse macOS `scutil --proxy` into requests/curl-compatible proxy env.
+
+    CLI workers do not inherit the macOS System Settings proxy, and yfinance /
+    curl_cffi only honor environment variables.  Keeping this parser pure makes
+    the behavior testable without touching the host network configuration.
+    """
+    values = {}
+    for line in str(text or "").splitlines():
+        match = re.match(r"\s*([A-Za-z]+)\s*:\s*(.*?)\s*$", line)
+        if match:
+            values[match.group(1)] = match.group(2)
+    env = {}
+    http = values.get("HTTPProxy", "")
+    https = values.get("HTTPSProxy", "")
+    if values.get("HTTPEnable") == "1" and http and values.get("HTTPPort"):
+        value = "http://%s:%s" % (http, values["HTTPPort"])
+        env.update(HTTP_PROXY=value, http_proxy=value)
+    if values.get("HTTPSEnable") == "1" and https and values.get("HTTPSPort"):
+        value = "http://%s:%s" % (https, values["HTTPSPort"])
+        env.update(HTTPS_PROXY=value, https_proxy=value)
+    if env:
+        env.update(NO_PROXY="127.0.0.1,localhost,::1", no_proxy="127.0.0.1,localhost,::1")
+    return env
+
+
+def _macos_proxy_env():
+    if sys.platform != "darwin":
+        return {}
+    try:
+        result = subprocess.run(["scutil", "--proxy"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    if result.returncode:
+        return {}
+    return _proxy_from_scutil(result.stdout)
 
 
 class RunError(Exception):
@@ -218,6 +257,13 @@ class RunManager:
     def _execute(self, run_id, job):
         secret = job["provider"]["apiKey"]
         env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
+        # A terminal-launched server often has the macOS System Settings proxy
+        # active but no HTTP(S)_PROXY env vars.  Research data tools are CLI
+        # HTTP clients (yfinance/curl_cffi), so without this fallback they bypass
+        # the user's proxy and Yahoo can return 403/429 even though the browser
+        # and other terminal commands work.  Shell-provided values always win.
+        for key, value in _macos_proxy_env().items():
+            env.setdefault(key, value)
         # The worker is started with ``-m``; make the package importable even when a
         # caller (or a test) runs it from another working directory. This is an
         # internal path, not a requirement on the user's PYTHONPATH.
