@@ -219,7 +219,7 @@
       '<header class="sd-head">' + headerHtml(stock) + '</header>' +
       '<div class="sd-summary" id="sdSummary" aria-label="行情摘要">' + summaryHtml(values, '市盈率TTM') + '</div>' +
       '<div class="sd-more-row"><button type="button" class="sd-more-btn" id="sdMoreMetricsBtn" aria-expanded="false" hidden>更多口径</button>' +
-      '<span class="sd-more-hint">开高低收/量额之外的真实报价口径</span></div>' +
+      '</div>' +
       '<div class="sd-extra-metrics" id="sdExtraMetrics" hidden></div>' +
       '<div class="sd-warn" id="sdWarn" hidden></div>' +
       '<div class="sd-grid sd-book-off' + (saved.railOpen ? ' sd-rail-open' : '') + '" id="sdGrid">' +
@@ -286,7 +286,7 @@
       '<div class="sd-chart-error" id="sdChartError" hidden>' +
       '<div class="sd-chart-error-body"><b>真实行情暂不可用</b><p id="sdChartErrorMsg"></p>' +
       '<div class="sd-chart-error-actions"><button type="button" class="btn btn-default btn-sm" id="sdRetry">重试</button>' +
-      '<span class="muted text-xs">不会改用模拟数据</span></div></div></div>' +
+      '</div></div></div>' +
       '</div>' +
       '<div class="sd-foot">' +
       '<div class="sd-foot-meta">' +
@@ -295,7 +295,7 @@
       '<span id="sdMetaUnit">成交量单位：—</span><span class="sd-foot-sep">·</span>' +
       '<span id="sdMetaRetrieved">来源时间 —</span><span class="sd-foot-sep">·</span>' +
       '<span id="sdViewInfo">—</span></div>' +
-      '<div class="sd-foot-help">顶部为最新报价；图表为来源历史口径，悬停不会覆盖上方最新报价。拖动或双指左右滑动平移 · 滚轮/双指捏合缩放 · 双击重置</div>' +
+
       '</div>' +
       '</section>' +
       '<aside class="sd-book" id="sdBook" aria-label="五档盘口" hidden>' +
@@ -332,7 +332,7 @@
     return {
       html: '<div class="crumbs"><a href="#/market/dashboard">行情看板</a><span class="sep">/</span><span>个股详情</span></div>' +
         '<div class="page-head"><div class="ph-left"><div class="page-title">' + TA.esc(code) + ' <span class="text-sm muted">个股详情</span></div>' +
-        '<div class="page-sub">正在读取沪深京 A 股真实行情…</div></div></div>' +
+        '</div></div>' +
         '<div class="card"><div class="card-body">请稍候，首次加载需分页核对完整股票列表；不会展示模拟行情。</div></div>',
       mount: function (root) {
         if (requested || TA.marketLive.error()) return;
@@ -1048,9 +1048,11 @@
         if (lists[0].items.indexOf(code) < 0) { lists[0].items.push(code); added = true; }
         return lists;
       });
-      TA.shell.refreshSidebarBadges();
-      renderRail();
-      TA.ui.toast({ title: added ? '已加入自选' : '已在自选清单中', type: added ? 'success' : 'info' });
+      TA.store.flush().then(function () {
+        TA.shell.refreshSidebarBadges();
+        renderRail();
+        TA.ui.toast({ title: added ? '已加入自选' : '已在自选清单中', type: added ? 'success' : 'info' });
+      }).catch(function () {});
     };
     query('#sdRailToggle').onclick = function () {
       saved.railOpen = !saved.railOpen;

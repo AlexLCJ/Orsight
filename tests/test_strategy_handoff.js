@@ -55,7 +55,7 @@ function click(app, id) {
 
 test('a strategy that is exactly a MA cross opens an assistant draft with its version', async () => {
   const app = harness();
-  TA_pages(app).strategies().mount({});
+  TA_pages(app).strategies().mount({ querySelector() { return {}; } });
   click(app, 'st_ma');
   await flush();
   assert.equal(app.calls.services.length, 1);
@@ -70,7 +70,7 @@ test('a strategy that is exactly a MA cross opens an assistant draft with its ve
 
 test('a Demo strategy outside the v1 rule scope is explained and never silently converted', async () => {
   const app = harness();
-  TA_pages(app).strategies().mount({});
+  TA_pages(app).strategies().mount({ querySelector() { return {}; } });
   click(app, 'st_price');
   await flush();
   assert.equal(app.calls.services.length, 0, 'unsupported rules must not create a draft or job');

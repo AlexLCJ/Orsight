@@ -395,6 +395,21 @@ class MarketDetailAdapterTests(unittest.TestCase):
 
 
 class MarketDetailServerTests(unittest.TestCase):
+    def test_disk_snapshot_is_stale_even_when_monotonic_clock_starts_near_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            saved = {"retrievedAt": "2026-11-06T07:31:44+00:00", "stocks": [{"code": "600519"}]}
+            (directory / "market_snapshot.json").write_text(json.dumps(saved), encoding="utf-8")
+            with patch.object(server, "MARKET_CACHE_DIR", directory), \
+                 patch.object(server.time, "monotonic", return_value=0.05), \
+                 patch.object(server, "fetch_universe", side_effect=server.DataUnavailable("offline")) as fetch:
+                cache = server.Cache()
+                result = cache.get_snapshot()
+                fetch.assert_called_once()
+                self.assertTrue(result["stale"])
+                self.assertEqual(result["retrievedAt"], saved["retrievedAt"])
+                self.assertEqual(result["refreshError"], "offline")
+
     def make_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
             with patch.object(server, "MARKET_CACHE_DIR", Path(tmp)):

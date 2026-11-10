@@ -1,7 +1,7 @@
 /* ==========================================================
    services.js — 前端业务服务网关 / 后端与 AI 接口预留
 
-   页面当前默认使用 local 适配器（TA.mock + TA.store）。接入后端时：
+   保留原页面服务合同，用户业务状态由 TA.store 接后端数据库。适配器配置：
      1. TA.services.configure({ mode: 'http', apiBase: '/api', aiBase: '/ai' })
      2. 用 TA.services.register(name, adapter) 替换单项能力；或直接使用 http()
      3. 页面只调用 TA.services.call(name, payload)，无需关心数据来源
@@ -242,6 +242,48 @@
         return http('backtest/jobs/' + encodeURIComponent(p.id) + '/versions', { method: 'POST', body: { note: (p && p.note) || '' } });
       },
       'backtest.status': function () { return http('backtest/status'); }
+      ,
+      // ---- 回测工作台（2026-11-05 新增）----
+      'backtest.workbench.status': function () { return http('backtest/workbench/status'); },
+      'backtest.strategy.list': function () {
+        return http('backtest/strategies').then(function (data) { return (data && data.strategies) || []; });
+      },
+      'backtest.strategy.create': function (p) {
+        return http('backtest/strategies', { method: 'POST', body: p || {} }).then(function (data) { return data && data.strategy; });
+      },
+      'backtest.strategy.get': function (p) {
+        if (!p || !/^st_[0-9a-f]{12}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '策略编号不正确');
+        return http('backtest/strategies/' + encodeURIComponent(p.id)).then(function (data) { return data && data.strategy; });
+      },
+      'backtest.strategy.version': function (p) {
+        if (!p || !/^st_[0-9a-f]{12}$/.test(p.id || '') || !/^sv_[0-9a-f]{12}$/.test(p.sourceVersionId || '')) {
+          throw serviceError('INVALID_INPUT', '策略版本编号不正确');
+        }
+        return http('backtest/strategies/' + encodeURIComponent(p.id) + '/versions/' +
+          encodeURIComponent(p.sourceVersionId)).then(function (data) { return data && data.version; });
+      },
+      'backtest.strategy.saveVersion': function (p) {
+        if (!p || !/^st_[0-9a-f]{12}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '策略编号不正确');
+        return http('backtest/strategies/' + encodeURIComponent(p.id) + '/versions', {
+          method: 'POST', body: { code: p.code, note: p.note || '' }, timeout: 30000
+        });
+      },
+      'backtest.validate': function (p) {
+        return http('backtest/validate', { method: 'POST', body: { code: (p && p.code) || '' }, timeout: 30000 });
+      },
+      'backtest.workbench.job.create': function (p) {
+        return http('backtest/workbench/jobs', { method: 'POST', body: p || {}, timeout: 30000 });
+      },
+      'backtest.workbench.context': function (p) {
+        if (!p || !/^bt_[0-9a-f]{12}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '回测编号不正确');
+        return http('backtest/jobs/' + encodeURIComponent(p.id) + '/workbench');
+      },
+      'backtest.exportUrl': function (p) {
+        if (!p || !/^bt_[0-9a-f]{12}$/.test(p.id || '')) throw serviceError('INVALID_INPUT', '回测编号不正确');
+        var base = String(config.apiBase || '').replace(/\/$/, '');
+        return base + '/backtest/jobs/' + encodeURIComponent(p.id) + '/export?kind=' +
+          encodeURIComponent(p.kind || 'fills');
+      }
     };
   }
 
@@ -387,7 +429,17 @@
       backtestLabOpen: 'backtest.lab.open',
       backtestNotebookDownload: 'backtest.notebook.download',
       backtestNotebookVersion: 'backtest.notebook.version',
-      backtestStatus: 'backtest.status'
+      backtestStatus: 'backtest.status',
+      backtestWorkbenchStatus: 'backtest.workbench.status',
+      backtestStrategyList: 'backtest.strategy.list',
+      backtestStrategyCreate: 'backtest.strategy.create',
+      backtestStrategyGet: 'backtest.strategy.get',
+      backtestStrategyVersion: 'backtest.strategy.version',
+      backtestStrategySaveVersion: 'backtest.strategy.saveVersion',
+      backtestValidate: 'backtest.validate',
+      backtestWorkbenchJobCreate: 'backtest.workbench.job.create',
+      backtestWorkbenchContext: 'backtest.workbench.context',
+      backtestExportUrl: 'backtest.exportUrl'
     },
 
     configure: function (next) {

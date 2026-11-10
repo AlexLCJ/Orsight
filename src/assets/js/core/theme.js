@@ -25,8 +25,8 @@
     },
 
     init: function () {
-      // 每次打开 Demo 都以浅色开始；本次浏览仍可手动切换深色。
-      Theme.apply('light');
+      // Preserve the user's display preference; a new workspace starts in light.
+      Theme.apply(TA.store.settings().theme === 'dark' ? 'dark' : 'light');
 
       var btn = TA.$('#themeToggle');
       if (btn) btn.addEventListener('click', function () {
