@@ -1,3 +1,9 @@
+## Single active project
+
+- 负责人已于 2026-11-10 要求统一为一个项目：日常开发、测试和产品启动都在 `/Users/changjunli/Documents/Proj/TradingAssistant`，使用 `dev/chandli`。
+- 助手启动与用户启动均使用该目录的 `python main.py`，默认 `http://127.0.0.1:8765/`；已有实例直接复用。不要再在旧 `backtest-workbench` 工作树启动另一套产品预览。
+- 自动化夹具可以使用临时端口和临时数据，但不能把夹具或其他工作树预览当作用户实际服务的验收结果；交付前核对实际 8765 入口。
+
 # Repository workflow
 
 - 日常开发在 `dev/chandli` 分支进行，提交和推送到该开发分支。

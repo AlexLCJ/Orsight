@@ -230,14 +230,12 @@
       '<div class="crumbs"><a href="#/trade">模拟跟踪</a><span class="sep">/</span><span>跟踪总览</span></div>' +
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">模拟跟踪 · 账户总览 <span class="tag outline">仅模拟</span></div>' +
-        '<div class="page-sub">虚拟资金 ' + fmt.money(a.init) + ' · 数据每日收盘后更新（演示）</div>' +
+        '<div class="page-meta">虚拟资金 ' + fmt.money(a.init) + '</div>' +
       '</div><div class="page-actions">' +
         '<a class="btn btn-default" href="#/trade/positions">' + TA.icon('briefcase') + '持仓</a>' +
         '<a class="btn btn-default" href="#/trade/records">' + TA.icon('list') + '交易记录</a>' +
         '<button class="btn btn-primary" id="quickOrder">' + TA.icon('plus') + '快速下单</button>' +
       '</div></div>' +
-      '<div class="td-compliance"><span class="n-icon">' + TA.icon('shield') + '</span>' +
-        '<div><b>模拟交易，不构成投资建议。</b>本账户为虚拟资金，所有成交均为模拟，<b>不对接任何券商、不做实盘</b>。请以本人券商 App 的真实数据为准。</div></div>' +
       '<div class="stat-grid mt16">' +
         TA.table.stat('总资产', fmt.money(a.total), (a.pnl >= 0 ? '▲ ' : '▼ ') + fmt.sign(a.pnl), fmt.dir(a.pnl), '初始资金 ' + fmt.money(a.init)) +
         TA.table.stat('可用资金', fmt.money(a.cash), '可用于买入', '', '含未成交冻结') +
@@ -299,12 +297,10 @@
       '<div class="crumbs"><a href="#/trade">模拟跟踪</a><span class="sep">/</span><span>模拟持仓</span></div>' +
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">模拟持仓 <span class="tag outline">仅模拟</span></div>' +
-        '<div class="page-sub">共 ' + a.positions.length + ' 只 · 持仓市值 ' + fmt.money(a.mv) + ' · 可用资金 ' + fmt.money(a.cash) + '</div>' +
+        '<div class="page-meta">共 ' + a.positions.length + ' 只 · 持仓市值 ' + fmt.money(a.mv) + ' · 可用资金 ' + fmt.money(a.cash) + '</div>' +
       '</div><div class="page-actions">' +
         '<button class="btn btn-primary" id="posOrder">' + TA.icon('plus') + '快速下单</button>' +
       '</div></div>' +
-      '<div class="td-compliance"><span class="n-icon">' + TA.icon('shield') + '</span>' +
-        '<div>模拟持仓，仅供练习。<b>不构成投资建议</b>，实盘请以券商 App 为准。</div></div>' +
       '<div class="table-wrap mt16"><div id="posTable"></div></div>';
 
     return {
@@ -378,7 +374,7 @@
       '<div class="crumbs"><a href="#/trade">模拟跟踪</a><span class="sep">/</span><span>交易记录</span></div>' +
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">交易记录 <span class="tag outline">仅模拟</span></div>' +
-        '<div class="page-sub">共 ' + all.length + ' 条 · 含历史模拟成交与你的手动下单</div>' +
+        '<div class="page-meta">共 ' + all.length + ' 条</div>' +
       '</div><div class="page-actions">' +
         '<button class="btn btn-default" id="recExport">' + TA.icon('download') + '导出 CSV</button>' +
       '</div></div>' +
@@ -503,10 +499,8 @@
       '<div class="crumbs"><a href="#/trade">模拟跟踪</a><span class="sep">/</span><span>盈亏分析</span></div>' +
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">盈亏分析 <span class="tag outline">仅模拟</span></div>' +
-        '<div class="page-sub">账户累计盈亏 ' + fmt.sign(a.pnl) + '（' + fmt.pct(a.pnlPct) + '）· 归因与胜率为估算口径</div>' +
+        '<div class="page-meta">账户累计盈亏 ' + fmt.sign(a.pnl) + '（' + fmt.pct(a.pnlPct) + '）</div>' +
       '</div></div>' +
-      '<div class="td-compliance"><span class="n-icon">' + TA.icon('info') + '</span>' +
-        '<div>本页归因、月度盈亏与胜率为<b>基于样本的估算</b>，仅用于演示盈亏结构，<b>不构成真实业绩承诺</b>。</div></div>' +
       '<div class="board-grid mt16">' +
         '<div class="card"><div class="card-head"><span class="ct">收益归因（估算）</span>' +
           '<span class="ch-hint">选股 / 择时 / 行业</span></div>' +
@@ -516,7 +510,7 @@
           '<div class="card-body"><div id="benchChart" style="height:220px"></div></div></div>' +
       '</div>' +
       '<div class="card mt16"><div class="card-head"><span class="ct">月度盈亏</span>' +
-        '<span class="ch-hint">正红负绿 · 估算</span></div>' +
+        '<span class="tag outline">估算</span></div>' +
         '<div class="card-body"><div id="monthChart" style="height:200px"></div></div></div>' +
       '<div class="card mt16"><div class="card-head"><span class="ct">交易统计</span></div>' +
         '<div class="card-body"><div class="grid grid-3 td-stat-grid">' +
@@ -531,7 +525,7 @@
     function statBox(label, value, unit, hint, color) {
       return '<div class="td-stat"><div class="k">' + label + '</div>' +
         '<div class="v" style="color:' + color + '">' + value + '<span class="u">' + unit + '</span></div>' +
-        '<div class="h">' + hint + '</div></div>';
+        '</div>';
     }
 
     return {

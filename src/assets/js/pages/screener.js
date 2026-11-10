@@ -113,7 +113,7 @@
       '<div class="crumbs"><a href="#/screener">选股</a><span class="sep">/</span><span>股票筛选器</span></div>' +
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">股票筛选器</div>' +
-        '<div class="page-sub">全程点选，不用写代码 · 条件改动即时预览命中数</div>' +
+
       '</div><div class="page-actions">' +
         '<a class="btn btn-default" href="#/screener/templates">' + TA.icon('layers') + '模板库</a>' +
         '<button class="btn btn-default" id="saveCond">' + TA.icon('save') + '保存条件</button>' +
@@ -124,7 +124,7 @@
       '<div>' +
         '<div id="condArea"></div>' +
         '<div class="card">' +
-          '<div class="card-head"><span class="ct">排除条件</span><span class="ch-hint">命中任一即剔除</span>' +
+          '<div class="card-head"><span class="ct" title="命中任一即剔除">排除条件</span>' +
             '<span class="spacer"></span><button class="btn btn-ghost btn-sm" id="addExclude">' + TA.icon('plus') + '添加</button></div>' +
           '<div class="card-body" id="excludeArea"></div>' +
         '</div>' +
@@ -163,7 +163,7 @@
               '<div class="cond-group-body">' +
                 (g.conds.length ? g.conds.map(function (c, ci) {
                   return condRowHtml(gi, ci, c);
-                }).join('') : '<div class="cond-empty">未设置条件 · 点击右上角「加条件」</div>') +
+                }).join('') : '<div class="cond-empty">未设置条件</div>') +
               '</div>' +
             '</div>';
           }).join('');
@@ -215,7 +215,7 @@
                 '</select>' + inner +
                 '<button class="cr-del" data-delex="' + i + '">' + TA.svg('x') + '</button></div>';
             }).join('')
-            : '<div class="cond-empty">暂无排除条件（例如：排除 ST、排除亏损股）</div>';
+            : '<div class="cond-empty">暂无排除条件</div>';
         }
 
         function refreshPreview() {
@@ -229,7 +229,7 @@
               '<span><span class="nm">' + TA.esc(s.name) + '</span><span class="cd">' + s.code + '</span></span>' +
               '<span class="pv muted">' + fmt.num(s.price) + '</span>' +
               '<span class="pc ' + fmt.dir(s.pct) + '">' + fmt.pct(s.pct) + '</span></div>';
-          }).join('') || '<div class="cond-empty">没有命中，试试放宽条件</div>';
+          }).join('') || '<div class="cond-empty">暂无匹配股票</div>';
           state.result = res;
         }
 
@@ -343,7 +343,7 @@
     var html =
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">说话选股 <span class="tag warn">AI 辅助</span></div>' +
-        '<div class="page-sub">用中文描述你的想法，AI 帮你翻译成可执行的选股条件</div>' +
+
       '</div><div class="page-actions">' +
         '<a class="btn btn-default" href="#/screener">' + TA.icon('sliders') + '改用手动筛选</a>' +
       '</div></div>';
@@ -361,7 +361,7 @@
       '</div></div>';
 
     html += '<div class="card"><div class="card-head"><span class="ct">AI 解析结果</span>' +
-      '<span class="ch-hint">确认后可继续手动微调</span></div>' +
+      '</div>' +
       '<div class="card-body">' + TA.ui.pending({
         icon: 'sparkles',
         title: 'AI 解析能力待接入',
@@ -396,7 +396,7 @@
       '<div class="crumbs"><a href="#/screener">选股</a><span class="sep">/</span><span>选股结果</span></div>' +
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">选股结果</div>' +
-        '<div class="page-sub" id="resSub">共 ' + res.length + ' 只 · 条件 ' + (allConds().length + state.exclude.length) + ' 条</div>' +
+        '<div class="page-meta" id="resSub">共 ' + res.length + ' 只 · 条件 ' + (allConds().length + state.exclude.length) + ' 条</div>' +
       '</div><div class="page-actions">' +
         '<button class="btn btn-default" id="addAllWl">' + TA.icon('star') + '全部加入自选</button>' +
         '<button class="btn btn-default" id="toStrategy">' + TA.icon('save') + '保存为策略</button>' +
@@ -556,10 +556,10 @@
       '<div class="crumbs"><a href="#/screener">选股</a><span class="sep">/</span><span>模板库</span></div>' +
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">策略模板库</div>' +
-        '<div class="page-sub">拿来就能用，参数可以随便改</div></div></div>';
+        '</div></div>';
 
     html += '<div class="section"><div class="section-head"><span class="st">内置模板</span>' +
-      '<span class="hint">点击卡片一键套用</span></div>' +
+      '</div>' +
       '<div class="grid grid-4">' +
       tpls.map(function (t) {
         return '<div class="tpl-card" data-tpl="' + t.id + '">' +

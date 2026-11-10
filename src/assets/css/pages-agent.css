@@ -285,7 +285,7 @@ html[data-theme="dark"] .ag-stage {
 .ag-config-title p { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.7; }
 .ag-config-back { display: inline-flex; align-items: center; gap: 6px; padding: 8px 2px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .ag-config-back:hover { color: var(--brand); }
-.ag-config-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
+.ag-config-layout { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 876px; gap: 24px; align-items: start; }
 .ag-config-main, .ag-config-aside { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
 .ag-config-section { padding: 25px 27px; }
 .ag-config-section + .ag-config-section { border-top: 1px solid var(--border); }

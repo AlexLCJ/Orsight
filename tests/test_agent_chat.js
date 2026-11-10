@@ -776,7 +776,7 @@ test('asking to switch a capability confirms and changes the switch without call
   app.extra[1].resolve({});
   await flush(); await flush();
   assert.ok(view.feed().includes('已停用「可比公司分析」'));
-  assert.ok(view.feed().includes('未调用模型'));
+  assert.ok(!view.feed().includes('只修改本机能力开关，未调用模型。'));
   assert.equal(app.requests.length, 0);
   assert.equal(view.nodes['#agQuestion'].value, '');
   view.send('启用一个不存在的技能');
@@ -959,7 +959,7 @@ test('a strategy draft card confirms into the existing real backtest and shows i
   await flush(); await flush();
   assert.ok(view.feed().includes('真实回测任务'));
   assert.ok(view.feed().includes('运行中'));
-  assert.ok(view.feed().includes('页面会自动刷新'));
+  assert.ok(!view.feed().includes('页面会自动刷新，不编造进度百分比。'));
   assert.ok(app.timers.length >= 1, 'a running job is polled for its real state');
 
   app.timers.shift()();

@@ -1,5 +1,5 @@
 /* ==========================================================
-   pages/system.js — 设置 / 帮助与引导 / 账户与用量 / 通知中心
+   pages/system.js — 设置 / 帮助与引导 / 个人设置 / 通知中心
    （少量新样式放 pages.css，.sy- 前缀）
    ========================================================== */
 (function (global) {
@@ -10,7 +10,7 @@
   function head(title, sub, actions) {
     return '<div class="page-head"><div class="ph-left">' +
       '<div class="page-title">' + title + '</div>' +
-      '<div class="page-sub">' + sub + '</div>' +
+
       '</div><div class="page-actions">' + (actions || '') + '</div></div>';
   }
 
@@ -21,10 +21,10 @@
 
   P.settings = function () {
     var s = TA.store.settings();
-    var tabs = [['appearance', '外观'], ['notify', '通知设置'], ['quota', '额度与数据'], ['about', '关于与合规']];
+    var tabs = [['appearance', '外观'], ['notify', '通知设置'], ['about', '关于与合规']];
 
-    var html = head('设置', '外观 / 通知 / 额度 / 合规，改动即时保存',
-      '<a class="btn btn-default" href="#/account">' + TA.icon('user') + '账户与用量</a>');
+    var html = head('设置', '外观 / 通知 / 关于，改动即时保存',
+      '<a class="btn btn-default" href="#/account">' + TA.icon('user') + '个人设置</a>');
 
     html += '<div class="tabs" id="setTabs">' +
       tabs.map(function (t) {
@@ -43,12 +43,12 @@
             body.innerHTML =
               '<div class="switch-row">' +
                 '<div class="sr-main"><div class="sr-title">深色主题</div>' +
-                  '<div class="sr-desc">深色更适合盯盘，浅色更适合白天。选择会被记住。</div></div>' +
+                  '</div>' +
                 '<label class="switch"><input type="checkbox" id="themeSwitch"' + (TA.theme.current() === 'dark' ? ' checked' : '') + '><span class="track"></span></label>' +
               '</div>' +
               '<div class="switch-row">' +
                 '<div class="sr-main"><div class="sr-title">默认市场</div>' +
-                  '<div class="sr-desc">行情看板默认展示的市场</div></div>' +
+                  '</div>' +
                 '<select class="select" id="mktDefault" style="width:120px">' +
                   ['A股', '港股', '美股'].map(function (m) {
                     return '<option' + (st.market === m[0] ? ' selected' : '') + ' value="' + m[0] + '">' + m + '</option>';
@@ -56,7 +56,7 @@
               '</div>' +
               '<div class="switch-row">' +
                 '<div class="sr-main"><div class="sr-title">涨跌颜色（A 股约定）</div>' +
-                  '<div class="sr-desc">涨红跌绿，符合国内软件习惯</div></div>' +
+                  '</div>' +
                 '<span class="row gap8"><span class="tag red">涨 +2.3%</span><span class="tag green">跌 -1.5%</span></span>' +
               '</div>';
             body.querySelector('#themeSwitch').addEventListener('change', function () {
@@ -82,14 +82,14 @@
               '<div class="sy-sec-label">通知渠道</div>' +
               ch.map(function (c) {
                 return '<div class="switch-row"><div class="sr-main"><div class="sr-title">' + c[1] + '</div>' +
-                  '<div class="sr-desc">' + c[2] + '</div></div>' +
+                  '</div>' +
                   '<label class="switch ' + (c[0] === 'wechat' ? 'disabled' : '') + '">' +
                     '<input type="checkbox" data-ch="' + c[0] + '"' + (st.notify[c[0]] ? ' checked' : '') + '><span class="track"></span></label></div>';
               }).join('') +
               '<div class="sy-sec-label mt20">通知事件</div>' +
               ev.map(function (c) {
                 return '<div class="switch-row"><div class="sr-main"><div class="sr-title">' + c[1] + '</div>' +
-                  '<div class="sr-desc">' + c[2] + '</div></div>' +
+                  '</div>' +
                   '<label class="switch"><input type="checkbox" data-ev="' + c[0] + '"' + (st.notify[c[0]] ? ' checked' : '') + '><span class="track"></span></label></div>';
               }).join('') +
               '<div class="notice mt16"><span class="n-icon">' + TA.icon('info') + '</span>' +
@@ -102,23 +102,6 @@
               TA.store.update('settings', function (x) { x.notify[key] = e.target.checked; return x; });
               TA.ui.toast({ title: '已保存', type: 'success', duration: 1200 });
             });
-          } else if (setState.tab === 'quota') {
-            var q = st.quota;
-            var usedPct = Math.min(100, Math.round(q.used / q.total * 100));
-            body.innerHTML =
-              '<div class="sy-quota-head"><div><div class="sy-sec-label">本月 AI 额度 · 演示</div>' +
-                '<div class="text-sm muted">演示用量 ' + q.used + ' / ' + q.total + ' 点 · ' + usedPct + '%</div></div>' +
-                '<span class="tag ' + (usedPct > 80 ? 'red' : (usedPct > 50 ? 'warn' : 'green')) + '">' +
-                  (usedPct > 80 ? '即将用尽' : (usedPct > 50 ? '正常' : '充足')) + '</span></div>' +
-              '<div class="progress mt12"><div class="bar ' + (usedPct > 80 ? 'bad' : (usedPct > 50 ? 'warn' : '')) + '" style="width:' + usedPct + '%"></div></div>' +
-              '<div class="notice mt16"><span class="n-icon">' + TA.icon('zap') + '</span>' +
-                '<div>额度数字是 Demo 展示。未来接入模型 API 后，才会按实际调用记录用量，并在长任务前显示费用估计。</div></div>' +
-              '<div class="sy-quota-head mt20"><div class="sy-sec-label">数据说明</div></div>' +
-              '<div class="text-sm muted" style="line-height:2">' +
-                '行情：当前为 Demo 模拟数据，真实数据源待接入<br>' +
-                '研报：当前为 Demo 模拟数据，授权资料检索待接入<br>' +
-                '回测：当前为本地演示结果，Python 真实执行待接入<br>' +
-                '安全：当前未接入模型 API Key，也不连接券商账户</div>';
           } else {
             body.innerHTML =
               '<div class="text-sm" style="line-height:2.1">' +
@@ -136,9 +119,10 @@
                 message: '将清空本地保存的自选、策略、因子、回测与模拟盘数据，恢复到初始演示状态。'
               }).then(function (ok) {
                 if (!ok) return;
-                TA.store.clear();
-                TA.ui.toast({ title: '已重置，正在刷新…', type: 'success' });
-                setTimeout(function () { location.reload(); }, 600);
+                TA.store.clear().then(function () {
+                  TA.ui.toast({ title: '已重置，正在刷新…', type: 'success' });
+                  setTimeout(function () { location.reload(); }, 600);
+                }).catch(function () {});
               });
             });
           }
@@ -175,7 +159,7 @@
     // 术语表
     var terms = Object.keys(TA.TERMS).filter(function (k) { return k !== '因子'; });
     html += '<div class="card mb16"><div class="card-head"><span class="ct">常用术语</span>' +
-      '<span class="ch-hint">全站名词下方有虚线的都可以悬停查看解释</span></div>' +
+      '</div>' +
       '<div class="card-body"><div class="sy-term-grid">' +
       terms.map(function (k) {
         return '<div class="sy-term-item"><div class="sy-term-k">' + TA.esc(k) + '</div>' +
@@ -210,13 +194,10 @@
   };
 
   /* ==========================================================
-     8.2 账户与用量
+     8.2 个人设置
      ========================================================== */
   P.account = function () {
-    var st = TA.store.settings();
-    var q = st.quota;
-    var usedPct = Math.min(100, Math.round(q.used / q.total * 100));
-    var html = head('账户与用量', '演示账号 · 数据仅保存在本地浏览器',
+    var html = head('个人设置', '',
       '<a class="btn btn-default" href="#/settings">' + TA.icon('settings') + '设置</a>');
 
     html += '<div class="card mb16"><div class="card-body row gap16 wrap">' +
@@ -228,40 +209,9 @@
       '<button class="btn btn-danger-soft" id="logoutBtn">' + TA.icon('logOut') + '退出登录</button>' +
     '</div></div>';
 
-    html += '<div class="card mb16"><div class="card-head"><span class="ct">AI 额度</span>' +
-      '<span class="ch-hint">每月 1 日重置</span></div><div class="card-body">' +
-      '<div class="row between mb8"><span class="text-sm">已用 <b>' + q.used + '</b> / ' + q.total + ' 点</span>' +
-        '<span class="text-sm muted">' + usedPct + '%</span></div>' +
-      '<div class="progress"><div class="bar ' + (usedPct > 80 ? 'bad' : (usedPct > 50 ? 'warn' : '')) + '" style="width:' + usedPct + '%"></div></div>' +
-      '<div class="row gap8 mt16 text-xs muted">' +
-        '<span>' + TA.icon('sparkles', 'sm') + ' AI 挖信号 40 点/次</span>' +
-        '<span>' + TA.icon('fileText', 'sm') + ' 研报速读 5 点/篇</span>' +
-        '<span>' + TA.icon('message', 'sm') + ' 智能问答 2 点/次</span>' +
-      '</div></div></div>';
-
-    var records = [
-      ['2026-09-07 10:12', 'AI 挖信号', '动量方向 · 1 轮', '-40'],
-      ['2026-09-06 16:40', '研报速读', '贵州茅台：2026 中报点评', '-5'],
-      ['2026-09-06 09:30', '智能问答', '「宁德时代目标价」', '-2'],
-      ['2026-09-05 20:11', '额度提醒', '本月已使用 128 点', '0']
-    ];
-    html += '<div class="table-wrap"><div id="accRecords"></div></div>';
-
     return {
       html: html,
       mount: function (root) {
-        TA.table.render(root.querySelector('#accRecords'), {
-          rowKey: '0', rows: records, pageSize: 10,
-          columns: [
-            { key: '0', title: '时间' },
-            { key: '1', title: '类型', html: function (r) { return '<span class="tag gray">' + TA.esc(r[1]) + '</span>'; } },
-            { key: '2', title: '内容' },
-            { key: '3', title: '额度变动', align: 'right', html: function (r) {
-              return '<span class="' + (r[3] === '0' ? 'muted' : 'up') + '">' + r[3] + '</span>';
-            } }
-          ],
-          onRowClick: function () {}
-        });
         root.querySelector('#logoutBtn').addEventListener('click', function () {
           TA.ui.confirm({
             title: '退出登录？', okText: '退出',

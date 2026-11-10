@@ -74,44 +74,6 @@
 .bt-advice.mid { background: var(--warn-soft); border-color: rgba(242, 177, 55, .3); color: var(--text); }
 .bt-advice.bad { background: var(--danger-soft); border-color: rgba(227, 77, 89, .3); color: var(--text); }
 
-/* ================= 4.5 策略对比 ================= */
-.bt-compare-layout {
-  display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start;
-}
-@media (max-width: 1080px) { .bt-compare-layout { grid-template-columns: minmax(0, 1fr); } }
-
-.bt-sel-panel { position: sticky; top: 0; }
-.bt-sel-list { max-height: 560px; overflow-y: auto; }
-
-.bt-sel-card {
-  display: flex; align-items: center; gap: 10px; padding: 11px 14px;
-  border-bottom: 1px solid var(--border); cursor: pointer;
-  transition: background .15s var(--ease);
-}
-.bt-sel-card:last-child { border-bottom: none; }
-.bt-sel-card:hover { background: var(--hover); }
-.bt-sel-card.selected { background: var(--brand-soft); }
-
-.bt-check {
-  width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--border-strong);
-  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-  color: #fff; font-size: 12px; transition: background .15s var(--ease), border-color .15s var(--ease);
-}
-.bt-sel-card.selected .bt-check { background: var(--brand); border-color: var(--brand); }
-.bt-check svg { width: 12px; height: 12px; }
-
-.bt-sel-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.bt-sel-main .nm {
-  font-size: 13px; font-weight: 500;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.bt-sel-main .cd { font-size: 11px; }
-
-.bt-cmp-result { min-width: 0; }
-
-/* 对比表最优值高亮 */
-td.bt-best, .tbl td.bt-best { color: var(--up); font-weight: 600; }
-
 /* 原生 JupyterLab 连接页：保留产品入口，Lab 工作台使用官方界面。 */
 .bt-lab-entry { max-width: 1120px; margin: 12px auto; }
 .bt-lab-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-bottom: 24px; border-bottom: 1px solid var(--border); }
@@ -195,3 +157,8 @@ body.lab-workspace .bt-lab-head p { margin-top: 3px; font-size: 12px; }
   .bt-job-card-metrics b { font: 600 15px/1.4 var(--font-mono); font-variant-numeric: tabular-nums; }
   .bt-job-card-date { margin-top: 9px; color: var(--muted-2); font-size: 11px; }
 }
+
+.bt-jobs-table tr[data-bt-open] { cursor: pointer; }
+.bt-jobs-table tr[data-bt-open]:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+
+.bt-list-count { color: var(--muted-2); font-size: 12px; font-weight: 400; vertical-align: middle; margin-left: 8px; }

@@ -152,7 +152,7 @@ body.sidebar-collapsed .workspace { justify-content: center; }
 }
 .page-head .ph-left { flex: 1; min-width: 0; }
 .page-title { font-size: 22px; font-weight: 600; letter-spacing: .2px; display: flex; align-items: center; gap: 10px; }
-.page-sub { font-size: 13px; color: var(--muted); margin-top: 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.page-meta { font-size: 13px; color: var(--muted); margin-top: 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .page-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
 /* 面包屑 */

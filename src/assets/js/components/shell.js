@@ -26,7 +26,16 @@
       ] }]
     },
     {
-      key: 'strategy', name: '我的策略', icon: 'save', defaultPath: '/strategies',
+      key: 'factor', name: '因子', icon: 'flask', defaultPath: '/factors',
+      groups: [{ label: '因子工坊 · 进阶', items: [
+        { id: 'factors', name: '因子库', icon: 'database', path: '/factors' },
+        { id: 'factorBuilder', name: '自己定义信号', icon: 'tool', path: '/factors/builder' },
+        { id: 'factorCombine', name: '信号组合', icon: 'layers', path: '/factors/combine' },
+        { id: 'myFactors', name: '我的因子库', icon: 'bookmark', path: '/factors/mine', badge: 'myFactorCount' }
+      ] }]
+    },
+    {
+      key: 'strategy', name: '策略', icon: 'save', defaultPath: '/strategies',
       groups: [
         { label: '策略管理', items: [
           { id: 'strategies', name: '策略列表', icon: 'save', path: '/strategies' },
@@ -42,15 +51,15 @@
     {
       key: 'backtest', name: '回测', icon: 'barChart', defaultPath: '/backtest',
       groups: [{ label: '策略回测', items: [
-        { id: 'backtestList', name: '我的回测', icon: 'clock', path: '/backtest' },
+        { id: 'backtestList', name: '历史回测', icon: 'clock', path: '/backtest' },
+        { id: 'backtestWorkbench', name: '回测工作台', icon: 'barChart', path: '/backtest/workbench', hide: true },
         { id: 'backtestNew', name: '新建回测', icon: 'plus', path: '/backtest/new' },
         { id: 'backtestReport', name: '回测报告', icon: 'fileText', path: '/backtest/report/bt_1', hide: true },
-        { id: 'backtestCred', name: '可信度体检', icon: 'shield', path: '/backtest/credibility/bt_1', hide: true },
-        { id: 'backtestCompare', name: '策略对比', icon: 'gitBranch', path: '/backtest/compare' }
+        { id: 'backtestCred', name: '可信度体检', icon: 'shield', path: '/backtest/credibility/bt_1', hide: true }
       ] }]
     },
     {
-      key: 'tracking', name: '模拟跟踪', icon: 'wallet', defaultPath: '/trade',
+      key: 'tracking', name: '模拟账户', icon: 'wallet', defaultPath: '/trade',
       groups: [{ label: '模拟跟踪', items: [
         { id: 'tradeAccount', name: '跟踪总览', icon: 'wallet', path: '/trade' },
         { id: 'tradePositions', name: '模拟持仓', icon: 'briefcase', path: '/trade/positions' },
@@ -59,16 +68,7 @@
       ] }]
     },
     {
-      key: 'factor', name: '因子', icon: 'flask', defaultPath: '/factors',
-      groups: [{ label: '因子工坊 · 进阶', items: [
-        { id: 'factors', name: '因子库', icon: 'database', path: '/factors' },
-        { id: 'factorBuilder', name: '自己定义信号', icon: 'tool', path: '/factors/builder' },
-        { id: 'factorCombine', name: '信号组合', icon: 'layers', path: '/factors/combine' },
-        { id: 'myFactors', name: '我的因子库', icon: 'bookmark', path: '/factors/mine', badge: 'myFactorCount' }
-      ] }]
-    },
-    {
-      key: 'agent', name: 'Agent', icon: 'bot', defaultPath: '/agent',
+      key: 'agent', name: '智能助手', icon: 'bot', defaultPath: '/agent',
       groups: [{ label: 'AI 投研', items: [
         { id: 'agentAssistant', name: '投研智能助手', icon: 'message', path: '/agent' }
       ] }]
@@ -81,7 +81,7 @@
   ];
 
   var BADGES = {
-    watchlistCount: function () { return TA.store.watchlists()[0].items.length; },
+    watchlistCount: function () { return (TA.store.watchlists()[0] || {items:[]}).items.length; },
     alertCount: function () {
       return TA.store.alerts().filter(function (a) { return a.status === 'on'; }).length;
     },
@@ -176,9 +176,7 @@
         TA.ui.dropdown(ws, [
           { type: 'label', text: '工作区' },
           { key: 'w1', text: '我的工作区', icon: 'user', short: '当前' },
-          { key: 'w2', text: '家人账户', icon: 'users' },
-          { type: 'sep' },
-          { key: 'new', text: '新建工作区', icon: 'plus', onClick: function () { TA.ui.toast({ title: '演示环境暂不支持新建工作区', type: 'info' }); } }
+
         ]);
       });
     },
@@ -267,7 +265,7 @@
       var s = TA.store.settings();
       TA.ui.dropdown(anchor, [
         { type: 'label', text: '李小满（演示账号）' },
-        { key: 'account', text: '账户与用量', icon: 'user', onClick: function () { TA.router.go('/account'); } },
+        { key: 'account', text: '个人设置', icon: 'user', onClick: function () { TA.router.go('/account'); } },
         { key: 'settings', text: '设置', icon: 'settings', onClick: function () { TA.router.go('/settings'); } },
         { key: 'help', text: '帮助与引导', icon: 'help', onClick: function () { TA.router.go('/help'); } },
         { type: 'sep' },
@@ -278,9 +276,10 @@
               message: '将清空本地保存的自选、策略、因子、回测与模拟盘数据，恢复到初始演示状态。'
             }).then(function (ok) {
               if (!ok) return;
-              TA.store.clear();
-              TA.ui.toast({ title: '已重置，正在刷新…', type: 'success' });
+              TA.store.clear().then(function () {
+                TA.ui.toast({ title: '已重置，正在刷新…', type: 'success' });
               setTimeout(function () { location.reload(); }, 600);
+              }).catch(function () {});
             });
           }
         }

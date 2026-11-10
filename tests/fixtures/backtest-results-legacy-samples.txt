@@ -1,0 +1,372 @@
+  /* =========================================================
+     9. 组件自测样片（确定性、受控；只在内存中，不写入产品接口）
+     ========================================================= */
+  function round2(v) { return Math.round(v * 100) / 100; }
+  function round4(v) { return Math.round(v * 10000) / 10000; }
+  function sampleDates(count, startYear, startMonth, startDay) {
+    var out = [];
+    var d = new Date(Date.UTC(startYear, startMonth - 1, startDay));
+    while (out.length < count) {
+      var wd = d.getUTCDay();
+      if (wd !== 0 && wd !== 6) out.push(d.toISOString().slice(0, 10));
+      d.setUTCDate(d.getUTCDate() + 1);
+    }
+    return out;
+  }
+  function buildLedgerSample() {
+    var dates = sampleDates(46, 2026, 5, 6);
+    var closes = dates.map(function (_, i) { return round2(1500 * (1 + 0.022 * Math.sin(i / 5.5) + 0.00032 * i)); });
+    var indexCloses = dates.map(function (_, i) { return round2(3800 * (1 + 0.012 * Math.sin(i / 8 + 0.6) + 0.00018 * i)); });
+    var code = '600519', name = '贵州茅台';
+    var initialCash = 1000000;
+    var commissionBps = 3, stampDutyBps = 5, slippageBps = 2;
+    var plan = {
+      8: { side: 'buy', shares: 400, signal: 'MA5 上穿 MA20', reason: '金叉买入（收盘确认、次日开盘成交）' },
+      17: { side: 'sell', shares: 400, signal: 'MA5 下穿 MA20', reason: '死叉卖出全部持仓' },
+      25: { side: 'buy', shares: 300, signal: 'MA5 上穿 MA20', reason: '二次金叉买入' },
+      33: { side: 'sell', shares: 200, signal: 'MA5 下穿 MA20', reason: '部分止盈卖出 200 股' },
+      40: { side: 'buy', shares: 100, signal: 'MA5 上穿 MA20', reason: '再次金叉买入（期末仍持仓）' }
+    };
+    var cash = initialCash, shares = 0, avgCost = 0;
+    var realized = 0, commissionTotal = 0, stampTotal = 0, slippageTotal = 0;
+    var feesTotal = 0;
+    var fills = [], decisions = [], positions = [], equity = [], completedTrades = [];
+    var openTrade = null;
+    var fillSeq = 0, decSeq = 0, decisionByDay = {};
+    var peak = initialCash;
+
+    function addDecision(date, payload) {
+      decSeq += 1;
+      var d = {
+        decisionId: 'dec_s' + (decSeq < 10 ? '0' + decSeq : '' + decSeq),
+        date: date, code: code, signal: payload.signal || '', action: payload.action || 'skip',
+        reason: payload.reason || '', level: payload.level || 'INFO', fillId: payload.fillId || ''
+      };
+      decisions.push(d);
+      return d;
+    }
+    var skipDays = {
+      4: { signal: 'MA5 与 MA20 未交叉', action: 'skip', reason: '没有新的买卖信号，保持空仓观察', level: 'INFO' },
+      12: { signal: 'MA5 仍低于 MA20', action: 'skip', reason: '趋势未确认，跳过加仓', level: 'INFO' },
+      21: { signal: 'MA5 上穿 MA20', action: 'skip', reason: '已有持仓且仓位已满，跳过重复买入', level: 'WARN' },
+      30: { signal: 'MA5 下穿 MA20', action: 'skip', reason: '持仓不足一手可卖数量（示例：跳过卖出）', level: 'INFO' },
+      37: { signal: 'MA5 与 MA20 粘合', action: 'skip', reason: '信号不明确，跳过交易', level: 'INFO' },
+      44: { signal: 'MA5 上穿 MA20', action: 'skip', reason: '资金不足以下一手（示例：跳过买入）', level: 'WARN' }
+    };
+    for (var i = 0; i < dates.length; i++) {
+      var date = dates[i];
+      var close = closes[i];
+      var action = plan[i];
+      var dayFills = [];
+      if (action) {
+        var isBuy = action.side === 'buy';
+        var price = round2(isBuy ? close * (1 + slippageBps / 10000) : close * (1 - slippageBps / 10000));
+        var qty = action.shares;
+        if (isBuy) {
+          var maxLot = Math.floor(cash / (price * 1.01) / 100) * 100;
+          if (qty > maxLot) qty = Math.max(0, maxLot);
+        } else {
+          qty = Math.min(qty, shares);
+        }
+        if (qty > 0) {
+          var gross = round2(price * qty);
+          var commission = round2(Math.max(5, gross * commissionBps / 10000));
+          var stampDuty = isBuy ? 0 : round2(gross * stampDutyBps / 10000);
+          var slippage = round2(gross * slippageBps / 10000);
+          fillSeq += 1;
+          var fillId = 'fill_s' + (fillSeq < 10 ? '0' + fillSeq : '' + fillSeq);
+          var decision = addDecision(date, {
+            signal: action.signal, action: isBuy ? 'buy' : 'sell', reason: action.reason, level: 'INFO', fillId: fillId
+          });
+          if (isBuy) {
+            cash = round2(cash - gross - commission);
+            var prevShares = shares;
+            shares += qty;
+            avgCost = round2((avgCost * prevShares + gross) / shares);
+            commissionTotal = round2(commissionTotal + commission);
+            slippageTotal = round2(slippageTotal + slippage);
+            feesTotal = round2(feesTotal + commission + slippage);
+            if (!openTrade) openTrade = { entryDate: date, entryPrice: price, shares: 0 };
+            openTrade.shares += qty;
+          } else {
+            var costPart = round2(avgCost * qty);
+            var netProceed = round2(gross - commission - stampDuty);
+            var pnl = round2(netProceed - costPart);
+            realized = round2(realized + pnl);
+            cash = round2(cash + netProceed);
+            shares -= qty;
+            commissionTotal = round2(commissionTotal + commission);
+            stampTotal = round2(stampTotal + stampDuty);
+            slippageTotal = round2(slippageTotal + slippage);
+            feesTotal = round2(feesTotal + commission + stampDuty + slippage);
+            var entry = openTrade || { entryDate: date, entryPrice: price, shares: qty };
+            completedTrades.push({
+              entryDate: entry.entryDate, entryPrice: round2(entry.entryPrice), exitDate: date,
+              exitPrice: price, shares: qty, holdDays: i - dates.indexOf(entry.entryDate),
+              pnl: pnl, returnPct: round4(pnl / Math.max(1, entry.entryPrice * qty))
+            });
+            if (openTrade) {
+              openTrade.shares -= qty;
+              if (openTrade.shares <= 0) openTrade = null;
+            }
+            if (shares <= 0) { shares = 0; avgCost = 0; openTrade = null; }
+          }
+          fills.push({
+            fillId: fillId, decisionDate: date, date: date, code: code, side: action.side,
+            shares: qty, price: price, grossAmount: gross, commission: commission,
+            stampDuty: stampDuty, slippageAmount: slippage, feeTotal: round2(commission + stampDuty),
+            netCashFlow: isBuy ? round2(-gross - commission) : round2(gross - commission - stampDuty),
+            cashAfter: cash, sharesAfter: shares, reason: action.reason,
+            decisionId: decision.decisionId, timePrecision: 'daily_open_next'
+          });
+          dayFills.push(fillId);
+        } else if (isBuy) {
+          addDecision(date, { signal: action.signal, action: 'skip', reason: '资金不足以下一手，跳过买入', level: 'WARN' });
+        }
+      }
+      if (skipDays[i]) addDecision(date, skipDays[i]);
+      var positionValue = round2(shares * close);
+      var equityValue = round2(cash + positionValue);
+      if (equityValue > peak) peak = equityValue;
+      equity.push({
+        date: date,
+        cash: round2(cash),
+        positionValue: positionValue,
+        equity: equityValue,
+        drawdown: round4(peak ? equityValue / peak - 1 : 0),
+        benchmarkEquity: round2(initialCash * close / closes[0]),
+        benchmarkClose: close,
+        indexEquity: round2(initialCash * indexCloses[i] / indexCloses[0]),
+        indexClose: indexCloses[i]
+      });
+      if (shares > 0) {
+        positions.push({
+          date: date, code: code, name: name, shares: shares, avgCost: avgCost, close: close,
+          marketValue: positionValue, weight: equityValue ? round4(positionValue / equityValue) : null,
+          unrealizedPnl: round2((close - avgCost) * shares), realizedPnl: realized,
+          cash: round2(cash), equity: equityValue
+        });
+      }
+    }
+    var last = equity[equity.length - 1];
+    var finalPositionValue = last.positionValue;
+    var unrealized = positions.length ? positions[positions.length - 1].unrealizedPnl : 0;
+    var totalPnl = round2(last.equity - initialCash);
+    var metrics = {
+      startEquity: initialCash,
+      totalReturn: round4(last.equity / initialCash - 1),
+      annualizedReturn: round4(Math.pow(last.equity / initialCash, 252 / equity.length) - 1),
+      maxDrawdown: -Math.min.apply(null, equity.map(function (p) { return p.drawdown; })),
+      benchmarkReturn: round4(last.benchmarkEquity / initialCash - 1),
+      indexReturn: round4(last.indexEquity / initialCash - 1),
+      returnDifferencePct: round2(((last.equity / initialCash) - (last.indexEquity / initialCash)) * 100),
+      fillCount: fills.length, roundTripCount: completedTrades.length,
+      feesTotal: feesTotal, finalEquity: last.equity
+    };
+    var ledger = {
+      schemaVersion: 1,
+      kind: 'daily_single_symbol',
+      availability: { fills: true, positions: true, equity: true, decisions: true, symbolSummary: true },
+      account: {
+        initialCash: initialCash, finalCash: last.cash, finalPositionValue: finalPositionValue,
+        finalEquity: last.equity,
+        fees: { commission: commissionTotal, stampDuty: stampTotal, slippage: slippageTotal, total: feesTotal },
+        realizedPnl: realized, unrealizedPnl: unrealized
+      },
+      reconciliation: {
+        ok: true,
+        checks: [
+          { id: 'equity=cash+positionValue', pass: true, expected: last.equity, actual: round2(last.cash + finalPositionValue) },
+          { id: 'fills-shares-position', pass: true, expected: shares, actual: shares },
+          { id: 'fees-total', pass: true, expected: feesTotal, actual: feesTotal }
+        ]
+      },
+      equity: equity,
+      fills: fills,
+      positions: positions,
+      symbolSummary: [{
+        code: code, name: name, buyFills: fills.filter(function (f) { return f.side === 'buy'; }).length,
+        sellFills: fills.filter(function (f) { return f.side === 'sell'; }).length,
+        sharesOpen: shares, realizedPnl: realized, unrealizedPnl: unrealized,
+        fees: feesTotal, totalPnl: totalPnl, finalMarketValue: finalPositionValue
+      }],
+      decisions: decisions,
+      completedTrades: completedTrades,
+      limits: []
+    };
+    var result = {
+      schemaVersion: 1, status: 'ready',
+      metrics: metrics, ledger: ledger,
+      availability: { ledger: true, equity: true, positions: true, fills: true, decisions: true, symbolSummary: true },
+      index: {
+        id: 'csi300', name: '沪深300', type: 'price_index', adjustment: '不复权',
+        source: '组件自测样例', asOf: dates[dates.length - 1]
+      },
+      notes: [],
+      limits: [
+        '组件自测样例：数据为确定性受控样例，不是真实行情，也不写入任何产品接口。',
+        '日线首版成交时间语义为「信号日收盘确认、下一交易日开盘成交」，样例沿用该口径。'
+      ],
+      resultHash: 'sample_bt_results_hash_0001',
+      jobId: 'job_sample_btres'
+    };
+    var job = {
+      jobId: 'job_sample_btres', kind: 'workbench', state: 'succeeded',
+      code: code, name: name,
+      range: { start: dates[0], end: dates[dates.length - 1] },
+      params: { fast: 5, slow: 20, capital: initialCash, commissionBps: commissionBps, stampDutyBps: stampDutyBps, slippageBps: slippageBps, benchmark: 'csi300' },
+      data: { source: '组件自测样例（非真实行情）', adjustment: '前复权', asOf: dates[dates.length - 1], hash: 'sample-data-hash-0001', barCount: dates.length },
+      strategy: { name: 'MA5/20 双均线', version: 3, sourceVersionId: 'sv_sample000001' },
+      createdAt: dates[0] + 'T09:30:00+08:00'
+    };
+    var technicalLog = [
+      { time: dates[0] + 'T09:30:02+08:00', stage: '创建任务', level: 'INFO', message: '任务 job_sample_btres 已创建，等待执行。' },
+      { time: dates[0] + 'T09:30:03+08:00', stage: '取数', level: 'INFO', message: '读取 ' + code + ' 日线快照，共 ' + dates.length + ' 个交易日（前复权）。' },
+      { time: dates[0] + 'T09:30:03+08:00', stage: '基准', level: 'INFO', message: '沪深300 价格指数快照已冻结，与个股交易日逐日对齐。' },
+      { time: dates[0] + 'T09:30:04+08:00', stage: '校验', level: 'INFO', message: '账本基本一致性校验通过：权益 = 现金 + 持仓市值。' },
+      { time: dates[0] + 'T09:30:04+08:00', stage: '执行', level: 'INFO', message: '在服务进程外执行已保存策略版本 sv_sample000001。' },
+      { time: dates[0] + 'T09:30:05+08:00', stage: '执行', level: 'WARN', message: '日线模式不模拟涨跌停与停牌；成交价含滑点，不虚构盘中秒级时间。', location: 'engine: daily' },
+      { time: dates[0] + 'T09:30:06+08:00', stage: '发布', level: 'INFO', message: '账本发布完成：' + fills.length + ' 笔成交、' + completedTrades.length + ' 笔完成往返交易。' }
+    ];
+    return {
+      result: result,
+      job: job,
+      strategy: job.strategy,
+      availability: result.availability,
+      technicalLog: technicalLog,
+      onLookupFill: function (fillId) {
+        if (global.console && console.info) console.info('[backtestResults sample] onLookupFill:', fillId);
+      }
+    };
+  }
+
+  function buildLegacySample() {
+    var dates = sampleDates(30, 2025, 3, 3);
+    var closes = dates.map(function (_, i) { return round2(32 * (1 + 0.05 * Math.sin(i / 5) + 0.0009 * i)); });
+    var indexCloses = dates.map(function (_, i) { return round2(3900 * (1 + 0.02 * Math.sin(i / 9) + 0.0002 * i)); });
+    var capital = 100000;
+    var equity = dates.map(function (date, i) {
+      return {
+        date: date,
+        equity: round2(capital * (1 + 0.045 * Math.sin(i / 4) + 0.0012 * i)),
+        benchmark: round2(capital * closes[i] / closes[0]),
+        index: round2(capital * indexCloses[i] / indexCloses[0])
+      };
+    });
+    var trades = [
+      { entryDate: dates[3], entryPrice: round2(closes[3]), exitDate: dates[9], exitPrice: round2(closes[9]), shares: 3000, holdDays: 6, pnl: 5200, returnPct: 0.0412 },
+      { entryDate: dates[13], entryPrice: round2(closes[13]), exitDate: dates[21], exitPrice: round2(closes[21]), shares: 2000, holdDays: 8, pnl: -1800, returnPct: -0.0231 }
+    ];
+    var metrics = {
+      startEquity: capital, finalEquity: equity[equity.length - 1].equity,
+      totalReturn: round4(equity[equity.length - 1].equity / capital - 1),
+      annualizedReturn: 0.0873, maxDrawdown: 0.0621,
+      benchmarkReturn: round4(equity[equity.length - 1].benchmark / capital - 1),
+      indexReturn: round4(equity[equity.length - 1].index / capital - 1),
+      tradeCount: trades.length, winRate: 0.5, exposureDays: 18, tradingDays: equity.length
+    };
+    var result = {
+      schemaVersion: 0, engine: 'legacy-notebook', metrics: metrics, equity: equity,
+      trades: trades,
+      openPosition: { entryDate: dates[26], entryPrice: round2(closes[26]), shares: 1000, marketValue: round2(closes[dates.length - 1] * 1000) },
+      index: { name: '沪深300', type: 'price_index', adjustment: '不复权', source: '旧版结果样例' },
+      notes: ['组件自测样例：旧版结果只包含净值/完成交易/期末未平仓摘要。'],
+      limits: ['旧版本未记录逐笔成交、逐日持仓与费用拆分，无法逐项对账。'],
+      resultHash: 'legacy_sample_hash_0001'
+    };
+    var job = {
+      jobId: 'job_legacy_sample', kind: 'notebook', state: 'succeeded',
+      code: '600519', name: '贵州茅台',
+      range: { start: dates[0], end: dates[dates.length - 1] },
+      data: { source: '旧版 Notebook 导入（样例）', adjustment: '前复权', asOf: dates[dates.length - 1], hash: 'legacy-data-hash-0001' }
+    };
+    var technicalLog = [
+      dates[0] + ' 09:30:02 创建任务 job_legacy_sample',
+      dates[0] + ' 09:30:03 取数：600519 日线',
+      dates[0] + ' 09:30:04 执行 Notebook',
+      dates[0] + ' 09:30:06 WARN 旧版本未保存逐笔成交与持仓快照',
+      dates[0] + ' 09:30:07 完成：2 笔完成交易'
+    ].join('\n');
+    return {
+      result: result,
+      job: job,
+      availability: { ledger: false, equity: true, positions: false, fills: false, decisions: false, symbolSummary: false },
+      technicalLog: technicalLog,
+      legacy: true
+    };
+  }
+
+  function buildZeroFillSample() {
+    var dates = sampleDates(24, 2026, 7, 1);
+    var closes = dates.map(function (_, i) { return round2(1500 * (1 + 0.006 * Math.sin(i / 4))); });
+    var initialCash = 500000;
+    var peak = initialCash;
+    var equity = dates.map(function (date, i) {
+      var value = round2(initialCash);
+      peak = Math.max(peak, value);
+      return {
+        date: date, cash: initialCash, positionValue: 0, equity: value,
+        drawdown: round4(value / peak - 1),
+        benchmarkEquity: round2(initialCash * closes[i] / closes[0]), benchmarkClose: closes[i]
+      };
+    });
+    var decisions = dates.filter(function (_, i) { return i % 3 === 0; }).map(function (date, i) {
+      return {
+        decisionId: 'dec_z' + (i < 10 ? '0' + i : '' + i), date: date, code: '000001',
+        signal: 'MA5 与 MA20 未交叉', action: 'skip',
+        reason: '区间内均线未形成交叉，保持空仓观察', level: 'INFO', fillId: ''
+      };
+    });
+    var last = equity[equity.length - 1];
+    var result = {
+      schemaVersion: 1, status: 'ready',
+      metrics: {
+        startEquity: initialCash, finalEquity: last.equity, totalReturn: last.equity / initialCash - 1,
+        annualizedReturn: 0, maxDrawdown: 0, benchmarkReturn: round4(last.benchmarkEquity / initialCash - 1),
+        fillCount: 0, roundTripCount: 0, feesTotal: 0, finalEquity: last.equity
+      },
+      ledger: {
+        schemaVersion: 1, kind: 'daily_single_symbol',
+        availability: { fills: true, positions: true, equity: true, decisions: true, symbolSummary: true },
+        account: {
+          initialCash: initialCash, finalCash: initialCash, finalPositionValue: 0, finalEquity: initialCash,
+          fees: { commission: 0, stampDuty: 0, slippage: 0, total: 0 }, realizedPnl: 0, unrealizedPnl: 0
+        },
+        reconciliation: { ok: true, checks: [{ id: 'equity=cash+positionValue', pass: true, expected: initialCash, actual: initialCash }] },
+        equity: equity, fills: [], positions: [], symbolSummary: [], decisions: decisions,
+        completedTrades: [], limits: []
+      },
+      availability: { ledger: true, equity: true, positions: true, fills: true, decisions: true, symbolSummary: true },
+      index: { name: '沪深300', type: 'price_index', adjustment: '不复权', source: '组件自测样例' },
+      notes: [],
+      limits: ['零成交样例：回测区间内没有触发任何成交，用于校验空状态文案。'],
+      jobId: 'job_zero_fill_sample'
+    };
+    return {
+      result: result,
+      job: {
+        jobId: 'job_zero_fill_sample', kind: 'workbench', state: 'succeeded',
+        code: '000001', name: '平安银行',
+        range: { start: dates[0], end: dates[dates.length - 1] },
+        data: { source: '组件自测样例（非真实行情）', adjustment: '前复权', asOf: dates[dates.length - 1] },
+        strategy: { name: 'MA5/20 双均线（零成交样例）', version: 1 }
+      },
+      strategy: { name: 'MA5/20 双均线（零成交样例）', version: 1 },
+      availability: { ledger: true, equity: true, positions: true, fills: true, decisions: true, symbolSummary: true },
+      technicalLog: [
+        { time: dates[0] + 'T09:30:02+08:00', stage: '创建任务', level: 'INFO', message: '零成交样例任务已创建。' },
+        { time: dates[0] + 'T09:30:04+08:00', stage: '执行', level: 'INFO', message: '区间内均线未交叉，未触发任何成交。' }
+      ]
+    };
+  }
+
+  BTRE.__sample = buildLedgerSample();
+  BTRE.__legacySample = buildLegacySample();
+  BTRE.__zeroFillSample = buildZeroFillSample();
+  BTRE.__renderSample = function (container, which) {
+    var sample = which === 'legacy' ? BTRE.__legacySample
+      : (which === 'zero' ? BTRE.__zeroFillSample : BTRE.__sample);
+    return BTRE.render(container, sample);
+  };
+
+})(window);
