@@ -1241,6 +1241,29 @@ test('a stored historical run without overview fetches it on refresh', async () 
   assert.match(view.feed(), /研究受限/);
 });
 
+test('research cards render a live agent network and per-agent detail', () => {
+  const app = harness();
+  const run = teamRun('running', 4, {
+    trace: [
+      { kind: 'node', name: 'Fundamentals Analyst', status: 'ok', ms: 1000 },
+      { kind: 'tool', name: 'get_fundamentals', node: 'Fundamentals Analyst', status: 'ok', ms: 2000, input: "{'ticker': '600519'}" },
+      { kind: 'tool', name: 'get_stock_data', node: 'Bull Researcher', status: 'ok', ms: 3000, input: "{'ticker': '600519'}" }
+    ]
+  });
+  const html = app.TA.agentResearch.cardHtml(run);
+  assert.match(html, /class="ar-network"/);
+  assert.match(html, /data-agent-role="ta-fundamentals"/);
+  assert.match(html, /data-agent-role="ta-technical"/);
+  assert.match(html, /ar-agent-pending is-active/);
+  assert.match(html, /工具 · get_stock_data/);
+  assert.match(html, /data-agent-drawer/);
+  const panel = app.TA.agentResearch.agentPanelHtml(run.id, 'ta-fundamentals');
+  assert.match(panel, /REPORT_ta-fundamentals/);
+  assert.match(panel, /工具与节点轨迹/);
+  assert.match(panel, /get_fundamentals/);
+  assert.doesNotMatch(panel, /chain[- ]of[- ]thought/i);
+});
+
 test('a complete research card without detected gaps does not show the limited badge', () => {
   const app = harness();
   const run = teamRun('complete', 12, { rating: 'Overweight', decision: '**Rating**: Overweight\n\n经理结论。',

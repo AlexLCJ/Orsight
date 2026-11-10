@@ -164,10 +164,13 @@ def make_trace_handler(base_handler, secret):
                 emit({"type": "trace", "kind": "node", "name": item[0], "status": status,
                       "ms": int((time.monotonic() - item[1]) * 1000)}, secret)
 
-        def on_tool_start(self, serialized, input_str, *, run_id=None, **kwargs):
+        def on_tool_start(self, serialized, input_str, *, run_id=None, metadata=None, **kwargs):
             name = (serialized or {}).get("name") or kwargs.get("name") or "tool"
+            node = (metadata or {}).get("langgraph_node") or ""
+            if node in ("agent", "tools") or str(node).startswith("Msg Clear"):
+                node = ""
             with self.lock:
-                self.started[run_id] = ("tool:" + str(name), time.monotonic(), str(input_str)[:200])
+                self.started[run_id] = ("tool:" + str(name), time.monotonic(), str(input_str)[:200], str(node)[:80])
 
         def on_tool_end(self, output, *, run_id=None, **kwargs):
             self._finish_tool(run_id, output, None)
@@ -181,9 +184,13 @@ def make_trace_handler(base_handler, secret):
             if not item:
                 return
             name, began, tool_input = item[0][5:], item[1], item[2]
+            node = item[3] if len(item) > 3 else ""
             text = str(getattr(output, "content", output) or "")
-            emit({"type": "trace", "kind": "tool", "name": name, "status": "error" if error else "ok",
-                  "ms": int((time.monotonic() - began) * 1000), "input": tool_input, "outputChars": len(text)}, secret)
+            event = {"type": "trace", "kind": "tool", "name": name, "status": "error" if error else "ok",
+                     "ms": int((time.monotonic() - began) * 1000), "input": tool_input, "outputChars": len(text)}
+            if node:
+                event["node"] = node
+            emit(event, secret)
             head = text[:400]
             if error or len(text.strip()) < 40 or GAP_PATTERN.search(head):
                 reason = ("工具调用失败：%s" % type(error).__name__) if error else (
