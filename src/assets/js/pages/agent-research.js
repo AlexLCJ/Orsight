@@ -15,6 +15,17 @@
     'Fundamentals Analyst': '基本面分析师', 'Bull Researcher': '多头研究员', 'Bear Researcher': '空头研究员',
     'Research Manager': '研究主管', 'Trader': '交易代理', 'Aggressive Analyst': '激进风险分析师',
     'Conservative Analyst': '保守风险分析师', 'Neutral Analyst': '中立风险分析师', 'Portfolio Manager': '投资组合经理' };
+  var NODE_ROLE = {
+    'Fundamentals Analyst': 'ta-fundamentals', 'Social Analyst': 'ta-sentiment',
+    'News Analyst': 'ta-news', 'Market Analyst': 'ta-technical',
+    'Bull Researcher': 'ta-bull', 'Bear Researcher': 'ta-bear',
+    'Research Manager': 'ta-research-manager', 'Trader': 'ta-trader',
+    'Aggressive Analyst': 'ta-risk-aggressive', 'Conservative Analyst': 'ta-risk-conservative',
+    'Neutral Analyst': 'ta-risk-neutral', 'Portfolio Manager': 'ta-portfolio-manager'
+  };
+  var ROLE_LABEL = {};
+  TEAMS.forEach(function (team) { team.roles.forEach(function (role) { ROLE_LABEL[role[0]] = role[1]; }); });
+  var CARD_RUNS = Object.create(null);
   var TERMINAL = { complete: true, partial: true, failed: true, cancelled: true };
   var TICKER = /^(?:[0-9]{6}(?:\.(?:SS|SZ|SH))?|[0-9]{4,5}\.HK|[A-Za-z][A-Za-z0-9.\-]{0,11})$/i;
 
@@ -23,6 +34,122 @@
   function today() {
     var d = new Date();
     return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
+  function roleState(run, role) {
+    var item = run.roles && run.roles[role];
+    return item && ROLE[item.status] ? item.status : 'pending';
+  }
+
+  function traceRole(item) {
+    if (!item) return '';
+    return item.kind === 'tool' ? (NODE_ROLE[item.node] || '') : (NODE_ROLE[item.name] || '');
+  }
+
+  function tracesFor(run, role) {
+    var trace = Array.isArray(run.trace) ? run.trace : [];
+    return trace.filter(function (item) { return traceRole(item) === role; });
+  }
+
+  function activeRole(run) {
+    if (TERMINAL[run.status] || !Array.isArray(run.trace) || !run.trace.length) return '';
+    // The latest trace may belong to an already-finished agent. Highlight the
+    // most recent role that still has work in flight.
+    for (var i = run.trace.length - 1; i >= 0; i--) {
+      var role = traceRole(run.trace[i]);
+      if (role && roleState(run, role) !== 'done' && roleState(run, role) !== 'disabled') return role;
+    }
+    return '';
+  }
+
+  function activityLabel(run, role) {
+    var state = roleState(run, role);
+    var item = run.roles && run.roles[role] || {};
+    if (state === 'done') {
+      var size = text(item.report).length;
+      return '已完成' + (size ? ' · 报告 ' + size + ' 字' : '');
+    }
+    var trace = tracesFor(run, role);
+    var last = trace[trace.length - 1];
+    if (last) {
+      if (last.kind === 'tool') return '工具 · ' + text(last.name) + (last.status === 'error' ? '（失败）' : '');
+      return (NODE_NAMES[last.name] || text(last.name)) + ' · ' + (last.status === 'error' ? '失败' : '完成');
+    }
+    if (state === 'running') return '正在调度';
+    if (state === 'pending') return '等待调度';
+    return ROLE[state] || '等待';
+  }
+
+  function networkHtml(run) {
+    CARD_RUNS[run.id] = run;
+    var roles = run.roles && typeof run.roles === 'object' ? run.roles : {};
+    var done = 0, total = 0;
+    TEAMS.forEach(function (team) {
+      team.roles.forEach(function (role) {
+        var state = roleState(run, role[0]);
+        if (state !== 'disabled') total++;
+        if (state === 'done') done++;
+      });
+    });
+    total = total || 12;
+    var active = activeRole(run);
+    var live = !TERMINAL[run.status];
+    var number = 0;
+    var lanes = TEAMS.map(function (team, teamIndex) {
+      var nodes = team.roles.map(function (role) {
+        number += 1;
+        var state = roleState(run, role[0]);
+        return '<button type="button" class="ar-agent ar-agent-' + state + (active === role[0] ? ' is-active' : '') +
+          '" data-agent-role="' + TA.esc(role[0]) + '" aria-expanded="false" title="打开' + TA.esc(role[1]) + '的报告与执行轨迹">' +
+          '<span class="ar-agent-head"><span class="ar-agent-dot"></span><span class="ar-agent-label">' + TA.esc(role[1]) +
+          '</span><span class="ar-agent-step">' + (number < 10 ? '0' : '') + number + '</span></span>' +
+          '<span class="ar-agent-activity">' + TA.esc(activityLabel(run, role[0])) + '</span></button>';
+      }).join('');
+      return '<div class="ar-lane" data-team="' + TA.esc(team.name) + '"><div class="ar-lane-head"><span class="ar-lane-index">0' +
+        (teamIndex + 1) + '</span><b>' + TA.esc(team.name) + '</b><small>' + team.roles.length + ' Agent</small></div>' + nodes + '</div>';
+    }).join('');
+    return '<section class="ar-network" aria-label="专家团运行图">' +
+      '<div class="ar-network-head"><div><span class="ar-network-eyebrow">AGENT NETWORK</span><b>专家团运行图</b></div>' +
+        '<div class="ar-network-state">' + (live ? '<i class="ar-network-live"></i>实时更新' : '本轮已结束') +
+        '<span>' + done + ' / ' + total + '</span></div></div>' +
+      '<div class="ar-network-map">' + lanes + '</div>' +
+      '<p class="ar-network-hint">点击任一角色，查看该 Agent 的成员报告、工具调用与执行轨迹。模型内部思维链不展示。</p>' +
+      '<div class="ar-agent-drawer" data-agent-drawer hidden></div></section>';
+  }
+
+  function agentPanelHtml(runId, role) {
+    var run = CARD_RUNS[runId];
+    var label = ROLE_LABEL[role];
+    if (!run || !label) return '';
+    var state = roleState(run, role);
+    var item = run.roles && run.roles[role] || {};
+    var report = text(item.report);
+    var trace = tracesFor(run, role);
+    var stateLabel = state === 'done'
+      ? '已完成' + (report.length ? ' · 报告 ' + report.length + ' 字' : '')
+      : (ROLE[state] || state);
+    var html = '<div class="ar-agent-detail-head"><div><span class="ar-agent-detail-eyebrow">AGENT DETAIL</span>' +
+      '<b>' + TA.esc(label) + '</b><small>' + TA.esc(stateLabel) + '</small></div>' +
+      '<button type="button" class="ar-agent-close" data-agent-close aria-label="关闭角色详情">&times;</button></div>';
+    if (report) {
+      html += '<div class="ar-agent-detail-report ag-answer-body ag-markdown">' + TA.markdown.render(report) + '</div>';
+    } else {
+      html += '<p class="ar-agent-detail-empty">' + (TERMINAL[run.status] ? '本轮没有产出这位角色的报告正文。' :
+        '这个角色正在等待或执行，报告尚未产出。') + ' 模型内部思维链不展示，下面是已记录的工具与节点轨迹。</p>';
+    }
+    if (trace.length) {
+      html += '<div class="ar-agent-detail-trace"><b>工具与节点轨迹</b><ol>' + trace.slice(-24).map(function (item) {
+        var name = item.kind === 'tool' ? '工具 · ' + text(item.name) : (NODE_NAMES[item.name] || text(item.name));
+        return '<li class="ar-trace-' + (item.status === 'error' ? 'error' : 'ok') + '"><span>' + TA.esc(name) + '</span>' +
+          (item.input ? '<small>' + TA.esc(item.input) + '</small>' : '') + '<em>' +
+          (count(item.ms) ? (count(item.ms) / 1000).toFixed(1) + ' 秒' : '') +
+          (item.kind === 'tool' && typeof item.outputChars === 'number' ? ' · ' + count(item.outputChars) + ' 字' : '') +
+          (item.status === 'error' ? ' · 失败' : '') + '</em></li>';
+      }).join('') + '</ol></div>';
+    } else {
+      html += '<p class="ar-agent-detail-empty">尚未记录到这位角色的工具或节点轨迹。</p>';
+    }
+    return html + '</div>';
   }
 
   function overviewHtml(run) {
@@ -89,6 +216,7 @@
         Math.ceil(limits.timeoutSeconds / 60) + ' 分钟' + (count(limits.totalTokens) ? ' · 总 Token 上限 ' + count(limits.totalTokens) : '') + ' · 费用未知' +
         (count(run.elapsedSeconds) ? ' · 已用时 ' + count(run.elapsedSeconds) + ' 秒' : '') + '</p>';
     }
+    html += networkHtml(run);
     html += overviewHtml(run);
     html += TEAMS.map(function (team) {
       return '<div class="ar-team"><b>' + team.name + '</b>' + team.roles.map(function (r) {
@@ -148,6 +276,7 @@
     isTerminal: function (run) { return !!run && !!TERMINAL[run.status]; },
     validTicker: function (value) { return TICKER.test(String(value || '').trim()); },
     today: today,
-    cardHtml: cardHtml
+    cardHtml: cardHtml,
+    agentPanelHtml: agentPanelHtml
   };
 })(window);

@@ -356,6 +356,8 @@ class RunManager:
                     item["input"] = clean(event.get("input"), 200)
                 if type(event.get("outputChars")) is int:
                     item["outputChars"] = event["outputChars"]
+                if event.get("node"):
+                    item["node"] = clean(event.get("node"), 80)
                 if item["name"]:
                     run["trace"].append(item)
             elif kind == "gap" and len(run["dataGaps"]) < MAX_GAPS:

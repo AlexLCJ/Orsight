@@ -579,12 +579,18 @@
             var open = feed.querySelectorAll ? Array.prototype.map.call(feed.querySelectorAll('details[open][data-role]'), function (d) {
               return d.getAttribute('data-role');
             }) : [];
+            var openAgent = feed.querySelector ? feed.querySelector('[data-agent-drawer][data-agent-open]') : null;
+            var openAgentRole = openAgent ? openAgent.getAttribute('data-agent-open') : '';
             var top = feed.scrollTop;
             feed.innerHTML = feedHtml(selected, busy);
             open.forEach(function (role) {
               var node = feed.querySelector('details[data-role="' + role + '"]');
               if (node) node.open = true;
             });
+            if (openAgentRole) {
+              var agentNode = feed.querySelector('[data-agent-role="' + openAgentRole + '"]');
+              if (agentNode) agentNode.click();
+            }
             feed.scrollTop = top;
             pollResearch();
           });
@@ -1090,6 +1096,33 @@
         TA.services.call('research.run.cancel', { id: button.getAttribute('data-cancel-run') }).then(function () {
           pollResearch();
         }).catch(function () { button.disabled = false; });
+      });
+      TA.on(stage, 'click', '[data-agent-role]', function (event, button) {
+        var card = button.closest ? button.closest('[data-run-card]') : null;
+        if (!card) return;
+        var drawer = card.querySelector('[data-agent-drawer]');
+        if (!drawer) return;
+        var html = TA.agentResearch.agentPanelHtml(card.getAttribute('data-run-card'), button.getAttribute('data-agent-role'));
+        if (!html) return;
+        event.preventDefault();
+        drawer.innerHTML = html;
+        drawer.hidden = false;
+        drawer.setAttribute('data-agent-open', button.getAttribute('data-agent-role'));
+        Array.prototype.forEach.call(card.querySelectorAll('[data-agent-role]'), function (node) {
+          node.setAttribute('aria-expanded', node === button ? 'true' : 'false');
+        });
+      });
+      TA.on(stage, 'click', '[data-agent-close]', function (event, button) {
+        event.preventDefault();
+        var drawer = button.closest ? button.closest('[data-agent-drawer]') : null;
+        if (drawer) {
+          drawer.hidden = true;
+          drawer.removeAttribute('data-agent-open');
+          var card = drawer.closest ? drawer.closest('[data-run-card]') : null;
+          if (card) Array.prototype.forEach.call(card.querySelectorAll('[data-agent-role]'), function (node) {
+            node.setAttribute('aria-expanded', 'false');
+          });
+        }
       });
       TA.on(stage, 'click', '[data-clear-followup]', function () { followRun = null; followBacktest = null; renderComposer(); });
       TA.on(stage, 'click', '[data-followup-run]', function (event, button) {
