@@ -1217,6 +1217,7 @@ test('research cards show a default-open overview before member reports, includi
   assert.match(html, /资料完整性与结论边界/);
   assert.match(html, /历史报告缺少结构化总览/);
   assert.match(html, /查看经理原始判断（未改写）/);
+  assert.match(html, /class="ar-decision-full" open/);
   assert.match(html, /经理原始判断，不改变原文/);
   assert.ok(html.indexOf('class="ar-overview') < html.indexOf('ar-team'),
     'overview must precede member reports');
