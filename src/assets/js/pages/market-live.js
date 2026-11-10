@@ -1,4 +1,4 @@
-/* Real A-share market pages. The rest of the product stays in Demo mode. */
+/* Real A-share market pages; the same source snapshot is shared with screening. */
 (function (global) {
   'use strict';
   var TA = global.TA, P = TA.pages, fmt = TA.fmt;
@@ -99,18 +99,29 @@
     });
   }
 
-  function timeLabel(snapshot) {
-    if (!snapshot) return '';
-    var date = new Date(snapshot.retrievedAt);
-    var time = isNaN(date.getTime()) ? '未知' : date.toLocaleString('zh-CN', { hour12: false });
-    return '来源：' + TA.esc(snapshot.source) + ' · 抓取：' + time +
-      (snapshot.stale ? ' · 旧快照，刷新失败' : '') + ' · 行情源未提供逐条交易时间，延迟未知';
+  function updatedAt(snapshot) {
+    var date = snapshot.retrievedAt ? new Date(snapshot.retrievedAt) : new Date(NaN);
+    var label = '时间未知';
+    if (!isNaN(date.getTime())) {
+      var parts = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hour12: false
+      }).formatToParts(date);
+      var values = {};
+      parts.forEach(function (part) { values[part.type] = part.value; });
+      label = values.month + '-' + values.day + ' ' + values.hour + ':' + values.minute;
+    }
+    return '<span class="live-auto-indicator live-updated-at' + (snapshot.stale ? ' stale' : '') +
+      '" role="status" title="行情数据更新时刻（北京时间）"><i aria-hidden="true"></i>' +
+      (snapshot.stale ? '<span class="live-snapshot-state">旧快照</span><span>·</span>' : '') +
+      '<span>更新于</span><time' + (isNaN(date.getTime()) ? '' : ' datetime="' + TA.esc(date.toISOString()) + '"') +
+      '>' + TA.esc(label) + '</time></span>';
   }
 
   function loadingPage(title, route) {
     return {
       html: '<div class="page-head"><div class="ph-left"><div class="page-title">' + title + '</div>' +
-        '<div class="page-sub">正在读取沪深京 A 股行情…</div></div></div>' +
+        '</div></div>' +
         '<div class="card"><div class="card-body">请稍候，首次加载需分页核对完整股票列表。</div></div>',
       mount: function (root) { rerenderWhenReady(root, route); }
     };
@@ -242,17 +253,9 @@
     }
     cards += TA.table.stat('A 股涨跌家数', '<span class="up">' + summary.up + '</span> / <span class="down">' + summary.down + '</span>',
       '平盘 ' + summary.flat, '', '有报价 ' + snapshot.quotedStocks + ' / 来源代码 ' + snapshot.recognizedStocks);
-    var html = '<div class="page-head"><div class="ph-left"><div class="page-title">行情看板</div>' +
-      '<div class="page-sub">沪深京 A 股 · ' + timeLabel(snapshot) + '</div></div>' +
-      '<div class="page-actions"><span class="live-auto-indicator' + (snapshot.stale ? ' stale' : '') + '" title="页面可见时每 60 秒检查；后端行情缓存 180 秒，数据源失败时显示旧快照">' +
-      '<i aria-hidden="true"></i>自动更新</span><button class="btn btn-default" id="refreshLive">立即检查</button></div></div>' +
-      '<div class="notice mb16"><span class="n-icon">' + TA.icon('info') + '</span><div>' +
-      '本次来源返回 ' + snapshot.reportedEntries + ' 条记录，识别出 ' + snapshot.recognizedStocks + ' 个沪深京 A 股代码；' +
-      snapshot.quotedStocks + ' 只有效报价，' + snapshot.unquotedStocks + ' 只暂无报价。' +
-      (snapshot.missingEntries ? '<b> 行情源按价格排序，抓取过程中有 ' + snapshot.missingEntries +
-        ' 条记录因排序变动未取到，本页不包含这些股票。</b>' : '') +
-      '这是行情源记录数，尚未与交易所上市名录逐项核验。' +
-      (snapshot.stale ? '<b> 当前显示旧快照。</b>' : '') + '</div></div>' +
+    var html = '<div class="page-head live-dashboard-head"><div class="ph-left"><div class="page-title">行情看板</div></div>' +
+      '<div class="page-actions">' + updatedAt(snapshot) +
+      '<button class="btn btn-default" id="refreshLive">立即检查</button></div></div>' +
       '<div class="stat-grid live-index-grid">' + cards + '</div>' +
       '<div class="live-overview-grid mt16">' +
       '<section class="live-panel live-breadth-panel" aria-labelledby="liveBreadthTitle">' +
@@ -344,12 +347,12 @@
     var activeId = P.watchlist.activeId || (lists[0] && lists[0].id);
     var active = lists.find(function (l) { return l.id === activeId; }) || lists[0];
     if (!active) active = { id: '', name: '自选', items: [] };
-    var html = '<div class="page-head"><div class="ph-left"><div class="page-title">自选清单</div><div class="page-sub">' + timeLabel(snapshot) + '</div></div></div>' +
+    var html = '<div class="page-head"><div class="ph-left"><div class="page-title">自选清单</div></div><div class="page-actions">' + updatedAt(snapshot) + '</div></div>' +
       '<div class="wl-tabs mb12" id="liveWatchTabs">' + lists.map(function (list) {
         return '<button class="wl-tab ' + (list.id === active.id ? 'active' : '') + '" data-list="' + TA.esc(list.id) + '">' + TA.esc(list.name) + '<span class="cnt">' + list.items.length + '</span></button>';
       }).join('') + '</div>' +
       '<div class="card mb16"><div class="card-body"><div class="row gap8"><input class="input" id="addLiveInput" placeholder="搜索沪深京 A 股代码或名称" style="max-width:380px"><button class="btn btn-primary" id="addLiveStock">加入当前清单</button></div>' +
-      '<div class="text-xs muted mt8" id="liveSearchHint">请输入完整代码或名称；仅可添加行情源识别到的股票。</div></div></div>' +
+      '<div class="text-xs muted mt8" id="liveSearchHint"></div></div></div>' +
       '<div class="table-wrap"><div id="liveWatchTable"></div></div>';
     return { html: html, mount: function (root) {
       var table = root.querySelector('#liveWatchTable');
@@ -375,8 +378,7 @@
           all.forEach(function (list) { if (list.id === active.id && list.items.indexOf(found.code) < 0) list.items.push(found.code); });
           return all;
         });
-        TA.shell.refreshSidebarBadges();
-        TA.router.reload();
+        TA.store.flush().then(function () { TA.shell.refreshSidebarBadges(); TA.router.reload(); }).catch(function () {});
       };
       TA.on(root, 'click', '[data-remove]', function (e, button) {
         var code = button.getAttribute('data-remove');
@@ -384,7 +386,7 @@
           all.forEach(function (list) { if (list.id === active.id) list.items = list.items.filter(function (item) { return item !== code; }); });
           return all;
         });
-        TA.shell.refreshSidebarBadges(); draw();
+        TA.store.flush().then(function () { TA.shell.refreshSidebarBadges(); draw(); }).catch(function () {});
       });
       draw();
     } };
@@ -393,15 +395,15 @@
   P.heatmap = function () {
     var snapshot = state.snapshot;
     if (!snapshot) return state.error ? unavailablePage('市场分布') : loadingPage('市场分布', '/market/heatmap');
-    var html = '<div class="page-head"><div class="ph-left"><div class="page-title">市场分布</div><div class="page-sub">按交易所分组的真实行情 · 行业分类源尚未接入 · ' + timeLabel(snapshot) + '</div></div></div>' +
+    var html = '<div class="page-head"><div class="ph-left"><div class="page-title">市场分布</div></div><div class="page-actions">' + updatedAt(snapshot) + '</div></div>' +
       '<div class="stat-grid g3">' + ['上海', '深圳', '北京'].map(function (name) {
         var list = snapshot.stocks.filter(function (s) { return s.exchange === name; });
         var available = list.filter(function (s) { return s.price !== null; });
         return TA.table.stat(name, list.length + ' 只', '有报价 ' + available.length + ' 只', '', '上涨 ' + available.filter(function (s) { return s.pct > 0; }).length + ' 只');
-      }).join('') + '</div><div class="notice mt16"><span class="n-icon">' + TA.icon('info') + '</span><div>行业板块热力图需要真实行业成分数据；当前不使用模拟行业涨跌。</div></div>';
+      }).join('') + '</div><div class="notice mt16"><span class="n-icon">' + TA.icon('info') + '</span><div>行业数据暂不可用</div></div>';
     return { html: html };
   };
 
   TA.marketLive = { ensure: ensure, snapshot: function () { return state.snapshot; }, stock: stockOf, search: search,
-    error: function () { return state.error; }, timeLabel: timeLabel };
+    error: function () { return state.error; } };
 })(window);

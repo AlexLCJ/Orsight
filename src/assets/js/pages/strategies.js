@@ -100,7 +100,7 @@
       '<div class="crumbs"><span>策略管理</span><span class="sep">/</span><span>我的策略</span></div>' +
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">我的策略</div>' +
-        '<div class="page-sub">选股只是第一步，把「买什么 + 怎么买 + 买多少」拼成一套完整打法</div>' +
+
       '</div><div class="page-actions">' +
         '<a class="btn btn-default" href="#/screener">' + TA.icon('filter') + '先去选股</a>' +
         '<a class="btn btn-primary" href="#/strategies/new">' + TA.icon('plus') + '新建策略</a>' +
@@ -109,7 +109,7 @@
     if (!list.length) {
       html += TA.ui.empty({
         icon: 'save', title: '还没有创建策略',
-        desc: '策略 = 买入条件 + 卖出条件 + 仓位规则 + 调仓频率，全程点选，不用写代码。',
+        desc: '',
         action: '<a class="btn btn-primary" href="#/strategies/new">创建第一个策略</a>'
       });
       return html;
@@ -144,16 +144,17 @@
       '</div>';
     }).join('') + '</div>';
 
-    html += '<div class="notice mt16"><span class="n-icon">' + TA.icon('info') + '</span>' +
-      '<div>策略表现来自历史回测，<b>不代表未来收益</b>。正式使用前建议先跑一次「可信度体检」，再挂模拟盘观察。</div></div>';
 
     return {
       html: html,
       mount: function (root) {
-        TA.on(root, 'click', '[data-act]', function (e, t) {
+        // #main survives routing; bind to this render's card grid instead.
+        TA.on(root.querySelector('.grid.grid-2'), 'click', '[data-act]', function (e, t) {
           var id = t.getAttribute('data-id'), act = t.getAttribute('data-act');
           e.stopPropagation();
           if (act === 'toggle') {
+            // The label also dispatches a click on its input; persist this action once.
+            if (e.target.tagName !== 'INPUT') return;
             TA.store.update('strategies', function (ls) {
               ls.forEach(function (s) { if (s.id === id) s.status = s.status === 'on' ? 'off' : 'on'; });
               return ls;
@@ -217,7 +218,7 @@
       '<div class="crumbs"><a href="#/strategies">我的策略</a><span class="sep">/</span><span>' + (isNew ? '新建策略' : TA.esc(s.name)) + '</span></div>' +
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">' + (isNew ? '策略编辑器' : TA.esc(s.name)) + '</div>' +
-        '<div class="page-sub">点选即可定义完整交易模式 · 不用写代码，也不用 AI 替你做决定</div>' +
+
       '</div><div class="page-actions">' +
         '<a class="btn btn-default" href="#/strategies">取消</a>' +
         '<button class="btn btn-default" id="preCheck">' + TA.icon('shield') + '规则自检</button>' +
@@ -282,14 +283,14 @@
           var arr = editorState[kind];
           return '<div class="rule-block ' + (kind === 'buy' ? 'buy' : 'sell') + '">' +
             '<div class="rb-head"><span class="rb-icon">' + TA.icon(icon) + '</span>' +
-              '<span>' + title + '</span><span class="text-xs muted" style="font-weight:400">' + hint + '</span>' +
+              '<span>' + title + '</span>' +
               '<span class="spacer"></span><span class="tag gray">' + arr.length + ' 条</span></div>' +
             '<div class="rb-body">' +
               (arr.length ? arr.map(function (r, i) {
                 return '<div class="rule-item"><span class="ri-no">' + (i + 1) + '</span>' +
                   '<span>' + TA.esc(r) + '</span>' +
                   '<span class="ri-del" data-delrule="' + kind + '" data-i="' + i + '">' + TA.svg('x') + '</span></div>';
-              }).join('') : '<div class="cond-empty">还没有条件，点击下方按钮添加</div>') +
+              }).join('') : '<div class="cond-empty">暂无条件</div>') +
               '<div class="add-rule" data-addrule="' + kind + '">' + TA.icon('plus') + '添加' + title + '</div>' +
             '</div></div>';
         }
@@ -337,7 +338,7 @@
           TA.ui.modal({
             title: '添加' + (kind === 'buy' ? '买入' : '卖出') + '条件',
             size: 'sm',
-            body: '<div class="text-xs muted mb8">从常见规则中选择，也可以稍后在文本里微调</div>' +
+            body: '' +
               '<div class="col" style="gap:6px;max-height:360px;overflow:auto">' +
               RULE_LIB[kind].map(function (r) {
                 return '<div class="check-row" data-rule="' + TA.esc(r) + '"><span>' + TA.esc(r) + '</span>' +
@@ -398,7 +399,7 @@
                 '<ul style="list-style:disc;padding-left:18px;font-size:13px;line-height:2;color:var(--muted)">' +
                 issues.map(function (x) { return '<li>' + TA.esc(x) + '</li>'; }).join('') + '</ul>'
               : '<div class="notice info"><span class="n-icon">' + TA.icon('check') + '</span><div>规则完整，没有发现明显问题。建议继续送去回测验证。</div></div>' +
-                '<div class="mt12 text-sm muted">接下来：回测 → 看可信度体检 → 加入模拟跟踪 → 再考虑交给 Agent。</div>',
+                '',
             foot: '<button class="btn btn-default" onclick="TA.ui.close()">知道了</button>' +
               (issues.length ? '' : '<button class="btn btn-primary" id="pcGo">去回测</button>'),
             onMount: function (node, close) {

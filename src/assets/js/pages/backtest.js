@@ -1,5 +1,5 @@
 /* ==========================================================
-   pages/backtest.js — 策略回测（列表 / 新建 / 报告 / 可信度体检 / 对比）
+   pages/backtest.js — 策略回测（列表 / 新建 / 报告 / 可信度体检）
    M4 模块核心，面向普通股民，强调「可验证 + 可信度体检」
    ========================================================== */
 (function (global) {
@@ -12,22 +12,10 @@
      --------------------------------------------------------- */
   var runningProgress = {};   // 列表页运行中回测的进度
   var listTimer = null;      // 防止重复开定时器
-  var compareSel = [];       // 对比页已选 id
 
   /* ---------------------------------------------------------
      通用小工具
      --------------------------------------------------------- */
-  function parseHashQuery() {
-    var h = location.hash.split('?')[1] || '';
-    var out = {};
-    h.split('&').forEach(function (p) {
-      if (!p) return;
-      var kv = p.split('=');
-      out[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || '');
-    });
-    return out;
-  }
-
   function dirClass(v) { return Number(v) > 0 ? 'up' : (Number(v) < 0 ? 'down' : 'flat'); }
   function pct(v) { return fmt.pct(Number(v), 2); }
   function pct1(v) { return fmt.pct(Number(v), 1); }
@@ -75,24 +63,36 @@
     return stock ? stock.name : '';
   }
 
+  function jobRule(job) {
+    if (job.kind === 'workbench') return (job.strategy && job.strategy.name || '代码策略') +
+      (job.strategy && job.strategy.version ? ' · v' + job.strategy.version : '');
+    var p = job.params || {};
+    return '均线交叉 · MA' + p.fast + '/' + p.slow;
+  }
+  function tradeCount(job) {
+    var s = job.summary;
+    if (!s) return '—';
+    if (job.kind === 'workbench') return String(s.fillCount === undefined ? '—' : s.fillCount) + ' / ' + String(s.roundTripCount === undefined ? '—' : s.roundTripCount);
+    return '— / ' + String(s.tradeCount === undefined ? '—' : s.tradeCount);
+  }
   function jobRow(job) {
     var summary = job.summary || null;
     var total = summary ? '<span class="' + dirClass(summary.totalReturn) + '">' + rate(summary.totalReturn) + '</span>' : '—';
     var params = job.params || {};
     var name = stockName(String(job.code || ''));
     var range = (job.range || {});
-    return '<tr>' +
+    return '<tr data-bt-open="' + TA.esc(job.jobId) + '" tabindex="0" aria-label="打开' + TA.esc(jobRule(job)) + '工作台">' +
       '<td class="bt-col-status">' + jobTag(job.state) + '</td>' +
       '<td class="bt-col-name"><div class="bt-name-line"><b>' + TA.esc(name || job.code || '') + '</b>' +
         '<span class="bt-code">' + TA.esc(job.code || '') + '</span></div>' +
-        '<div class="bt-rule-line">' + TA.esc(params.strategy || 'ma_cross_v1') + ' · MA' +
-        TA.esc(String(params.fast)) + '/' + TA.esc(String(params.slow)) + '</div></td>' +
+        '<div class="bt-rule-line">' + TA.esc(jobRule(job)) + '</div></td>' +
       '<td class="bt-col-range">' + TA.esc(range.start || '') + ' ~ ' + TA.esc(range.end || '') + '</td>' +
       '<td class="num bt-col-number">' + total + '</td>' +
       '<td class="num bt-col-number">' + (summary ? rate(summary.maxDrawdown) : '—') + '</td>' +
-      '<td class="num bt-col-number">' + (summary ? summary.tradeCount : '—') + '</td>' +
+      '<td class="num bt-col-number">' + tradeCount(job) + '</td>' +
       '<td class="bt-col-date">' + TA.esc(shortTime(job.createdAt)) + '</td>' +
-      '<td class="bt-col-actions"><div class="bt-row-actions"><a href="#/backtest/report/' + job.jobId + '">报告</a>' +
+      '<td class="bt-col-actions"><div class="bt-row-actions"><a href="#/backtest/workbench?job=' + encodeURIComponent(job.jobId) + '">工作台</a>' +
+        '<a href="#/backtest/report/' + job.jobId + '">报告</a>' +
         '<a href="#/backtest/code/' + job.jobId + '">代码</a></div></td>' +
     '</tr>';
   }
@@ -104,18 +104,18 @@
     var range = job.range || {};
     return '<article class="bt-job-card">' +
       '<div class="bt-job-card-top"><span>' + jobTag(job.state) + '</span>' +
-        '<div class="bt-row-actions"><a href="#/backtest/report/' + job.jobId + '">报告</a>' +
+        '<div class="bt-row-actions"><a href="#/backtest/workbench?job=' + encodeURIComponent(job.jobId) + '">工作台</a>' +
+        '<a href="#/backtest/report/' + job.jobId + '">报告</a>' +
         '<a href="#/backtest/code/' + job.jobId + '">代码</a></div></div>' +
       '<div class="bt-job-card-name"><b>' + TA.esc(name || job.code || '') + '</b>' +
         '<span class="bt-code">' + TA.esc(job.code || '') + '</span></div>' +
-      '<div class="bt-job-card-rule">' + TA.esc(params.strategy || 'ma_cross_v1') + ' · MA' +
-        TA.esc(String(params.fast)) + '/' + TA.esc(String(params.slow)) + ' · ' +
+      '<div class="bt-job-card-rule">' + TA.esc(jobRule(job)) + ' · ' +
         TA.esc(range.start || '') + ' ~ ' + TA.esc(range.end || '') + '</div>' +
       '<div class="bt-job-card-metrics">' +
         '<div><small>总收益</small><b class="' + (summary ? dirClass(summary.totalReturn) : '') + '">' +
           (summary ? rate(summary.totalReturn) : '—') + '</b></div>' +
         '<div><small>最大回撤</small><b>' + (summary ? rate(summary.maxDrawdown) : '—') + '</b></div>' +
-        '<div><small>交易</small><b>' + (summary ? summary.tradeCount : '—') + '</b></div>' +
+        '<div><small>成交 / 往返</small><b>' + tradeCount(job) + '</b></div>' +
       '</div>' +
       '<div class="bt-job-card-date">创建 ' + TA.esc(shortTime(job.createdAt)) + '</div>' +
     '</article>';
@@ -124,8 +124,8 @@
   function jobTable(jobs, emptyText) {
     if (!jobs.length) return '<div class="tbl-empty">' + TA.esc(emptyText) + '</div>';
     return '<div class="table-wrap bt-jobs-wrap"><table class="tbl bt-jobs-table"><thead><tr>' +
-      '<th class="bt-col-status">状态</th><th class="bt-col-name">标的 / 规则</th><th class="bt-col-range">区间</th>' +
-      '<th class="num bt-col-number">总收益</th><th class="num bt-col-number">最大回撤</th><th class="num bt-col-number">交易</th>' +
+      '<th class="bt-col-status">状态</th><th class="bt-col-name">标的 / 策略</th><th class="bt-col-range">区间</th>' +
+      '<th class="num bt-col-number">总收益</th><th class="num bt-col-number">最大回撤</th><th class="num bt-col-number">成交 / 往返</th>' +
       '<th class="bt-col-date">创建</th><th class="bt-col-actions">操作</th>' +
       '</tr></thead><tbody>' + jobs.map(jobRow).join('') + '</tbody></table></div>' +
       '<div class="bt-jobs-mobile">' + jobs.map(jobCard).join('') + '</div>';
@@ -136,22 +136,30 @@
       html:
         '<div class="crumbs"><a href="#/backtest">回测</a></div>' +
         '<div class="page-head"><div class="ph-left">' +
-          '<div class="page-title">我的回测</div>' +
-          '<div class="page-sub">真实任务由本机 Python 服务计算；页面只展示服务端保存的结果</div>' +
+          '<div class="page-title">历史回测 <span class="bt-list-count" id="btListCount"></span></div>' +
+
         '</div><div class="page-actions">' +
-          '<a class="btn btn-default" href="#/backtest/compare">策略对比</a>' +
           '<a class="btn btn-primary" href="#/backtest/new" id="goNew">' + TA.icon('plus') + '新建回测</a>' +
         '</div></div>' +
-        '<div class="card mb16"><div class="card-head"><span class="ct">真实回测任务</span>' +
-          '<span class="ch-hint">数据源：腾讯财经前复权日线 · 失败不会回退演示数据</span></div>' +
+        '<div class="card mb16">' +
           '<div class="card-body flush" id="btJobsHost"><div class="tbl-empty">正在读取本机回测任务…</div></div></div>',
       mount: function (root) {
         var host = root.querySelector('#btJobsHost');
         var disposed = function () { return !root.isConnected || !host || !host.isConnected; };
         var timer = null;
+        function openRow(event) {
+          var row = event.target.closest('[data-bt-open]');
+          if (!row || event.target.closest('a,button,input,select')) return;
+          if (event.type === 'keydown' && event.key !== 'Enter') return;
+          event.preventDefault();
+          TA.router.go('/backtest/workbench?job=' + encodeURIComponent(row.getAttribute('data-bt-open')));
+        }
+        host.addEventListener('click', openRow);
+        host.addEventListener('keydown', openRow);
         function stop() { if (timer) { clearTimeout(timer); timer = null; } }
         function render(jobs) {
           if (disposed()) return;
+          var count = root.querySelector('#btListCount'); if (count) count.textContent = jobs.length + ' 条';
           host.innerHTML = jobTable(jobs, '还没有真实回测任务。点右上角“新建回测”提交第一项。');
           var running = jobs.some(function (job) { return job.state === 'queued' || job.state === 'running'; });
           stop();
@@ -211,7 +219,7 @@
       '<div class="crumbs"><a href="#/backtest">回测</a><span class="sep">/</span><span>新建回测</span></div>' +
       '<div class="page-head"><div class="ph-left">' +
         '<div class="page-title">新建回测</div>' +
-        '<div class="page-sub">首版只支持一个固定规则：单只 A 股日线均线交叉，参数可调，代码不可任意执行</div>' +
+
       '</div><div class="page-actions"><a class="btn btn-default" href="#/backtest">取消</a></div></div>' +
       '<div class="editor-layout"><div>' +
         '<div class="card mb16"><div class="card-head"><span class="ct">标的与区间</span></div><div class="card-body">' +
@@ -235,7 +243,7 @@
               '<div class="field-error">初始资金至少 1,000 元</div></div>' +
             '<div style="flex:1;min-width:180px"><div class="field-label">指数基准（可选）</div>' +
               '<select class="select" id="benchmark"><option value="">不对比指数</option></select>' +
-              '<div class="text-xs muted mt8">首版只接通沪深300；指数为价格指数，不含分红与费用</div></div>' +
+              '</div>' +
           '</div></div></div>' +
         '<div class="card mb16"><div class="card-head"><span class="ct">费用与滑点</span></div><div class="card-body">' +
           '<div class="row gap12 wrap">' +
@@ -244,12 +252,9 @@
             '<div style="flex:1;min-width:140px"><div class="field-label">滑点（bp，双边）</div><input class="input" id="slippageBps" type="number" min="0" max="100" step="0.5" value="2"></div>' +
           '</div></div></div>' +
         '<div class="card mb16"><div class="card-head"><span class="ct">数据范围</span>' +
-          '<span class="ch-hint">只使用日线快照里真实存在的字段；不在列表里的字段不要引用</span></div>' +
+          '</div>' +
           '<div class="card-body" id="btDataScope"><div class="muted text-sm">正在读取数据范围…</div></div></div>' +
-        '<div class="notice"><span class="n-icon">' + TA.icon('info') + '</span><div>' +
-          '数据来自腾讯财经<b>前复权日线</b>；取数或校验失败会直接标记任务失败，<b>不会</b>回退演示数据。' +
-          '未建模涨跌停、停牌与除权除息；结果不构成投资建议。</div></div>' +
-        '<div class="sticky-actions"><span class="muted text-sm">' + TA.icon('clock') + ' 本机计算，通常几秒完成</span>' +
+        '<div class="sticky-actions">' +
           '<span class="spacer"></span><button class="btn btn-primary" id="startBtn">' + TA.icon('play') + '开始回测</button></div>' +
       '</div>' +
       '<div class="preview-panel"><div class="pp-head"><div class="ct">配置摘要</div><div class="text-xs muted mt8" id="btSummary">—</div></div>' +
@@ -453,7 +458,8 @@
   function reportHead(title, sub) {
     return '<div class="crumbs"><a href="#/backtest">回测</a><span class="sep">/</span><span>' + TA.esc(title) + '</span></div>' +
       '<div class="page-head"><div class="ph-left"><div class="page-title">' + TA.esc(title) + '</div>' +
-      '<div class="page-sub">' + TA.esc(sub) + '</div></div><div class="page-actions" id="btReportActions">' +
+      '<div class="page-meta">' + TA.esc(sub) + '</div></div><div class="page-actions" id="btReportActions">' +
+      (/^bt_[0-9a-f]{12}$/.test(String(sub)) ? '<a class="btn btn-primary" href="#/backtest/workbench?job=' + encodeURIComponent(sub) + '">在回测工作台打开</a>' : '') +
       '<a class="btn btn-default" href="#/backtest">返回列表</a></div></div>';
   }
 
@@ -587,7 +593,7 @@
                 ' · 指数为价格指数，不含成分分红与费用</div>' : '') +
               sourceLine(job) + '</div></div>' +
             '<div class="card mb16"><div class="card-head"><span class="ct">核心指标</span>' +
-              '<span class="ch-hint">不含样本外检验，不构成投资建议</span></div><div class="card-body">' +
+              '</div><div class="card-body">' +
               '<div class="row gap12 wrap">' +
                 metricTile('总收益', rate(metrics.totalReturn), dirClass(metrics.totalReturn)) +
                 metricTile('年化', rate(metrics.annualizedReturn), dirClass(metrics.annualizedReturn)) +
@@ -731,119 +737,6 @@
       '可信度体检尚未接入真实回测任务。请回到<a href="#/backtest/report/' + TA.esc(id) + '">回测报告</a>查看数据来源、样本区间与已知限制。</div></div>' };
   }
 
-  P.backtestCompare = function () {
-    var q = parseHashQuery();
-    var all = TA.store.backtests();
-    if (q.ids) {
-      compareSel = q.ids.split(',').filter(function (x) { return x; });
-    } else if (!compareSel.length && all.length) {
-      compareSel = all.slice(0, 2).map(function (x) { return x.id; });
-    }
-
-    var html =
-      '<div class="crumbs"><a href="#/backtest">回测</a><span class="sep">/</span><span>策略对比</span></div>' +
-      '<div class="page-head"><div class="ph-left">' +
-        '<div class="page-title">策略对比</div>' +
-        '<div class="page-sub">并排比较多个回测的核心指标与收益曲线（最多选 4 个）</div>' +
-      '</div><div class="page-actions">' +
-        '<a class="btn btn-default" href="#/backtest/new">' + TA.icon('plus') + '新建回测</a>' +
-      '</div></div>';
-
-    html += '<div class="bt-compare-layout">' +
-      '<div class="card bt-sel-panel"><div class="card-head"><span class="ct">选择回测</span>' +
-        '<span class="ch-hint">已选 ' + compareSel.length + '/4</span></div>' +
-        '<div class="card-body flush"><div class="bt-sel-list" id="selList">' +
-          all.map(function (b) {
-            var on = compareSel.indexOf(b.id) >= 0;
-            return '<div class="bt-sel-card' + (on ? ' selected' : '') + '" data-id="' + b.id + '">' +
-              '<span class="bt-check">' + (on ? TA.svg('check') : '') + '</span>' +
-              '<span class="bt-sel-main"><span class="nm">' + TA.esc(b.name) + '</span>' +
-                '<span class="cd muted">' + TA.esc(b.pool) + ' · ' + pct((b.metrics || {}).total) + '</span></span>' +
-              (on ? '<span class="tag green">已选</span>' : '<span class="tag gray">可选</span>') +
-            '</div>';
-          }).join('') +
-        '</div></div></div>' +
-      '<div class="bt-cmp-result" id="cmpResult"></div>' +
-    '</div>';
-
-    return {
-      html: html,
-      mount: function (root) {
-        function renderResult() {
-          var sel = compareSel.map(function (id) {
-            for (var i = 0; i < all.length; i++) { if (all[i].id === id) return all[i]; }
-            return null;
-          }).filter(function (x) { return x; });
-
-          var box = root.querySelector('#cmpResult');
-          if (sel.length < 2) {
-            box.innerHTML = TA.ui.empty({
-              icon: 'gitBranch', title: '至少选择 2 个回测',
-              desc: '在左侧勾选至少 2 个回测，即可并排比较指标并叠加收益曲线。'
-            });
-            return;
-          }
-
-          // 最优值：每行取最大（回撤为负，最大=最浅，视为更优）
-          var best = {};
-          CMP_METRICS.forEach(function (mt) {
-            var vals = sel.map(function (b) { return (b.metrics || {})[mt.key]; });
-            best[mt.key] = Math.max.apply(null, vals);
-          });
-
-          var table = '<div class="table-wrap mb16"><table class="tbl"><thead><tr>' +
-            '<th>指标</th>' + sel.map(function (b) {
-              return '<th>' + TA.esc(b.name) + '</th>';
-            }).join('') + '</tr></thead><tbody>' +
-            CMP_METRICS.map(function (mt) {
-              return '<tr><td class="muted">' + mt.title + '</td>' + sel.map(function (b) {
-                var v = (b.metrics || {})[mt.key];
-                var isBest = (v === best[mt.key]);
-                return '<td class="num ' + (isBest ? 'bt-best' : '') + '">' + mt.fmt(v) + (isBest ? ' <span class="tag green">最优</span>' : '') + '</td>';
-              }).join('') + '</tr>';
-            }).join('') + '</tbody></table></div>';
-
-          var chart = '<div class="card"><div class="card-head"><span class="ct">收益曲线叠加</span>' +
-            '<span class="ch-hint">策略净值（起点归一化到 1）</span></div>' +
-            '<div class="card-body"><div id="cmpChart" style="height:280px"></div></div></div>';
-
-          box.innerHTML = table + chart;
-
-          var palette = TA.charts.colors.palette;
-          TA.charts.line(box.querySelector('#cmpChart'), {
-            height: 280,
-            series: sel.map(function (b, i) {
-              return { name: b.name, data: b.equity, color: palette[i % palette.length] };
-            }),
-            labels: sel[0].labels, formatY: function (v) { return v.toFixed(2); }
-          });
-        }
-
-        TA.on(root, 'click', '.bt-sel-card', function (e, t) {
-          var id = t.getAttribute('data-id');
-          var idx = compareSel.indexOf(id);
-          if (idx >= 0) { compareSel.splice(idx, 1); }
-          else {
-            if (compareSel.length >= 4) { TA.ui.toast({ title: '最多对比 4 个回测', type: 'warn' }); return; }
-            compareSel.push(id);
-          }
-          root.querySelectorAll('.bt-sel-card').forEach(function (c) {
-            var on = compareSel.indexOf(c.getAttribute('data-id')) >= 0;
-            c.classList.toggle('selected', on);
-            c.querySelector('.bt-check').innerHTML = on ? TA.svg('check') : '';
-            var tag = c.querySelector('.tag');
-            tag.className = 'tag ' + (on ? 'green' : 'gray');
-            tag.textContent = on ? '已选' : '可选';
-          });
-          root.querySelector('.ch-hint').textContent = '已选 ' + compareSel.length + '/4';
-          renderResult();
-        });
-
-        renderResult();
-      }
-    };
-  };
-
   /* 原生 JupyterLab 启动入口：这里只展示连接状态，编辑器由 Lab 提供。 */
   P.backtestCode = function (params) {
     var id = params.id;
@@ -858,6 +751,8 @@
       html: '<div class="bt-lab-entry" id="btLabWorkspace"><header class="bt-lab-head"><div><a href="#/backtest">' + TA.icon('arrowLeft', 'sm') +
         '返回我的回测</a><h1>代码查看</h1><p>' + TA.esc(id) + '</p></div><div class="bt-lab-tools"><span class="bt-lab-label">JUPYTERLAB · NOTEBOOK</span>' +
         '<a class="btn btn-default btn-sm" id="btLabStandalone" target="_blank" rel="noopener" hidden>独立窗口打开</a></div></header>' +
+        '<div class="notice mt16"><span class="n-icon">' + TA.icon('info') + '</span><div>回测工作台已支持直接查看/编辑策略 Python 与四类结果；JupyterLab 保留为高级研究入口。' +
+        '<div class="mt12"><a class="btn btn-primary btn-sm" href="#/backtest/workbench?job=' + encodeURIComponent(id) + '">在回测工作台打开</a></div></div></div>' +
         '<section class="bt-lab-connection" aria-labelledby="btLabTitle"><div class="bt-lab-mark" aria-hidden="true">' + TA.icon('fileText', 'lg') + '</div>' +
         '<h2 id="btLabTitle">正在打开 JupyterLab</h2><p id="btLabStatus" role="status">正在查找这次回测对应的 Notebook…</p>' +
         '<div class="bt-lab-meta"><span>回测 ID<strong>' + TA.esc(id) + '</strong></span><span>编辑器<strong>原生 JupyterLab</strong></span>' +

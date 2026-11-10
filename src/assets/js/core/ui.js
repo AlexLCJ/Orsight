@@ -162,7 +162,8 @@
         onMount: function (node, close) {
           var input = node.querySelector('#promptInput');
           setTimeout(function () { input.focus(); input.select(); }, 30);
-          function ok() { close(); resolve(input.value.trim()); }
+          // close() invokes onClose synchronously; settle the entered value first.
+          function ok() { resolve(input.value.trim()); close(); }
           node.querySelector('[data-yes]').addEventListener('click', ok);
           node.querySelector('[data-no]').addEventListener('click', function () { close(); resolve(null); });
           input.addEventListener('keydown', function (e) { if (e.key === 'Enter') ok(); });

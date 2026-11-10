@@ -39,7 +39,7 @@
     return '<a class="am-card' + (full ? ' am-card-featured' : '') + (pinned ? ' am-card-default' : '') +
       '" href="#' + detailPath(entry.kind, entry.id) + suffix + '" data-entry-id="' + TA.esc(entry.id) + '">' +
       '<div class="am-card-top"><span class="am-card-icon">' + TA.icon(text(entry.icon), 'lg') + '</span>' + statusHtml(entry) + '</div>' +
-      '<div class="am-card-copy">' + (pinned ? '<small>默认执行者 · 始终保留</small>' : '') + '<h2>' + TA.esc(entry.name) +
+      '<div class="am-card-copy">' + (pinned ? '<small>默认执行者</small>' : '') + '<h2>' + TA.esc(entry.name) +
       '</h2><p>' + TA.esc(entry.summary) + '</p></div><div class="am-card-foot"><span>' +
       TA.esc(full ? '完整预设 · ' + (entry.teamIds || []).length + ' 个团队 · ' + members + ' 位成员' :
         (members ? members + ' 位成员' : runLabel(entry))) +
@@ -92,7 +92,7 @@
       '<label class="am-credential-field"><span>粘贴凭证</span><input id="amCredToken" type="password" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="NeoData 服务凭证（12 小时有效）"></label>' +
       '<p class="am-credential-error" id="amCredError" role="alert" hidden></p><div class="am-credential-actions">' +
       '<button type="button" class="am-secondary" data-cred-save>保存凭证</button>' + (info.hasToken ? '<button type="button" class="am-text-button" data-cred-clear>清除</button>' : '') +
-      '</div><small>凭证只保存在本机 TradingAssistant/.cache，不写入浏览器、不回传页面；本项目不会读取 WorkBuddy 等其他软件保存的凭证。</small></section>';
+      '</div></section>';
   }
   function importHtml(entry) {
     var r = entry.importRecord;
@@ -114,7 +114,7 @@
       '<small>启用后只把 SKILL.md 的文字作为研究方法交给模型；包内脚本不保存、不执行，也不授予联网或文件权限。</small></section>';
   }
   function importPanelHtml() {
-    return '<section class="am-import"><div><b>' + TA.icon('upload', 'sm') + '导入 Skill 包</b><p>上传 .zip（不超过 1 MB，需包含 SKILL.md）。系统先检查路径、体积、脚本和权限声明，检查结果确认后才启用；脚本不会被保存或执行。</p></div>' +
+    return '<section class="am-import"><div><b>' + TA.icon('upload', 'sm') + '导入 Skill 包</b><p>ZIP · 不超过 1 MB · 包含 SKILL.md</p></div>' +
       '<label class="am-secondary am-import-button"><input type="file" accept=".zip,application/zip" id="amImportFile" hidden>选择文件</label>' +
       '<p class="am-credential-error" id="amImportError" role="alert" hidden></p></section>';
   }
@@ -140,7 +140,7 @@
       '</section>' + (entry.executor === 'neodata' ? credentialHtml(credential) : '') + importHtml(entry) + '<section class="am-detail-section"><h2>模型配置</h2><p>' + TA.esc(text(entry.modelPolicy)) +
       '</p></section>' + sectionHtml('操作权限', entry.permissions) + sourceHtml(entry) +
       '<p class="am-catalog-version">目录版本 ' + TA.esc(entry.version) + '</p></aside></div>' +
-      '<p class="am-disclaimer">研究内容仅供参考，不构成投资建议。</p>';
+      '';
   }
   function toggleHelp(entry) {
     if (!entry.toggleable) return entry.status === 'pending_review' ? '查看下方检查结果后确认启用。' : '选择只带回对话，不发送问题、不调用模型。';
@@ -178,8 +178,7 @@
   function viewKey(state) { return state.detail ? 'detail:' + state.kind + ':' + state.id : 'list:' + state.kind; }
 
   function listBarHtml(state) {
-    return '<div class="am-list-heading"><p id="amHelp">' + TA.esc(state.tab ? state.tab.help : '该分类不存在，请选择上方分类。') +
-      '</p><span id="amResultCount"></span></div><form class="am-filters" id="amFilters"><label class="am-search">' +
+    return '<div class="am-list-heading"><span id="amResultCount"></span></div><form class="am-filters" id="amFilters"><label class="am-search">' +
       TA.icon('search', 'sm') + '<input id="amSearch" type="search" maxlength="100" value="' + TA.esc(state.query) +
       '" placeholder="搜索名称、职责或来源" aria-label="搜索能力"></label><label class="am-status-filter"><span>状态</span>' +
       '<select id="amStatus" aria-label="筛选能力状态"><option value="">全部状态</option>' + Object.keys(STATES).map(function (value) {
@@ -201,13 +200,13 @@
   }
   function pageHtml(state) {
     return '<div class="am-page" id="amPage"><header class="am-header"><div class="am-header-title">' +
-      '<span class="am-heading-icon">' + TA.icon('grid') + '</span><div><h1>能力市场</h1><p>找到合适的研究方式，先了解，再使用。</p></div></div>' +
+      '<span class="am-heading-icon">' + TA.icon('grid') + '</span><div><h1>能力市场</h1></div></div>' +
       '<div class="am-header-actions"><a href="#/agent/config">' + TA.icon('settings', 'sm') + '模型 API</a>' +
       '<a href="#' + TA.esc(TA.agentContext.returnPath()) + '" class="am-return">' + TA.icon('arrowLeft', 'sm') + '返回对话</a></div></header>' +
       tabsHtml(state) + '<div class="am-body">' +
       '<div id="amListBar"' + (state.detail ? ' hidden' : '') + '>' + listBarHtml(state) + '</div>' +
       '<div id="amCrumbBar"' + (state.detail ? '' : ' hidden') + '>' + (state.detail ? crumbHtml(state) : '') + '</div>' +
-      '<div id="amResults" aria-live="polite"><div class="am-empty" role="status">正在读取目录，不会调用模型…</div></div></div></div>';
+      '<div id="amResults" aria-live="polite"><div class="am-empty" role="status">正在读取目录…</div></div></div></div>';
   }
 
   /** 外框仍是该根节点上的当前页面；离开能力市场后旧的回调一律失效。 */
@@ -289,8 +288,8 @@
       f.results.innerHTML = (pinned ? '<div class="am-pinned">' + cardHtml(pinned, '', true) + '</div>' : '') +
         (items.length ? '<div class="am-grid am-grid-' + state.kind + '">' + items.map(function (entry) { return cardHtml(entry, suffix, false); }).join('') + '</div>' :
           '<div class="am-empty"><h2>没有匹配的' + (pinned ? '研究成员' : '能力') + '</h2><p>换个关键词，或将状态改为“全部状态”。</p></div>') +
-        (state.kind === 'skills' ? importPanelHtml() + '<p class="am-source-note">财报业绩解读、可比公司分析改编自 Anthropic 官方方法（Apache-2.0），只作为方法说明加入提示词。NeoData 来自你提供的 Skill 包，由受控适配器调用，不执行原包脚本、不读取其他软件的凭证；原包未附许可证，仅在本机使用。中金官方 Skill 仍待授权。</p>' : '') +
-        '<p class="am-disclaimer">浏览与选择不产生模型用量；研究内容不构成投资建议。</p>';
+        (state.kind === 'skills' ? importPanelHtml() + '<details class="am-source-note"><summary>来源</summary><p>财报业绩解读、可比公司分析改编自 Anthropic 官方方法（Apache-2.0），只作为方法说明加入提示词。NeoData 来自你提供的 Skill 包，由受控适配器调用，不执行原包脚本、不读取其他软件的凭证；原包未附许可证，仅在本机使用。中金官方 Skill 仍待授权。</p></details>' : '') +
+        '';
     }).catch(failed).finally(function () { if (active(f, token)) f.results.setAttribute('aria-busy', 'false'); });
   }
 

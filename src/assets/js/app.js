@@ -52,12 +52,14 @@
   R.add('/factors/mine', h(P.myFactors), { module: 'factor', nav: 'myFactors', title: '我的因子库' });
 
   /* ---------------- 回测 ---------------- */
-  R.add('/backtest', h(P.backtestList), { module: 'backtest', nav: 'backtestList', title: '我的回测' });
+  R.add('/backtest/workbench', h(P.backtestWorkbench), { module: 'backtest', nav: 'backtestList', title: '回测工作台' });
+  R.add('/backtest', h(P.backtestList), { module: 'backtest', nav: 'backtestList', title: '历史回测' });
   R.add('/backtest/new', h(P.backtestNew), { module: 'backtest', nav: 'backtestNew', title: '新建回测' });
   R.add('/backtest/code/:id', h(P.backtestCode), { module: 'backtest', nav: 'backtestList', title: '代码查看' });
   R.add('/backtest/report/:id', h(P.backtestReport), { module: 'backtest', nav: 'backtestReport', title: '回测报告' });
   R.add('/backtest/credibility/:id', h(P.backtestCred), { module: 'backtest', nav: 'backtestCred', title: '可信度体检' });
-  R.add('/backtest/compare', h(P.backtestCompare), { module: 'backtest', nav: 'backtestCompare', title: '策略对比' });
+  // 已移除的策略对比入口：旧书签回到真实历史列表。
+  R.add('/backtest/compare', redirect('/backtest'), { module: 'backtest', nav: 'backtestList', title: '历史回测' });
 
   /* ---------------- Agent ---------------- */
   R.add('/agent', h(P.agentAssistant), { module: 'agent', nav: 'agentAssistant', title: '投研智能助手' });
@@ -91,7 +93,7 @@
   /* ---------------- 系统 ---------------- */
   R.add('/settings', h(P.settings), { nav: 'settings', title: '设置' });
   R.add('/help', h(P.help), { nav: 'help', title: '帮助与引导' });
-  R.add('/account', h(P.account), { nav: '', title: '账户与用量' });
+  R.add('/account', h(P.account), { nav: '', title: '个人设置' });
   R.add('/notifications', h(P.notificationsPage), { nav: '', title: '通知中心' });
 
   R.otherwise(function () {
@@ -106,7 +108,9 @@
   function boot() {
     TA.theme.init();
     TA.shell.init();
-    R.start();
+    TA.store.init().catch(function(error){
+      TA.ui.toast({title:'用户工作区暂不可用',desc:error.message+'；当前修改暂时无法保存，请稍后重试。',type:'error',duration:7000});
+    }).then(function(){TA.shell.refreshSidebarBadges();R.start();});
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

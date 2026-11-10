@@ -24,7 +24,7 @@
 .am-body { padding-top: 24px; }
 .am-list-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; margin-bottom: 18px; }
 .am-list-heading p { max-width: 70ch; color: var(--muted); font-size: 12px; line-height: 1.75; }
-.am-list-heading > span { flex-shrink: 0; color: var(--muted-2); font-size: 11px; }
+.am-list-heading > span { margin-left: auto; flex-shrink: 0; color: var(--muted-2); font-size: 11px; }
 .am-filters { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
 .am-search { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; max-width: 480px; min-height: 39px; padding: 0 12px; border: 1px solid var(--am-line); border-radius: 9px; background: var(--surface); color: var(--muted-2); }
 .am-search input { min-width: 0; width: 100%; height: 36px; border: 0; background: transparent; color: var(--text); font-size: 12px; }

@@ -1,0 +1,74 @@
+  /* ---------------------------------------------------------
+     5. 自测样例（浏览器 console 可直接渲染）
+        TA.workbenchEditor.__sample.render(document.querySelector('#x'))
+     --------------------------------------------------------- */
+  var SAMPLE_CODE = [
+    '"""均线交叉策略（演示样例，字段与接口以工作台真实模板为准）。',
+    '',
+    '数据：A 股日线；信号：收盘确认；成交：下一交易日开盘。',
+    '"""',
+    '',
+    'import math',
+    '',
+    'STRATEGY_PARAMS = {"fast": 5, "slow": 20}',
+    '',
+    '',
+    '@profile',
+    'def on_bar(ctx):',
+    '    fast = STRATEGY_PARAMS["fast"]',
+    '    slow = STRATEGY_PARAMS["slow"]',
+    '    if ctx.bar_count < slow:',
+    '        return',
+    '',
+    '    fast_ma = ctx.ma(ctx.close, fast)',
+    '    slow_ma = ctx.ma(ctx.close, slow)',
+    '    gap = (fast_ma - slow_ma) / slow_ma   # 相对偏离，避免价格量纲影响',
+    '',
+    '    if gap > 0.002 and ctx.position == 0:',
+    '        ctx.decision("金叉", action="buy", reason=f"快线高于慢线 {gap:.2%}")',
+    '        ctx.order_target_percent(0.95)',
+    '    elif gap < -0.002 and ctx.position > 0:',
+    '        ctx.decision("死叉", action="sell", reason="快线跌破慢线")',
+    '        ctx.order_all()',
+    '',
+    '    # 每 20 个交易日输出一次仓位，便于核对',
+    '    if ctx.bar_count % 20 == 0:',
+    '        ctx.log(f"{ctx.date} 仓位 {ctx.position:.0%}，权益 {ctx.equity:,.2f}")',
+    '',
+    '',
+    'def helper_ratio(a: float, b: float) -> float:',
+    '    if b == 0:',
+    '        raise ValueError("分母不能为 0")',
+    '    return a / b',
+    '',
+    '',
+    'if __name__ == "__main__":',
+    '    helper_ratio(1.5, 3)',
+    ''
+  ].join('\n');
+
+  var SAMPLE_ERRORS = [
+    { line: 22, column: 9, message: '语法错误：这里应使用冒号（:）结束 if 条件' },
+    { line: 30, column: 5, message: '策略接口校验：on_bar(ctx) 中不可调用 open()（导入白名单外）' }
+  ];
+
+  WorkbenchEditor.__sample = {
+    code: SAMPLE_CODE,
+    errors: SAMPLE_ERRORS,
+    render: function (container, extra) {
+      if (!container) {
+        if (global.console) global.console.warn('TA.workbenchEditor.__sample.render(container) 需要一个容器元素');
+        return null;
+      }
+      var o = mergeOptions({
+        value: SAMPLE_CODE,
+        errors: SAMPLE_ERRORS,
+        dirty: true
+      }, extra || {});
+      return WorkbenchEditor.create(container, o);
+    }
+  };
+  WorkbenchEditor.__version = VERSION;
+
+  TA.workbenchEditor = WorkbenchEditor;
+})(typeof window !== 'undefined' ? window : this);

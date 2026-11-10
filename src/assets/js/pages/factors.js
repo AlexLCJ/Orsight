@@ -9,7 +9,7 @@
   function head(title, sub, actions) {
     return '<div class="page-head"><div class="ph-left">' +
       '<div class="page-title">' + title + '</div>' +
-      '<div class="page-sub">' + sub + '</div>' +
+
       '</div><div class="page-actions">' + (actions || '') + '</div></div>';
   }
   function crumbs(cur) {
@@ -144,7 +144,7 @@
           '<div class="f-similar">' + f.similar.map(function (x) { return '<span class="chip">' + TA.esc(x) + '</span>'; }).join('') + '</div>' +
           '<div class="text-xs muted mt8">同时用多个高度相似的信号，等于把鸡蛋放在同一个篮子里。</div></div>',
       foot:
-        '<span class="mf-left">历史表现不代表未来，建议先小范围试用</span>' +
+
         '<button class="btn btn-default" onclick="TA.ui.close()">关闭</button>' +
         '<button class="btn btn-primary" id="fdCollect">收录到我的因子库</button>',
       onMount: function (node, close) {
@@ -263,7 +263,7 @@
           '<button class="btn btn-default" id="fbRun">' + TA.icon('play') + '试跑</button>' +
           '<button class="btn btn-primary" id="fbSave">' + TA.icon('save') + '保存</button>' +
         '</div>' +
-        '<div class="text-xs muted mt12">试跑用全市场数据快速估算信号表现，结果仅供演示；正式结论请到「策略回测」跑完整流程。</div>' +
+
       '</div>' +
     '</div>';
 
@@ -466,8 +466,8 @@
         '<a class="btn btn-ghost" href="#/factors">因子库</a>');
 
     html += '<div class="notice info mb16"><span class="n-icon">' + TA.icon('info') + '</span>' +
-      '<div>本功能依赖大模型与研报解析服务，<b>当前版本尚未接入</b>。下面的交互与结果展示框架已就绪，' +
-      '接入后即可直接使用；在此之前 AI 不会返回任何"假结果"。</div></div>';
+      '<div>AI 挖掘尚未接入。' +
+      '</div></div>';
 
     html += '<div class="f-ai-input">' +
       '<div class="ai-label">① 说说你的想法</div>' +
@@ -487,7 +487,7 @@
     '</div>';
 
     html += '<div class="card"><div class="card-head"><span class="ct">候选信号</span>' +
-      '<span class="ch-hint">收录前请先看回测与来源</span></div>' +
+      '</div>' +
       '<div class="card-body">' +
         TA.ui.pending({
           icon: 'sparkles',
@@ -768,7 +768,7 @@
             },
             empty: {
               title: '因子库还是空的',
-              desc: '可以自己搭一个信号，也可以等 AI 挖掘功能接入后再来。',
+              desc: '',
               action: '<a class="btn btn-primary btn-sm" href="#/factors/builder">自己定义信号</a>'
             }
           });
