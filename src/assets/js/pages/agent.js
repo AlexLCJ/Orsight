@@ -774,11 +774,13 @@
         }
         var chosenModel = modelById(modelId, modelOptions);
         var label = displayName ? displayName + '（' + ticker + '）' : ticker;
+        var aShare = /^\d{6}(?:\.(?:SS|SZ|SH))?$/i.test(String(ticker || ''));
         TA.ui.confirm({
           title: '开始完整投研专家团研究？',
           message: '将用「' + TA.esc(chosenModel ? chosenModel.label : modelId) + '」运行 TradingAgents 四团队流程，研究 ' + TA.esc(label) +
             '（截至 ' + TA.esc(tradeDate) + '）。本次最多 60 次模型调用，请求输出上限 4096 Token/次，30 分钟触发停止，模型 SDK 自动重试已关闭。' +
-            '费用按模型和数据服务商规则计算，金额未知；可随时停止，但已经发出的请求仍可能计费。',
+            '费用按模型和数据服务商规则计算，金额未知；可随时停止，但已经发出的请求仍可能计费。' +
+            (aShare ? '' : '\n\n注意：本次是非 A 股标的。专家团对 A 股使用东方财富/腾讯数据；美股/港股仍走上游 Yahoo/FRED，当前环境若 Yahoo 限流或未配置 FRED API Key，会出现资料缺口。需要完整数据时请优先使用 6 位 A 股代码。'),
           okText: '确认并开始'
         }).then(function (ok) {
           if (!ok || !isActive()) return;

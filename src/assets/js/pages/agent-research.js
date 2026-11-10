@@ -39,7 +39,7 @@
         (limited ? '<span class="ar-overview-flag">研究受限</span>' : '') + '</div>' +
       '<p class="ar-overview-conclusion">' + TA.esc(text(ov.conclusion)) + '</p>' +
       '<div class="ar-overview-grid">' +
-        '<div class="ar-overview-block"><b>关键依据</b>' + (evidence.length
+        '<div class="ar-overview-block"><b>' + (limited ? '关键依据（模型表述，未核验）' : '关键依据') + '</b>' + (evidence.length
           ? '<ul>' + evidence.map(function (item) { return '<li>' + TA.esc(item) + '</li>'; }).join('') + '</ul>'
           : '<p>来源没有留下可提炼的关键依据；请查看成员报告。</p>') + '</div>' +
         '<div class="ar-overview-block"><b>主要风险</b>' + (risks.length
@@ -50,10 +50,11 @@
           ? '<ul>' + watch.map(function (item) { return '<li>' + TA.esc(item) + '</li>'; }).join('') + '</ul>'
           : '<p>来源没有给出明确的后续观察事项。</p>') + '</div>' +
       '</div>' +
+      (ov.limited ? '<p class="ar-overview-alert">' +
+        (count(ov.dataGaps) ? '资料缺口 ' + count(ov.dataGaps) + ' 处：' : '研究资料不完整：') +
+        '评级只是模型基于当前可见资料的观点，不能作为交易依据；请先看下方数据缺口和完整研究判断。</p>' : '') +
       (ov.historicalFallback ? '<p class="ar-overview-note">历史报告缺少结构化总览，已从保存的经理判断与成员报告正文提炼；未新增事实或数据。</p>' : '') +
-      (text(ov.notice) ? '<p class="ar-overview-note">' + TA.esc(text(ov.notice)) + '</p>' : '') +
-      (text(run.decision) ? '<details class="ar-overview-raw"><summary>查看经理原始判断（未改写）</summary>' +
-        '<div class="ag-answer-body ag-markdown">' + TA.markdown.render(text(run.decision)) + '</div></details>' : '') +
+      (ov.notice ? '<p class="ar-overview-note">' + TA.esc(text(ov.notice)) + '</p>' : '') +
       '</section>';
     return html;
   }
@@ -98,8 +99,17 @@
           : '<div class="ar-role ar-role-row">' + label + '</div>';
       }).join('') + '</div>';
     }).join('');
-    if (run.rating) {
-      html += '<div class="ar-decision"><b>投资组合经理的研究判断：' + TA.esc(RATINGS[run.rating] || run.rating) + '</b><small>研究产物，不是交易指令；评级由模型生成，请结合来源自行判断。</small></div>';
+    if (run.rating || text(run.decision)) {
+      var ov = run.overview && typeof run.overview === 'object' ? run.overview : {};
+      var ratingLabel = run.rating ? (RATINGS[run.rating] || run.rating) : '未给出评级';
+      html += '<div class="ar-decision"><b>投资组合经理的研究判断：' + TA.esc(ratingLabel) + '</b>' +
+        (ov.limited ? '<p class="ar-decision-warning">本次资料不完整' +
+          (count(ov.dataGaps) ? '（' + count(ov.dataGaps) + ' 处缺口）' : '') +
+          '：评级仅供参考，不能当作完整证据下的交易结论。</p>' : '') +
+        '<small>研究产物，不是交易指令；评级由模型生成，请结合来源自行判断。</small>' +
+        (text(run.decision) ? '<details class="ar-decision-full" open><summary>查看经理原始判断（未改写）</summary>' +
+          '<div class="ag-answer-body ag-markdown">' + TA.markdown.render(text(run.decision)) + '</div></details>' : '') +
+        '</div>';
     }
     if (run.error && run.error.message) {
       html += '<div class="ag-answer-error" role="alert"><div class="ag-answer-title">' + (status === 'partial' ? '研究未全部完成' : '研究未完成') +
