@@ -310,11 +310,21 @@
           '"><span><b>' + TA.esc(item.name) + '</b><small>' + TA.esc(item.detail) + '</small></span>' +
           (item.id === selectedModel ? TA.icon('check', 'sm') : '') + '</button>';
       }).join('') : '<p class="ag-model-empty">还没有配置模型。<br>到 AI 配置添加 DeepSeek、通义千问、智谱 GLM 等模型 API，这里就会列出对应模型。</p>') +
-      '</div><div class="ag-effort"><b>思考强度 <small>接入后由服务端校验</small></b><div>' +
-      [['quick', '快速'], ['standard', '标准'], ['deep', '深入']].map(function (item) {
-        return '<button type="button" data-effort="' + item[0] + '" class="' + (effort === item[0] ? 'active' : '') + '">' + item[1] + '</button>';
-      }).join('') + '</div></div><div class="ag-menu-foot"><a href="#/agent/config">' + (options.length ? '管理模型' : '去添加模型') + ' ' + TA.icon('arrowRight', 'sm') +
+      '</div><div class="ag-menu-foot"><a href="#/agent/config">' + (options.length ? '管理模型' : '去添加模型') + ' ' + TA.icon('arrowRight', 'sm') +
       '</a><span>执行者与研究方法在能力市场选择，共用这里的模型。</span></div>';
+  }
+  function effortMenuHtml(effort) {
+    var labels = { quick: '快速', standard: '标准', deep: '深入' };
+    var detail = { quick: '轻量问答与快速解释', standard: '平衡速度与推理', deep: '复杂研究，思考更充分' };
+    return '<div class="ag-effort-panel"><div class="ag-effort-head"><span class="ag-effort-eyebrow">REASONING</span><b>思考强度</b>' +
+      '<span class="ag-effort-current" id="agEffortMenuName">' + (labels[effort] || '标准') + '</span></div>' +
+      '<p>控制模型投入的推理深度，不改变数据范围或回测参数；最终由服务端校验。</p>' +
+      '<div class="ag-effort-options" role="group" aria-label="思考强度">' +
+      [['quick', '快速', '更快'], ['standard', '标准', '平衡'], ['deep', '深入', '更充分']].map(function (item) {
+        return '<button type="button" class="ag-effort-choice' + (effort === item[0] ? ' selected' : '') + '" data-effort="' + item[0] +
+          '" aria-pressed="' + (effort === item[0] ? 'true' : 'false') + '" title="' + detail[item[0]] + '"><i></i><b>' + item[1] +
+          '</b><small>' + item[2] + '</small></button>';
+      }).join('') + '</div><div class="ag-effort-foot"><span>更快</span><span>更深入</span></div></div>';
   }
 
   P.agentAssistant = function (params) {
@@ -349,7 +359,8 @@
       '<a class="ag-ai-config-link" href="#/agent/config" aria-label="AI 配置" title="配置模型 API">' + TA.icon('settings', 'sm') + '<span>AI 配置</span></a>' +
       '<button type="button" class="ag-new-chat" id="agHeaderNew">' + TA.icon('plus', 'sm') + '新对话</button></div></header>' +
       '<div class="ag-chat-feed" id="agFeed" aria-live="polite">' + feedHtml(selected, false, '', suggestions) + '</div>' +
-      '<div class="ag-compose-dock"><div class="ag-compose">' +
+      '<div class="ag-compose-dock"><div class="ag-compose ag-prompt">' +
+      '<div class="ag-compose-chips" id="agComposeChips" hidden></div>' +
       '<label class="ag-compose-label" for="agQuestion">输入你的投研问题</label><textarea id="agQuestion" rows="1" maxlength="1000" placeholder="向投研助手提问，或描述你的投资想法…">' + TA.esc(preset) + '</textarea>' +
       '<div class="ag-submit-notice" id="agSubmitNotice" role="alert" hidden></div>' +
       '<div class="ag-compose-toolbar"><div class="ag-compose-left"><div class="ag-menu-anchor"><button type="button" class="ag-add-button" id="agAdd" aria-label="浏览研究能力" aria-expanded="false" aria-controls="agToolsMenu">' + TA.icon('plus', 'lg') + '</button>' +
@@ -357,8 +368,11 @@
       '<button type="button" class="ag-harness-toggle" id="agHarness" aria-expanded="false" aria-controls="agToolsMenu"><span id="agModeName">普通问答</span>' + TA.icon('chevronDown', 'sm') + '</button>' +
       '</div>' +
       '<div class="ag-compose-right"><div class="ag-menu-anchor ag-model-anchor"><button type="button" class="ag-model-button" id="agModel" aria-expanded="false" aria-controls="agModelMenu"><span id="agModelName">' +
-      '未配置模型</span><span class="ag-effort-label" id="agEffortName">' + ({ quick: '快速', standard: '标准', deep: '深入' }[initialEffort] || '标准') + '</span>' + TA.icon('chevronDown', 'sm') + '</button>' +
+      '未配置模型</span>' + TA.icon('chevronDown', 'sm') + '</button>' +
       '<div class="ag-popover ag-model-menu" id="agModelMenu" hidden></div></div>' +
+      '<div class="ag-menu-anchor ag-effort-anchor"><button type="button" class="ag-effort-button" id="agEffort" aria-expanded="false" aria-controls="agEffortMenu" title="调整思考强度">' +
+      TA.icon('sparkles', 'sm') + '<span class="ag-effort-label" id="agEffortName">' + ({ quick: '快速', standard: '标准', deep: '深入' }[initialEffort] || '标准') + '</span>' + TA.icon('chevronDown', 'sm') + '</button>' +
+      '<div class="ag-popover ag-effort-menu" id="agEffortMenu" hidden></div></div>' +
       '<button type="button" class="ag-send-button" id="agSend" aria-label="发送问题" title="发送问题">' + TA.icon('arrowUp') + '</button></div></div></div></div></div></div>';
     return { html: html, mount: function (root) {
       var stage = root.querySelector('#agStage');
@@ -376,6 +390,9 @@
       var toolsMenu = root.querySelector('#agToolsMenu');
       var modelButton = root.querySelector('#agModel');
       var modelMenu = root.querySelector('#agModelMenu');
+      var effortButton = root.querySelector('#agEffort');
+      var effortMenu = root.querySelector('#agEffortMenu');
+      var composeChips = root.querySelector('#agComposeChips');
       var modeButton = root.querySelector('#agHarness');
       var modelId = '';
       var modelOptions = [];
@@ -451,10 +468,12 @@
         input.style.height = Math.min(input.scrollHeight, 160) + 'px';
         send.disabled = busy || !input.value.trim();
         add.disabled = busy; modeButton.disabled = busy;
+        if (effortButton) effortButton.disabled = busy;
       }
       function closeMenus() {
-        picker.close(); modelMenu.hidden = true;
+        picker.close(); modelMenu.hidden = true; effortMenu.hidden = true;
         add.setAttribute('aria-expanded', 'false'); modelButton.setAttribute('aria-expanded', 'false');
+        effortButton.setAttribute('aria-expanded', 'false');
       }
       function triggered(skill) {
         var text = input.value.toLowerCase();
@@ -474,10 +493,33 @@
         getState: function () { return { executor: executor, skills: chosenSkills(), followRun: followRun }; },
         onClose: function () { modeButton.setAttribute('aria-expanded', 'false'); },
         onPick: chooseCapability });
+      function renderComposeChips() {
+        var chips = [];
+        if (!TA.agentResearch.isTeam(executor) && executor.id === 'default-assistant') {
+          chosenSkills().forEach(function (skill) {
+            if (skillModes[skill.id] === 'on') chips.push({ label: skill.name, kind: skill.kind === 'method' ? '方法' : '数据', skill: skill.id });
+          });
+        }
+        if (followRun) chips.push({ label: '报告 · ' + followRun.label, kind: '引用', context: 'run' });
+        if (followBacktest) chips.push({ label: '回测 · ' + followBacktest.label, kind: '引用', context: 'backtest' });
+        if (!chips.length) { composeChips.hidden = true; composeChips.innerHTML = ''; return; }
+        composeChips.hidden = false;
+        composeChips.innerHTML = chips.map(function (chip) {
+          return '<span class="ag-compose-chip"><small>' + TA.esc(chip.kind) + '</small><b>' + TA.esc(chip.label) + '</b>' +
+            '<button type="button" data-chip-' + (chip.skill ? 'skill="' + TA.esc(chip.skill) : 'context="' + TA.esc(chip.context)) +
+            '" aria-label="移除' + TA.esc(chip.label) + '">&times;</button></span>';
+        }).join('');
+      }
       function renderComposer() {
         var count = chosenSkills().length;
         add.classList.toggle('has-selection', count > 0 || !!followRun);
         add.setAttribute('aria-label', count ? '添加能力，已选 ' + count + ' 项' : '添加研究能力');
+        if (effortButton) {
+          effortButton.setAttribute('data-level', effort);
+          effortButton.classList.toggle('is-deep', effort === 'deep');
+          root.querySelector('#agEffortName').textContent = { quick: '快速', standard: '标准', deep: '深入' }[effort] || '标准';
+        }
+        renderComposeChips();
         renderHarness();
         picker.render();
         TA.agentContext.remember(composerParams, executor, !!selected);
@@ -1081,12 +1123,20 @@
         event.stopPropagation(); var opening = modelMenu.hidden; closeMenus();
         if (opening) { modelMenu.innerHTML = modelMenuHtml(modelId, effort, modelOptions); modelMenu.hidden = false; modelButton.setAttribute('aria-expanded', 'true'); }
       });
+      effortButton.addEventListener('click', function (event) {
+        event.stopPropagation(); var opening = effortMenu.hidden; closeMenus();
+        if (opening) {
+          effortMenu.innerHTML = effortMenuHtml(effort);
+          effortMenu.hidden = false;
+          effortButton.setAttribute('aria-expanded', 'true');
+        }
+      });
       stage.addEventListener('click', function (event) {
         if (!event.target.closest('.ag-menu-anchor')) closeMenus();
       });
       stage.addEventListener('keydown', function (event) {
         if (event.key === 'Escape') {
-          var returnFocus = !modelMenu.hidden ? modelButton : !toolsMenu.hidden ? add : null;
+          var returnFocus = !modelMenu.hidden ? modelButton : !effortMenu.hidden ? effortButton : !toolsMenu.hidden ? add : null;
           closeMenus(); if (returnFocus) returnFocus.focus();
           if (isNarrow() && stage.classList.contains('ag-history-open')) setHistoryOpen(false);
         }
@@ -1196,9 +1246,22 @@
         input.value = message.question; TA.agentContext.saveDraft(composerParams, input.value); resizeInput(); input.focus();
       });
       TA.on(stage, 'click', '[data-effort]', function (event, button) {
-        effort = button.getAttribute('data-effort'); TA.store.set('agentDemoEffort', effort);
-        root.querySelector('#agEffortName').textContent = { quick: '快速', standard: '标准', deep: '深入' }[effort];
-        modelMenu.innerHTML = modelMenuHtml(modelId, effort, modelOptions);
+        var next = button.getAttribute('data-effort');
+        if (!Object.prototype.hasOwnProperty.call(EFFORT_LEVEL, next)) return;
+        effort = next; TA.store.set('agentDemoEffort', effort);
+        closeMenus(); renderComposer(); input.focus();
+      });
+      TA.on(stage, 'click', '[data-chip-skill]', function (event, button) {
+        var id = button.getAttribute('data-chip-skill');
+        if (!id) return;
+        event.preventDefault(); skillModes[id] = 'off'; renderComposer(); input.focus();
+      });
+      TA.on(stage, 'click', '[data-chip-context]', function (event, button) {
+        var kind = button.getAttribute('data-chip-context');
+        event.preventDefault();
+        if (kind === 'run') followRun = null;
+        if (kind === 'backtest') followBacktest = null;
+        renderComposer(); input.focus();
       });
       TA.on(stage, 'click', '[data-example]', function (event, button) {
         if (busy) return;

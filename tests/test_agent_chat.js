@@ -545,6 +545,25 @@ test('readable line wrapping and versioned assets are included in delivery', () 
   assert.equal(jsVersion, cssVersion);
 });
 
+test('the prompt bar exposes the real effort picker and keeps the model picker separate', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  assert.match(view.page.html, /id="agEffort"/);
+  assert.match(view.page.html, /id="agComposeChips"/);
+  assert.match(view.page.html, /id="agModelMenu"/);
+  view.nodes['#agEffortMenu'].hidden = true;
+  view.nodes['#agModelMenu'].hidden = true;
+  view.nodes['#agEffort'].fire('click', { stopPropagation() {} });
+  assert.equal(view.nodes['#agEffortMenu'].hidden, false);
+  assert.match(view.nodes['#agEffortMenu'].innerHTML, /data-effort="deep"/);
+  assert.match(view.nodes['#agEffortMenu'].innerHTML, /data-effort="quick"/);
+  assert.doesNotMatch(view.nodes['#agEffortMenu'].innerHTML, /选择模型/);
+  view.nodes['#agModel'].fire('click', { stopPropagation() {} });
+  assert.equal(view.nodes['#agModelMenu'].hidden, false);
+  assert.equal(view.nodes['#agEffortMenu'].hidden, true, 'opening one popover closes the other');
+});
+
 test('composer starts compact and long drafts grow only to the bounded height', async () => {
   const app = harness();
   const view = app.mount();
