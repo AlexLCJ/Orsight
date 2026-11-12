@@ -1155,6 +1155,8 @@
         var html = TA.agentResearch.agentPanelHtml(card.getAttribute('data-run-card'), button.getAttribute('data-agent-role'));
         if (!html) return;
         event.preventDefault();
+        var empty = card.querySelector('[data-agent-empty]');
+        if (empty) empty.hidden = true;
         drawer.innerHTML = html;
         drawer.hidden = false;
         drawer.setAttribute('data-agent-open', button.getAttribute('data-agent-role'));
@@ -1169,9 +1171,13 @@
           drawer.hidden = true;
           drawer.removeAttribute('data-agent-open');
           var card = drawer.closest ? drawer.closest('[data-run-card]') : null;
-          if (card) Array.prototype.forEach.call(card.querySelectorAll('[data-agent-role]'), function (node) {
-            node.setAttribute('aria-expanded', 'false');
-          });
+          if (card) {
+            var empty = card.querySelector('[data-agent-empty]');
+            if (empty) empty.hidden = false;
+            Array.prototype.forEach.call(card.querySelectorAll('[data-agent-role]'), function (node) {
+              node.setAttribute('aria-expanded', 'false');
+            });
+          }
         }
       });
       TA.on(stage, 'click', '[data-clear-followup]', function () { followRun = null; followBacktest = null; renderComposer(); });
