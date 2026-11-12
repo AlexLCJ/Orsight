@@ -25,21 +25,6 @@
   };
   var ROLE_LABEL = {};
   TEAMS.forEach(function (team) { team.roles.forEach(function (role) { ROLE_LABEL[role[0]] = role[1]; }); });
-  var ORBIT = {
-    'ta-fundamentals': { short: '基本面', ring: 0, angle: -90, tone: 'analyst' },
-    'ta-sentiment': { short: '情绪', ring: 0, angle: 0, tone: 'analyst' },
-    'ta-news': { short: '新闻', ring: 0, angle: 90, tone: 'analyst' },
-    'ta-technical': { short: '技术', ring: 0, angle: 180, tone: 'analyst' },
-    'ta-bull': { short: '多头', ring: 1, angle: -45, tone: 'research' },
-    'ta-bear': { short: '空头', ring: 1, angle: 45, tone: 'research' },
-    'ta-research-manager': { short: '主管', ring: 1, angle: 135, tone: 'research' },
-    'ta-trader': { short: '交易', ring: 1, angle: 225, tone: 'trader' },
-    'ta-risk-aggressive': { short: '激进', ring: 2, angle: -90, tone: 'risk' },
-    'ta-risk-conservative': { short: '保守', ring: 2, angle: 0, tone: 'risk' },
-    'ta-risk-neutral': { short: '中立', ring: 2, angle: 90, tone: 'risk' },
-    'ta-portfolio-manager': { short: '经理', ring: 2, angle: 180, tone: 'portfolio' }
-  };
-  var ORBIT_RADII = [20, 30.5, 41];
   var CARD_RUNS = Object.create(null);
   var TERMINAL = { complete: true, partial: true, failed: true, cancelled: true };
   var TICKER = /^(?:[0-9]{6}(?:\.(?:SS|SZ|SH))?|[0-9]{4,5}\.HK|[A-Za-z][A-Za-z0-9.\-]{0,11})$/i;
@@ -96,6 +81,7 @@
   }
 
   function networkHtml(run) {
+    CARD_RUNS[run.id] = run;
     var roles = run.roles && typeof run.roles === 'object' ? run.roles : {};
     var done = 0, total = 0;
     TEAMS.forEach(function (team) {
@@ -108,48 +94,27 @@
     total = total || 12;
     var active = activeRole(run);
     var live = !TERMINAL[run.status];
-    var activeLabel = active ? ROLE_LABEL[active] : '';
-    var nodes = TEAMS.reduce(function (all, team) { return all.concat(team.roles); }, []).map(function (role) {
-      var meta = ORBIT[role[0]] || { short: role[1].slice(0, 2), ring: 0, angle: 0, tone: 'analyst' };
-      var angle = meta.angle * Math.PI / 180;
-      var radius = ORBIT_RADII[meta.ring] || 20;
-      var x = 50 + Math.cos(angle) * radius;
-      var y = 50 + Math.sin(angle) * radius;
-      var state = roleState(run, role[0]);
-      var align = x < 25 ? 'left' : x > 75 ? 'right' : 'center';
-      return '<button type="button" class="ar-agent ar-agent-' + state + (active === role[0] ? ' is-active' : '') +
-        ' ar-orbit-node" data-agent-role="' + TA.esc(role[0]) + '" data-tone="' + TA.esc(meta.tone) +
-        '" data-align="' + align + '" style="--x:' + x.toFixed(2) + '%;--y:' + y.toFixed(2) + '%;" aria-expanded="false" title="' +
-        TA.esc(role[1]) + ' · ' + TA.esc(activityLabel(run, role[0])) + '">' +
-        '<span class="ar-orbit-avatar"><span class="ar-orbit-initial">' + TA.esc(meta.short) + '</span><i class="ar-agent-dot"></i></span>' +
-        '<span class="ar-orbit-label"><b>' + TA.esc(role[1]) + '</b><em class="ar-agent-activity">' +
-        TA.esc(activityLabel(run, role[0])) + '</em></span></button>';
+    var number = 0;
+    var lanes = TEAMS.map(function (team, teamIndex) {
+      var nodes = team.roles.map(function (role) {
+        number += 1;
+        var state = roleState(run, role[0]);
+        return '<button type="button" class="ar-agent ar-agent-' + state + (active === role[0] ? ' is-active' : '') +
+          '" data-agent-role="' + TA.esc(role[0]) + '" aria-expanded="false" title="打开' + TA.esc(role[1]) + '的报告与执行轨迹">' +
+          '<span class="ar-agent-head"><span class="ar-agent-dot"></span><span class="ar-agent-label">' + TA.esc(role[1]) +
+          '</span><span class="ar-agent-step">' + (number < 10 ? '0' : '') + number + '</span></span>' +
+          '<span class="ar-agent-activity">' + TA.esc(activityLabel(run, role[0])) + '</span></button>';
+      }).join('');
+      return '<div class="ar-lane" data-team="' + TA.esc(team.name) + '"><div class="ar-lane-head"><span class="ar-lane-index">0' +
+        (teamIndex + 1) + '</span><b>' + TA.esc(team.name) + '</b><small>' + team.roles.length + ' Agent</small></div>' + nodes + '</div>';
     }).join('');
-    var teams = TEAMS.map(function (team) {
-      var count = team.roles.filter(function (role) { return roleState(run, role[0]) === 'done'; }).length;
-      return '<span class="ar-orbit-legend-row" data-tone="' + (ORBIT[team.roles[0][0]] || {}).tone + '"><i></i><b>' +
-        TA.esc(team.name) + '</b><small>' + count + '/' + team.roles.length + '</small></span>';
-    }).join('');
-    var subtitle = !live
-      ? (done === total ? '全部 Agent 已完成，点击头像查看完整报告与执行轨迹。' : '本轮已结束，部分 Agent 未产出报告。')
-      : (activeLabel ? activeLabel + '正在执行，其他 Agent 保持在线。' : '研究任务正在排队，Agent 即将上线。');
-    var statusLabel = live ? 'LIVE' : 'ARCHIVED';
-    return '<div class="ar-network"><section class="ar-orbit" aria-label="多智能体协同运行图">' +
-      '<div class="ar-network-head"><div><span class="ar-network-eyebrow">MULTI-AGENT ORCHESTRATION</span><b>多智能体协同</b></div>' +
-        '<div class="ar-orbit-status"><span class="ar-orbit-live' + (live ? '' : ' is-archived') + '"><i></i>' + statusLabel + '</span>' +
-        '<span class="ar-network-count">' + done + ' / ' + total + '</span></div></div>' +
-      '<div class="ar-orbit-layout"><div class="ar-orbit-main">' +
-        '<div class="ar-orbit-stage"><div class="ar-orbit-grid" aria-hidden="true"></div>' +
-          '<div class="ar-orbit-rings" aria-hidden="true"><i class="ar-orbit-ring r1"></i><i class="ar-orbit-ring r2"></i><i class="ar-orbit-ring r3"></i></div>' +
-          '<div class="ar-orbit-core" aria-hidden="true"><span class="ar-orbit-core-halo"></span><span class="ar-orbit-core-orb">✦</span><small>ORCHESTRATE</small></div>' +
-          nodes +
-        '</div>' +
-        '<div class="ar-orbit-copy"><span class="ar-orbit-copy-eyebrow">WORK TOGETHER, LIVE</span><h3>' +
-          (live ? '在同一个研究现场协同' : '一次完整的研究协同') + '</h3><p>' + TA.esc(subtitle) + '</p></div>' +
-      '</div><aside class="ar-orbit-aside"><div class="ar-orbit-inspector-title"><span>AGENT INSPECTOR</span><small>成员报告 / 工具轨迹</small></div>' +
-        '<div class="ar-agent-empty" data-agent-empty><b>选择一位 Agent</b><p>点击轨道上的头像，查看该角色的成员报告、工具调用与执行轨迹。模型内部思维链不展示。</p>' +
-          '<div class="ar-orbit-legend">' + teams + '</div></div>' +
-        '<div class="ar-agent-drawer" data-agent-drawer hidden></div></aside></div></section></div>';
+    return '<section class="ar-network" aria-label="专家团运行图">' +
+      '<div class="ar-network-head"><div><span class="ar-network-eyebrow">AGENT NETWORK</span><b>专家团运行图</b></div>' +
+        '<div class="ar-network-state">' + (live ? '<i class="ar-network-live"></i>实时更新' : '本轮已结束') +
+        '<span>' + done + ' / ' + total + '</span></div></div>' +
+      '<div class="ar-network-map">' + lanes + '</div>' +
+      '<p class="ar-network-hint">点击任一角色，查看该 Agent 的成员报告、工具调用与执行轨迹。模型内部思维链不展示。</p>' +
+      '<div class="ar-agent-drawer" data-agent-drawer hidden></div></section>';
   }
 
   function agentPanelHtml(runId, role) {
@@ -163,7 +128,7 @@
     var stateLabel = state === 'done'
       ? '已完成' + (report.length ? ' · 报告 ' + report.length + ' 字' : '')
       : (ROLE[state] || state);
-    var html = '<div class="ar-agent-detail"><div class="ar-agent-detail-head"><div><span class="ar-agent-detail-eyebrow">AGENT DETAIL</span>' +
+    var html = '<div class="ar-agent-detail-head"><div><span class="ar-agent-detail-eyebrow">AGENT DETAIL</span>' +
       '<b>' + TA.esc(label) + '</b><small>' + TA.esc(stateLabel) + '</small></div>' +
       '<button type="button" class="ar-agent-close" data-agent-close aria-label="关闭角色详情">&times;</button></div>';
     if (report) {
@@ -225,7 +190,6 @@
     if (!run || typeof run !== 'object' || typeof run.id !== 'string') {
       return '<div class="ag-answer-title">专家团研究</div><p>运行记录不可用。</p>';
     }
-    CARD_RUNS[run.id] = run;
     var roles = run.roles && typeof run.roles === 'object' ? run.roles : {};
     var done = 0, total = 0;
     TEAMS.forEach(function (team) {
