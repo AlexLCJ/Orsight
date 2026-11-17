@@ -136,6 +136,27 @@ def _entries(kind):
     return entries
 
 
+def _directory_entries(kind):
+    entries = _entries(kind)
+    if kind == "teams":
+        return [entry for entry in entries if entry.get("teamIds")]
+    if kind == "agents":
+        return [entry for entry in entries if entry.get("sourceId") != "tradingagents"]
+    return entries
+
+
+def _search_text(kind, entry):
+    entries = [entry]
+    if kind == "teams":
+        entries += [_INDEX["teams"][key] for key in entry.get("teamIds", [])]
+        entries += [_INDEX["agents"][key] for group in entries[:]
+                    for key in group.get("memberIds", [])]
+    return " ".join(value for item in entries for value in (
+        [item["id"], item["name"], item["summary"], item["description"]]
+        + item.get("aliases", [])
+    )).casefold()
+
+
 def enabled_settings():
     try:
         data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
@@ -246,11 +267,11 @@ def _public_entry(kind, entry, configured, runtime_ready, skills_ready=None, res
         elif entry["id"] in ANALYSTS and not enabled:
             status, reason = "disabled", "已停用；专家团运行时跳过该分析师，后续团队只使用其余分析师的报告。"
         elif entry["id"] in ANALYSTS:
-            status, reason = "in_team", "已接入；随“完整投研专家团”运行，可单独停用（至少保留一位分析师）。"
+            status, reason = "in_team", "已接入；随“TradingAgents”运行，可单独停用（至少保留一位分析师）。"
         elif kind == "agents":
-            status, reason = "in_team", "已接入；这是四团队流程的必需步骤，随“完整投研专家团”运行，不能单独停用。"
+            status, reason = "in_team", "已接入；这是四团队流程的必需步骤，随“TradingAgents”运行，不能单独停用。"
         else:
-            status, reason = "in_team", "已接入；作为完整投研专家团的组成部分运行。"
+            status, reason = "in_team", "已接入；作为 TradingAgents 的组成部分运行。"
     if entry.get("executor") == "neodata":
         item["permissions"] = ["只读查询 NeoData 金融数据", "不执行原包脚本或安装依赖", "不读取其他软件的凭证", "不执行真实交易"]
         if not enabled:
@@ -303,13 +324,11 @@ def list_catalog(kind="teams", query="", status="", *, configured=False, runtime
         raise CatalogError(400, "INVALID_INPUT", "能力状态不正确")
     _ensure_catalog()
     needle = query.strip().casefold()
-    entries = [_public_entry(kind, entry, configured, runtime_ready, skills_ready, research) for entry in _entries(kind)]
+    entries = [_public_entry(kind, entry, configured, runtime_ready, skills_ready, research) for entry in _directory_entries(kind)]
     filtered = [entry for entry in entries if (not status or entry["status"] == status)
-                and (not needle or needle in " ".join(
-                    [entry["id"], entry["name"], entry["summary"], entry["description"], entry["source"]["name"]]
-                ).casefold())]
-    counts = {key: len(_DATA[key]) for key in KINDS}
-    counts["skills"] = len(_entries("skills"))
+                and (not needle or needle in _search_text(kind, entry)
+                     or needle in entry["source"]["name"].casefold())]
+    counts = {key: len(_directory_entries(key)) for key in KINDS}
     result = {"version": _DATA["version"], "kind": kind, "items": filtered, "total": len(filtered), "counts": counts}
     if kind == "agents":
         result["defaultAgent"] = _public_entry("agents", _INDEX["agents"][DEFAULT_AGENT], configured, runtime_ready,

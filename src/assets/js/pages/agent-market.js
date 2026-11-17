@@ -4,7 +4,7 @@
   var TA = global.TA;
   var P = TA.pages = TA.pages || {};
   var TABS = [
-    { id: 'teams', name: '专家团', icon: 'users', help: '按流程协作的研究团队。查看成员与前置材料，选择不会启动研究。' },
+    { id: 'teams', name: '团队', icon: 'users', help: '按流程协作的研究团队。' },
     { id: 'agents', name: 'Agent', icon: 'bot', help: '默认助手固定展示；研究成员与专家团共用同一角色定义。' },
     { id: 'skills', name: 'Skills', icon: 'book', help: '研究方法与数据来源，不是额外模型。内置方法默认启用；也可以导入 Skill 包，检查并确认后启用。' },
     { id: 'mcp', name: 'MCP', icon: 'server', help: '外部服务连接器。未接入时不建立连接，也不读取真实邮箱。' },
@@ -36,13 +36,20 @@
   function cardHtml(entry, suffix, pinned) {
     var full = entry.kind === 'teams' && entry.id === 'full-research';
     var members = Array.isArray(entry.memberIds) ? entry.memberIds.length : 0;
-    return '<a class="am-card' + (full ? ' am-card-featured' : '') + (pinned ? ' am-card-default' : '') +
+    if (full) return '<a class="am-card am-team-card" href="#' + detailPath('teams', entry.id) + suffix +
+      '" data-entry-id="' + entry.id + '"><div class="am-card-top"><span class="am-team-mark">' + TA.icon('users') +
+      '</span><span class="am-card-name"><h2>' + TA.esc(entry.name) + '</h2><small>股票研究 · 内置</small></span>' +
+      statusHtml(entry) + '</div><p>' + TA.esc(entry.summary) + '</p><div class="am-card-workflow" aria-label="协作顺序">' +
+      ['分析师', '研究员', '交易员', '风控'].map(function (name, index) {
+        return (index ? TA.icon('arrowRight', 'sm') : '') + '<span>' + name + '</span>';
+      }).join('') + '</div><div class="am-card-foot"><span>4 个业务组<span class="am-dot">·</span>' + members +
+      ' 位成员</span><span>查看团队 ' + TA.icon('arrowRight', 'sm') + '</span></div></a>';
+    return '<a class="am-card' + (pinned ? ' am-card-default' : '') +
       '" href="#' + detailPath(entry.kind, entry.id) + suffix + '" data-entry-id="' + TA.esc(entry.id) + '">' +
       '<div class="am-card-top"><span class="am-card-icon">' + TA.icon(text(entry.icon), 'lg') + '</span>' + statusHtml(entry) + '</div>' +
       '<div class="am-card-copy">' + (pinned ? '<small>默认执行者</small>' : '') + '<h2>' + TA.esc(entry.name) +
       '</h2><p>' + TA.esc(entry.summary) + '</p></div><div class="am-card-foot"><span>' +
-      TA.esc(full ? '完整预设 · ' + (entry.teamIds || []).length + ' 个团队 · ' + members + ' 位成员' :
-        (members ? members + ' 位成员' : runLabel(entry))) +
+      TA.esc(members ? members + ' 位成员' : runLabel(entry)) +
       '</span><span>查看详情 ' + TA.icon('chevronRight', 'sm') + '</span></div></a>';
   }
   function listHtml(values) {
@@ -118,15 +125,67 @@
       '<label class="am-secondary am-import-button"><input type="file" accept=".zip,application/zip" id="amImportFile" hidden>选择文件</label>' +
       '<p class="am-credential-error" id="amImportError" role="alert" hidden></p></section>';
   }
-  function detailHtml(entry, credential) {
+  function actionHtml(entry) {
     var usable = entry.available === true && entry.selectable === true && (entry.kind === 'agents' || entry.kind === 'teams');
     var action = usable ? '<button type="button" class="am-primary" data-use-entry>在对话中使用</button>' :
       '<button type="button" class="am-primary" disabled>' + (entry.status === 'disabled' ? '已停用，打开开关后可使用' : '尚未就绪，暂不可使用') + '</button>';
     if (entry.toggleable) action = switchHtml(entry) + ((entry.kind === 'agents' || entry.kind === 'teams') && entry.runMode !== 'team_context' &&
       entry.status !== 'in_team' && entry.status !== 'disabled' ? action : '');
-    if (entry.kind === 'agents' && entry.id === 'default-assistant' && entry.status === 'unconfigured') {
-      action = '<a class="am-primary" href="#/agent/config">先配置模型 API</a>';
+    if (entry.status === 'unconfigured' && (entry.id === 'default-assistant' || entry.id === 'full-research')) {
+      action = (entry.toggleable ? switchHtml(entry) : '') + '<a href="#/agent/config" class="am-primary">配置模型 API</a>';
     }
+    return action;
+  }
+  var GROUP_LABELS = { analysts: '分析师', researchers: '研究员', trading: '交易员', risk: '风控' };
+  function networkDetailHtml(entry, group, member) {
+    var item = member || group || entry;
+    var members = group ? entry.members.filter(function (role) { return group.memberIds.indexOf(role.id) >= 0; }) : [];
+    return '<div class="am-inspector-heading"><span>' + TA.icon(text(item.icon), 'sm') + '</span><div><small>' +
+      (member ? '团队成员' : group ? '业务组' : '团队总览') + '</small><h3>' + TA.esc(item.name) + '</h3></div></div>' +
+      '<p class="am-inspector-description">' + TA.esc(item.description) + '</p>' +
+      '<div class="am-inspector-section"><h4>输入</h4>' + listHtml(item.inputs) + '</div>' +
+      '<div class="am-inspector-section"><h4>输出</h4>' + listHtml(item.outputs) + '</div>' +
+      (members.length && !member ? '<div class="am-inspector-section"><h4>成员 · ' + members.length + '</h4><div class="am-inspector-members">' +
+        members.map(function (role) { return '<a href="#' + detailPath('agents', role.id) + '?fromTeam=' + entry.id + '">' +
+          TA.esc(role.name) + TA.icon('chevronRight', 'sm') + '</a>'; }).join('') + '</div></div>' : '') +
+      (member ? '<a class="am-inspector-link" href="#' + detailPath('agents', member.id) + '?fromTeam=' + entry.id +
+        '">查看成员配置 ' + TA.icon('arrowRight', 'sm') + '</a>' : '') +
+      (!member && !group ? '<div class="am-inspector-section"><h4>协作顺序</h4><ol>' + entry.teams.map(function (team) {
+        return '<li>' + TA.esc(team.name) + '</li>'; }).join('') + '</ol></div>' : '');
+  }
+  function teamDetailHtml(entry) {
+    var groups = entry.teams, members = entry.members;
+    return '<div class="am-team-heading"><div class="am-team-identity"><span class="am-team-mark">' + TA.icon('users') +
+      '</span><div><div class="am-team-title"><h1>' + TA.esc(entry.name) + '</h1>' + statusHtml(entry) +
+      '</div><p>' + TA.esc(entry.summary) + '</p></div></div><div class="am-team-actions">' + actionHtml(entry) + '</div></div>' +
+      (entry.status !== 'available' && entry.status !== 'disabled' ? '<p class="am-team-state" role="status">' + TA.esc(entry.statusReason) + '</p>' : '') +
+      '<section class="am-network" aria-label="TradingAgents 团队网络"><header class="am-network-heading"><h2>' + TA.icon('layers', 'sm') +
+      'Agent 网络</h2><span>' + groups.length + ' 个业务组<span class="am-dot">·</span>' + members.length +
+      ' 位成员</span></header><div class="am-network-layout"><div class="am-network-canvas"><div class="am-network-tree">' +
+      '<button type="button" class="am-network-root is-selected" data-network-root aria-pressed="true"><span class="am-team-mark">' +
+      TA.icon('users') + '</span><span><b>' + TA.esc(entry.name) + '</b><small>研究协作</small></span>' + TA.icon('layers', 'sm') + '</button>' +
+      '<svg class="am-network-wires" viewBox="0 0 1000 64" preserveAspectRatio="none" aria-hidden="true">' +
+      groups.map(function (group, index) {
+        var x = 125 + index * 250;
+        return '<path data-network-wire="' + group.id + '" d="M500 0 C500 38 ' + x + ' 22 ' + x + ' 64" fill="none"/>';
+      }).join('') + '</svg><div class="am-network-groups">' + groups.map(function (group, index) {
+        return '<section class="am-network-group" data-network-branch="' + group.id + '"><button type="button" class="am-group-heading" data-network-group="' + group.id +
+          '" aria-pressed="false"><span class="am-group-icon">' + TA.icon(group.icon, 'sm') + '</span><b>' +
+          TA.esc(GROUP_LABELS[group.id] || group.name) + '</b><small>' + String(index + 1).padStart(2, '0') +
+          '</small></button><div class="am-network-roles">' + members.filter(function (role) { return group.memberIds.indexOf(role.id) >= 0; }).map(function (role) {
+          return '<button type="button" data-network-member="' + role.id + '" aria-pressed="false" class="am-network-role' +
+            (role.status === 'disabled' ? ' is-disabled' : '') + '">' + TA.icon(role.icon, 'sm') + '<span>' + TA.esc(role.name) +
+            '</span>' + (role.status === 'disabled' ? '<small>已停用</small>' : '') + '</button>';
+        }).join('') + '</div><div class="am-group-output">' + TA.esc(group.outputs[0] || '') + '</div></section>';
+      }).join('') + '</div></div></div><aside class="am-network-inspector" id="amNetworkDetail" aria-live="polite">' +
+      networkDetailHtml(entry) + '</aside></div><footer class="am-network-footer"><span>' + TA.icon('arrowRight', 'sm') +
+      '分析 → 多空讨论 → 交易计划 → 风险复核</span><a href="#' + detailPath('agents', 'default-assistant') + '">默认助手 ' + TA.icon('chevronRight', 'sm') + '</a></footer></section>' +
+      '<details class="am-team-more"><summary>团队说明与来源 ' + TA.icon('chevronDown', 'sm') + '</summary><div class="am-team-more-content">' +
+      sectionHtml('依赖', entry.dependencies) + sectionHtml('使用范围', entry.limitations) + sourceHtml(entry) + '</div></details>';
+  }
+  function detailHtml(entry, credential) {
+    if (entry.kind === 'teams' && entry.id === 'full-research') return teamDetailHtml(entry);
+    var action = actionHtml(entry);
     return '<div class="am-detail-heading"><span class="am-detail-icon">' + TA.icon(text(entry.icon), 'lg') +
       '</span><div><h1>' + TA.esc(entry.name) + '</h1><p>' + TA.esc(entry.summary) + '</p></div>' + statusHtml(entry) + '</div>' +
       '<div class="am-detail-layout"><div class="am-detail-main"><section class="am-detail-section"><h2>负责什么</h2><p>' +
@@ -136,7 +195,7 @@
       '<aside class="am-detail-aside"><section class="am-detail-section am-readiness"><h2>当前状态</h2>' + statusHtml(entry) +
       '<p>' + TA.esc(entry.statusReason) + '</p><b>' + TA.esc(runLabel(entry)) + '</b>' +
       action + '<small>' + toggleHelp(entry) + '</small>' +
-      (entry.runMode === 'team_context' ? '<a class="am-context-link" href="#/agent/market/teams/full-research">查看完整投研专家团</a>' : '') +
+      (entry.runMode === 'team_context' ? '<a class="am-context-link" href="#/agent/market/teams/full-research">查看 TradingAgents</a>' : '') +
       '</section>' + (entry.executor === 'neodata' ? credentialHtml(credential) : '') + importHtml(entry) + '<section class="am-detail-section"><h2>模型配置</h2><p>' + TA.esc(text(entry.modelPolicy)) +
       '</p></section>' + sectionHtml('操作权限', entry.permissions) + sourceHtml(entry) +
       '<p class="am-catalog-version">目录版本 ' + TA.esc(entry.version) + '</p></aside></div>' +
@@ -152,12 +211,12 @@
     return '开关只影响后续新任务。';
   }
   function loadingHtml(state) {
-    return '<div class="am-empty" role="status">正在读取' +
-      (state.detail ? '能力详情' : '「' + TA.esc(state.tab ? state.tab.name : '目录') + '」') + '，不会调用模型…</div>';
+    return '<div class="am-empty" role="status">正在加载' +
+      (state.detail ? '详情' : TA.esc(state.tab ? state.tab.name : '目录')) + '…</div>';
   }
   function failureHtml() {
     return '<div class="am-empty" role="alert">' + TA.icon('alert', 'lg') + '<h2>暂时无法读取能力目录</h2>' +
-      '<p>请确认通过 python main.py 启动工作台，或返回目录检查分类与编号。没有调用模型。</p><button type="button" data-market-retry>重新读取</button></div>';
+      '<p>请稍后重试。</p><button type="button" data-market-retry>重新加载</button></div>';
   }
 
   // 页面外框只在整页渲染时创建一次；分类/详情切换走 router 的 update 通道，
@@ -178,12 +237,12 @@
   function viewKey(state) { return state.detail ? 'detail:' + state.kind + ':' + state.id : 'list:' + state.kind; }
 
   function listBarHtml(state) {
-    return '<div class="am-list-heading"><span id="amResultCount"></span></div><form class="am-filters" id="amFilters"><label class="am-search">' +
+    return '<form class="am-filters" id="amFilters"><label class="am-search">' +
       TA.icon('search', 'sm') + '<input id="amSearch" type="search" maxlength="100" value="' + TA.esc(state.query) +
-      '" placeholder="搜索名称、职责或来源" aria-label="搜索能力"></label><label class="am-status-filter"><span>状态</span>' +
+      '" placeholder="搜索名称、职责或来源" aria-label="搜索能力"></label><label class="am-status-filter">' +
       '<select id="amStatus" aria-label="筛选能力状态"><option value="">全部状态</option>' + Object.keys(STATES).map(function (value) {
         return '<option value="' + value + '">' + STATES[value] + '</option>';
-      }).join('') + '</select></label><button type="submit">搜索</button></form>';
+      }).join('') + '</select>' + TA.icon('chevronDown', 'sm') + '</label><span id="amResultCount"></span></form>';
   }
   function tabsHtml(state) {
     return '<nav class="am-tabs" aria-label="能力分类">' + TABS.map(function (item) {
@@ -200,13 +259,13 @@
   }
   function pageHtml(state) {
     return '<div class="am-page" id="amPage"><header class="am-header"><div class="am-header-title">' +
-      '<span class="am-heading-icon">' + TA.icon('grid') + '</span><div><h1>能力市场</h1></div></div>' +
+      '<div><h1>能力市场</h1></div></div>' +
       '<div class="am-header-actions"><a href="#/agent/config">' + TA.icon('settings', 'sm') + '模型 API</a>' +
       '<a href="#' + TA.esc(TA.agentContext.returnPath()) + '" class="am-return">' + TA.icon('arrowLeft', 'sm') + '返回对话</a></div></header>' +
-      tabsHtml(state) + '<div class="am-body">' +
+      '<div class="am-workspace">' + tabsHtml(state) + '<div class="am-body">' +
       '<div id="amListBar"' + (state.detail ? ' hidden' : '') + '>' + listBarHtml(state) + '</div>' +
       '<div id="amCrumbBar"' + (state.detail ? '' : ' hidden') + '>' + (state.detail ? crumbHtml(state) : '') + '</div>' +
-      '<div id="amResults" aria-live="polite"><div class="am-empty" role="status">正在读取目录…</div></div></div></div>';
+      '<div id="amResults" aria-live="polite"><div class="am-empty" role="status">正在读取目录…</div></div></div></div></div>';
   }
 
   /** 外框仍是该根节点上的当前页面；离开能力市场后旧的回调一律失效。 */
@@ -281,13 +340,13 @@
         var count = data.counts && data.counts[item.id];
         if (node) node.textContent = typeof count === 'number' && isFinite(count) && count >= 0 ? String(count) : '';
       });
-      if (f.count) f.count.textContent = data.items.length + ' 个匹配条目';
+      if (f.count) f.count.textContent = data.items.length + ' 项';
       var suffix = (query ? '?query=' + encodeURIComponent(query) : '') + (status ? (query ? '&' : '?') + 'status=' + encodeURIComponent(status) : '');
       var pinned = state.kind === 'agents' && validEntry(data.defaultAgent, 'agents') && data.defaultAgent.id === 'default-assistant' ? data.defaultAgent : null;
       var items = data.items.filter(function (entry) { return !pinned || entry.id !== pinned.id; });
       f.results.innerHTML = (pinned ? '<div class="am-pinned">' + cardHtml(pinned, '', true) + '</div>' : '') +
         (items.length ? '<div class="am-grid am-grid-' + state.kind + '">' + items.map(function (entry) { return cardHtml(entry, suffix, false); }).join('') + '</div>' :
-          '<div class="am-empty"><h2>没有匹配的' + (pinned ? '研究成员' : '能力') + '</h2><p>换个关键词，或将状态改为“全部状态”。</p></div>') +
+          (pinned && !query && !status ? '' : '<div class="am-empty"><h2>没有匹配的能力</h2><p>试试其他关键词或状态。</p></div>')) +
         (state.kind === 'skills' ? importPanelHtml() + '<details class="am-source-note"><summary>来源</summary><p>财报业绩解读、可比公司分析改编自 Anthropic 官方方法（Apache-2.0），只作为方法说明加入提示词。NeoData 来自你提供的 Skill 包，由受控适配器调用，不执行原包脚本、不读取其他软件的凭证；原包未附许可证，仅在本机使用。中金官方 Skill 仍待授权。</p></details>' : '') +
         '';
     }).catch(failed).finally(function () { if (active(f, token)) f.results.setAttribute('aria-busy', 'false'); });
@@ -295,6 +354,26 @@
 
   function bind(f) {
     var page = f.page, root = f.root;
+    function selectNetwork(groupId, memberId) {
+      var entry = f.activeEntry;
+      if (!mounted(f) || !entry || entry.id !== 'full-research') return;
+      var member = entry.members.filter(function (item) { return item.id === memberId; })[0];
+      var group = entry.teams.filter(function (item) { return member ? item.memberIds.indexOf(member.id) >= 0 : item.id === groupId; })[0];
+      root.querySelector('#amNetworkDetail').innerHTML = networkDetailHtml(entry, group, member);
+      Array.prototype.forEach.call(page.querySelectorAll('[data-network-root], [data-network-group], [data-network-member]'), function (node) {
+        var selected = member ? node.getAttribute('data-network-member') === member.id :
+          group ? node.getAttribute('data-network-group') === group.id : node.hasAttribute('data-network-root');
+        node.setAttribute('aria-pressed', String(selected));
+        node.classList.toggle('is-selected', selected);
+      });
+      Array.prototype.forEach.call(page.querySelectorAll('[data-network-branch], [data-network-wire]'), function (node) {
+        var id = node.getAttribute('data-network-branch') || node.getAttribute('data-network-wire');
+        node.classList.toggle('is-selected', !!group && group.id === id);
+      });
+    }
+    TA.on(page, 'click', '[data-network-root]', function () { selectNetwork(); });
+    TA.on(page, 'click', '[data-network-group]', function (_, node) { selectNetwork(node.getAttribute('data-network-group')); });
+    TA.on(page, 'click', '[data-network-member]', function (_, node) { selectNetwork('', node.getAttribute('data-network-member')); });
     function settingFailed(error) {
       var box = root.querySelector('#amCredError');
       var message = error && error.detail && typeof error.detail.message === 'string' ? error.detail.message : '保存失败，请确认本机服务正在运行后重试。';
