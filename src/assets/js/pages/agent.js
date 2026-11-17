@@ -54,7 +54,7 @@
     SKILL_DISABLED: { title: '所选 Skill 已停用', text: '请到能力市场重新打开，或取消本条使用；没有调用模型。' },
     SKILL_PENDING_REVIEW: { title: '所选 Skill 尚未审核启用', text: '请到能力市场查看检查结果并确认启用；没有调用模型。' },
     DUPLICATE_IN_PROGRESS: { title: '这条消息正在处理中', text: '同一条消息不会重复调用模型，请稍后用“取回结果”查看。' },
-    TEAM_DISABLED: { title: '完整投研专家团已停用', text: '请在能力市场重新打开后再开始研究；没有调用模型。' },
+    TEAM_DISABLED: { title: 'TradingAgents 已停用', text: '请在能力市场重新打开后再开始研究；没有调用模型。' },
     LAST_ANALYST: { title: '没有可用的分析师', text: '请在能力市场至少启用一位分析师；没有调用模型。' },
     REQUEST_FAILED: { title: '请求未完成', text: '请检查本机服务或网络后再试；页面不会自动重发问题。' }
   };
@@ -336,7 +336,7 @@
     preset = TA.agentContext.readDraft(composerParams, preset);
     var executor = TA.agentContext.takeSelection(params) || (selected && selected.executor) ||
       (selected && selected.harnessId === 'tradingagents'
-        ? { type: 'team', id: 'full-research', name: '完整投研专家团' }
+        ? { type: 'team', id: 'full-research', name: 'TradingAgents' }
         : { type: 'agent', id: 'default-assistant', name: '投研智能助手' });
     var initialModel = selected && selected.modelId || TA.store.get('agentDemoModel', '');
     var initialEffort = selected && selected.reasoningEffort || TA.store.get('agentDemoEffort', 'standard');
@@ -824,7 +824,7 @@
         var label = displayName ? displayName + '（' + ticker + '）' : ticker;
         var aShare = /^\d{6}(?:\.(?:SS|SZ|SH))?$/i.test(String(ticker || ''));
         TA.ui.confirm({
-          title: '开始完整投研专家团研究？',
+          title: '开始 TradingAgents 研究？',
           message: '将用「' + TA.esc(chosenModel ? chosenModel.label : modelId) + '」运行 TradingAgents 四团队流程，研究 ' + TA.esc(label) +
             '（截至 ' + TA.esc(tradeDate) + '）。本次最多 60 次模型调用，请求输出上限 4096 Token/次，30 分钟触发停止，模型 SDK 自动重试已关闭。' +
             '费用按模型和数据服务商规则计算，金额未知；可随时停止，但已经发出的请求仍可能计费。' +
@@ -1214,7 +1214,7 @@
         var code = button.getAttribute('data-pick-ticker');
         if (busy || !/^\d{6}$/.test(code || '')) return;
         var name = (button.querySelector('b') || {}).textContent || '';
-        if (!TA.agentResearch.isTeam(executor)) executor = { type: 'team', id: 'full-research', name: '完整投研专家团' };
+        if (!TA.agentResearch.isTeam(executor)) executor = { type: 'team', id: 'full-research', name: 'TradingAgents' };
         renderComposer();
         submitResearch(code, name);
       });

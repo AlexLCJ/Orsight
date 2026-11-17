@@ -1,10 +1,10 @@
 {
-  "version": "20261021.1",
+  "version": "20261117.1",
   "sources": {
     "local": {
       "name": "TradingAssistant",
       "url": "",
-      "version": "20261021.1",
+      "version": "20261117.1",
       "license": "本项目内置能力"
     },
     "tradingagents": {
@@ -455,12 +455,12 @@
   "teams": [
     {
       "id": "full-research",
-      "name": "完整投研专家团",
+      "name": "TradingAgents",
       "icon": "layers",
       "sourceId": "tradingagents",
       "runMode": "workflow",
-      "summary": "四团队接力，查看 12 个研究角色的不同证据与判断。",
-      "description": "复用下列四团队与同一批成员；分析师报告汇合后依次进入研究、交易观点和风险复核。不额外复制角色。",
+      "summary": "从公司分析、多空讨论到交易计划与风险复核。",
+      "description": "分析师整理公司、情绪、新闻与技术资料，研究员讨论多空理由，交易员形成计划，风控团队复核风险并给出综合判断。",
       "teamIds": [
         "analysts",
         "researchers",
@@ -493,7 +493,9 @@
       "aliases": [
         "专家团",
         "深度投研",
-        "四团队"
+        "四团队",
+        "完整投研专家团",
+        "完整专家团"
       ]
     },
     {
@@ -557,7 +559,7 @@
     },
     {
       "id": "trading",
-      "name": "交易代理团队",
+      "name": "交易员团队",
       "icon": "briefcase",
       "sourceId": "tradingagents",
       "runMode": "team_context",
@@ -580,11 +582,14 @@
       "limitations": [
         "不执行真实交易",
         "不替用户确认策略"
+      ],
+      "aliases": [
+        "交易代理团队"
       ]
     },
     {
       "id": "risk",
-      "name": "风险管理与投资组合团队",
+      "name": "风控团队",
       "icon": "shield",
       "sourceId": "tradingagents",
       "runMode": "team_context",
@@ -611,6 +616,10 @@
       "limitations": [
         "需要团队上下文",
         "不连接真实持仓或券商账户"
+      ],
+      "aliases": [
+        "风险管理与投资组合团队",
+        "风控"
       ]
     }
   ],

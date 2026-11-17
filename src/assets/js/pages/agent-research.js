@@ -5,8 +5,8 @@
   var TEAMS = [
     { name: '分析师团队', roles: [['ta-fundamentals', '基本面分析师'], ['ta-sentiment', '情绪分析师'], ['ta-news', '新闻分析师'], ['ta-technical', '技术分析师']] },
     { name: '研究员团队', roles: [['ta-bull', '多头研究员'], ['ta-bear', '空头研究员'], ['ta-research-manager', '研究主管']] },
-    { name: '交易代理团队', roles: [['ta-trader', '交易代理']] },
-    { name: '风险管理与投资组合团队', roles: [['ta-risk-aggressive', '激进风险分析师'], ['ta-risk-conservative', '保守风险分析师'], ['ta-risk-neutral', '中立风险分析师'], ['ta-portfolio-manager', '投资组合经理']] }
+    { name: '交易员团队', roles: [['ta-trader', '交易代理']] },
+    { name: '风控团队', roles: [['ta-risk-aggressive', '激进风险分析师'], ['ta-risk-conservative', '保守风险分析师'], ['ta-risk-neutral', '中立风险分析师'], ['ta-portfolio-manager', '投资组合经理']] }
   ];
   var RATINGS = { Buy: '买入', Overweight: '增持', Hold: '持有', Underweight: '减持', Sell: '卖出', REVIEW: '需人工复核' };
   var STATUS = { queued: '排队中', running: '运行中', complete: '已完成', partial: '部分完成', failed: '失败', cancelled: '已取消' };
@@ -203,7 +203,7 @@
     var status = STATUS[run.status] ? run.status : 'running';
     var usage = run.usage || {};
     var limits = run.limits || {};
-    var html = '<div class="ar-card" data-run-card="' + TA.esc(run.id) + '"><div class="ar-head"><div><div class="ag-answer-title">完整投研专家团 · ' +
+    var html = '<div class="ar-card" data-run-card="' + TA.esc(run.id) + '"><div class="ar-head"><div><div class="ag-answer-title">TradingAgents · ' +
       TA.esc(text(run.ticker)) + '</div><small>截至 ' + TA.esc(text(run.tradeDate)) + ' · ' + TA.esc(text(run.modelName)) +
       ' · TradingAgents ' + TA.esc(text(run.tradingAgentsVersion) || '') + '</small></div><span class="ar-status ar-status-' + status + '">' +
       STATUS[status] + '</span></div><div class="ar-progress" role="progressbar" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done +

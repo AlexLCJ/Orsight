@@ -27,9 +27,9 @@ class CatalogTests(unittest.TestCase):
 
     def test_counts_and_stable_unique_roles(self):
         result = catalog.list_catalog("agents")
-        self.assertEqual(result["counts"], {"teams": 5, "agents": 13, "skills": 3, "mcp": 1, "tools": 6})
+        self.assertEqual(result["counts"], {"teams": 1, "agents": 1, "skills": 3, "mcp": 1, "tools": 6})
         ids = [entry["id"] for entry in result["items"]]
-        self.assertEqual(len(set(ids)), 13)
+        self.assertEqual(ids, ["default-assistant"])
         self.assertEqual(ids[0], "default-assistant")
 
     def test_four_teams_reuse_exactly_twelve_members(self):
@@ -93,12 +93,20 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(result["defaultAgent"]["id"], "default-assistant")
 
     def test_search_matches_business_name_id_and_verified_source(self):
-        self.assertEqual([entry["id"] for entry in catalog.list_catalog("agents", query="基本面")["items"]], ["ta-fundamentals"])
-        self.assertEqual(len(catalog.list_catalog("agents", query="TA-RISK-")["items"]), 3)
+        self.assertEqual(catalog.list_catalog("agents", query="基本面")["items"], [])
+        for query in ("基本面", "TA-RISK-", "风控", "TradingAgents", "完整投研专家团"):
+            self.assertEqual([entry["id"] for entry in catalog.list_catalog("teams", query=query)["items"]], ["full-research"])
         self.assertEqual(len(catalog.list_catalog("skills", query="ANTHROPIC")["items"]), 2)
         self.assertEqual([e["id"] for e in catalog.list_catalog("skills", query="NeoData")["items"]][0], "neodata-financial-search")
         self.assertEqual([e["id"] for e in catalog.list_catalog("skills", query="可比公司")["items"]], ["comps-analysis"])
         self.assertEqual(catalog.list_catalog("teams", status="available")["total"], 0)
+
+    def test_team_directory_does_not_offer_internal_groups_as_independent_teams(self):
+        teams = catalog.list_catalog("teams")["items"]
+        self.assertEqual([(e["id"], e["name"]) for e in teams], [("full-research", "TradingAgents")])
+        full = catalog.get_entry("teams", "full-research")
+        for group in full["teams"]:
+            self.assertEqual(catalog.get_entry("teams", group["id"])["memberIds"], group["memberIds"])
 
     def test_rejects_invalid_filters_and_paths(self):
         for kwargs in ({"kind": "arbitrary"}, {"kind": []}, {"query": "x" * 101}, {"query": []},

@@ -681,7 +681,7 @@ test('the full team asks for a ticker, confirms cost and starts a server-side ru
   assert.equal(app.requests.length, 0, 'teams never fall back to ordinary Q&A');
   app.research[0].resolve({ run: teamRun('running', 2) });
   await flush();
-  assert.ok(view.feed().includes('完整投研专家团 · 600519.SS'));
+  assert.ok(view.feed().includes('TradingAgents · 600519.SS'));
   assert.ok(view.feed().includes('已完成 2 / 12'));
   assert.ok(view.feed().includes('data-cancel-run="run-0123456789abcdef"'));
   assert.ok(view.feed().includes('&lt;b&gt;'), 'role reports are escaped');

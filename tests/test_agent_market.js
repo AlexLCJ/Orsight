@@ -31,9 +31,11 @@ function entry(kind, id, overrides = {}) {
   return value;
 }
 function listing(kind, items) {
+  const directory = manifest[kind].filter(value => kind === 'teams' ? value.id === 'full-research' :
+    kind === 'agents' ? value.id === 'default-assistant' : true);
   return {
-    kind, version: manifest.version, items: items || manifest[kind].map(value => entry(kind, value.id)),
-    counts: Object.fromEntries(kinds.map(kind => [kind, manifest[kind].length])),
+    kind, version: manifest.version, items: items || directory.map(value => entry(kind, value.id)),
+    counts: { teams: 1, agents: 1, skills: 3, mcp: 1, tools: 6 },
     ...(kind === 'agents' ? { defaultAgent: entry('agents', 'default-assistant') } : {}),
   };
 }
@@ -95,7 +97,7 @@ test('market has five categories and only reads its catalog when opened', async 
   for (const kind of kinds) assert.ok(view.page.html.includes('tab=' + kind));
   app.requests[0].resolve(listing('teams'));
   await flush();
-  assert.equal((view.html().match(/data-entry-id=/g) || []).length, 5);
+  assert.equal((view.html().match(/data-entry-id=/g) || []).length, 1);
   assert.ok(view.html().includes('full-research'));
   assert.equal(app.navigation.length, 0);
 });
@@ -105,7 +107,7 @@ test('agents pin the one canonical default even when filters match no research m
   app.requests[0].resolve(listing('agents'));
   await flush();
   assert.equal((view.html().match(/data-entry-id="default-assistant"/g) || []).length, 1);
-  assert.equal((view.html().match(/data-entry-id=/g) || []).length, 13);
+  assert.equal((view.html().match(/data-entry-id=/g) || []).length, 1);
   view.search('NO_MATCH', 'unadapted');
   assert.equal(app.requests[1].payload.query, 'NO_MATCH');
   assert.equal(app.requests[1].payload.status, 'unadapted');
@@ -211,14 +213,22 @@ test('errors never render upstream text, secrets or internal paths', async () =>
   assert.doesNotMatch(view.html(), /FAKE-SECRET|internal/);
 });
 
-test('team members link to canonical Agent details and preserve the parent-team link', async () => {
+test('team network selects canonical groups and members without extra requests', async () => {
   const app = harness(), view = app.mount({ kind: 'teams', id: 'full-research' });
   app.requests[0].resolve({ entry: entry('teams', 'full-research') });
   await flush();
   for (const role of manifest.agents.slice(1)) {
-    assert.ok(view.html().includes('/agent/market/agents/' + role.id + '?fromTeam=full-research'));
+    assert.ok(view.html().includes('data-network-member="' + role.id + '"'));
   }
-  assert.ok(view.html().includes('/agent/market/teams/analysts'));
+  for (const group of ['analysts', 'researchers', 'trading', 'risk']) {
+    assert.ok(view.html().includes('data-network-group="' + group + '"'));
+  }
+  view.nodes['#amPage'].delegated['[data-network-group]']({}, { getAttribute: () => 'trading' });
+  assert.ok(view.nodes['#amNetworkDetail'].innerHTML.includes('ta-trader?fromTeam=full-research'));
+  assert.ok(!view.nodes['#amNetworkDetail'].innerHTML.includes('ta-news?'));
+  view.nodes['#amPage'].delegated['[data-network-member]']({}, { getAttribute: () => 'ta-news' });
+  assert.ok(view.nodes['#amNetworkDetail'].innerHTML.includes('ta-news?fromTeam=full-research'));
+  assert.ok(view.nodes['#amNetworkDetail'].innerHTML.includes('新闻及公告原文'));
   assert.equal(app.requests.length, 1);
 });
 
@@ -258,6 +268,17 @@ test('missing model state links to configuration, not a pretend install or conne
   assert.ok(view.html().includes('href="#/agent/config"'));
   assert.doesNotMatch(view.html(), /data-use-entry/);
   assert.equal(app.requests.length, 1);
+});
+
+test('a team missing its model links to configuration and explains its current state', async () => {
+  const app = harness(), view = app.mount({ kind: 'teams', id: 'full-research' });
+  app.requests[0].resolve({ entry: entry('teams', 'full-research', {
+    status: 'unconfigured', statusReason: 'MODEL_REQUIRED', toggleable: true, enabled: true }) });
+  await flush();
+  assert.ok(view.html().includes('href="#/agent/config" class="am-primary"'));
+  assert.ok(view.html().includes('MODEL_REQUIRED'));
+  assert.ok(view.html().includes('data-entry-toggle'));
+  assert.ok(!view.html().includes('data-use-entry'));
 });
 
 test('capability names and detail text are encoded and unsafe source links are discarded', async () => {
@@ -327,7 +348,6 @@ test('switchable teams keep both the switch and the use action; fixed members on
   await flush();
   assert.ok(view.html().includes('data-entry-toggle'));
   assert.ok(view.html().includes('data-use-entry'));
-  assert.ok(view.html().includes('停用后不能启动新的专家团研究'));
   const member = harness(), memberView = member.mount({ kind: 'agents', id: 'ta-news' });
   member.requests[0].resolve({ entry: entry('agents', 'ta-news', { status: 'in_team', toggleable: true, enabled: true }) });
   await flush();
