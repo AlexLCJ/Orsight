@@ -1,0 +1,31 @@
+{
+  "date": "2026-11-18",
+  "branch": "dev/chandli",
+  "javascript": {
+    "tests": 142,
+    "passed": 142
+  },
+  "python": {
+    "tests": 73,
+    "passed": 73
+  },
+  "marketRegression": {
+    "checks": 22,
+    "browserErrors": 0,
+    "externalRequests": 0,
+    "paidModelCalls": 0
+  },
+  "newInteractions": {
+    "widths": [
+      1440,
+      1280,
+      390
+    ],
+    "canonicalAgentDefinitions": 13,
+    "modelCalls": 0
+  },
+  "actualService": "http://127.0.0.1:8765",
+  "actualServiceEntry": "python main.py",
+  "actualServiceChecks": "design-report.json",
+  "scope": "Frontend interactions and source definitions. Paid model research was not run."
+}

@@ -1,0 +1,12 @@
+{
+  "base": "http://127.0.0.1:8765",
+  "live": true,
+  "checks": [
+    "all 13 canonical Agent definitions: flow, dependencies and source Prompt",
+    "1440: directory, 4 group cards, role node, linked wires, tool ports, Prompt composition, no page overflow",
+    "1280: directory, 4 group cards, role node, linked wires, tool ports, Prompt composition, no page overflow",
+    "390: directory, 4 group cards, role node, linked wires, tool ports, Prompt composition, no page overflow"
+  ],
+  "errors": [],
+  "modelCalls": 0
+}

@@ -1,0 +1,124 @@
+{
+  "mockOnly": true,
+  "paidModelCalls": 0,
+  "widths": [
+    1440,
+    1280,
+    390
+  ],
+  "checks": [
+    {
+      "width": 1440,
+      "check": "market overview, compact catalog and no overflow",
+      "pass": true
+    },
+    {
+      "width": 1440,
+      "check": "standalone assistant directory, search, status and pinned default",
+      "pass": true
+    },
+    {
+      "width": 1440,
+      "check": "four group cards, canonical member details and original draft restored",
+      "pass": true
+    },
+    {
+      "width": 1440,
+      "check": "API-only configuration, enabled method Skill and legacy plugin redirect",
+      "pass": true
+    },
+    {
+      "width": 1440,
+      "check": "mail remains disconnected; all browsing produces zero model calls",
+      "pass": true
+    },
+    {
+      "width": 1440,
+      "check": "one explicit mock send, existing-conversation return and page-scoped draft events",
+      "pass": true
+    },
+    {
+      "width": 1280,
+      "check": "market overview, compact catalog and no overflow",
+      "pass": true
+    },
+    {
+      "width": 1280,
+      "check": "standalone assistant directory, search, status and pinned default",
+      "pass": true
+    },
+    {
+      "width": 1280,
+      "check": "four group cards, canonical member details and original draft restored",
+      "pass": true
+    },
+    {
+      "width": 1280,
+      "check": "API-only configuration, enabled method Skill and legacy plugin redirect",
+      "pass": true
+    },
+    {
+      "width": 1280,
+      "check": "mail remains disconnected; all browsing produces zero model calls",
+      "pass": true
+    },
+    {
+      "width": 1280,
+      "check": "one explicit mock send, existing-conversation return and page-scoped draft events",
+      "pass": true
+    },
+    {
+      "width": 390,
+      "check": "market overview, compact catalog and no overflow",
+      "pass": true
+    },
+    {
+      "width": 390,
+      "check": "standalone assistant directory, search, status and pinned default",
+      "pass": true
+    },
+    {
+      "width": 390,
+      "check": "four group cards, canonical member details and original draft restored",
+      "pass": true
+    },
+    {
+      "width": 390,
+      "check": "API-only configuration, enabled method Skill and legacy plugin redirect",
+      "pass": true
+    },
+    {
+      "width": 390,
+      "check": "mail remains disconnected; all browsing produces zero model calls",
+      "pass": true
+    },
+    {
+      "width": 390,
+      "check": "one explicit mock send, existing-conversation return and page-scoped draft events",
+      "pass": true
+    },
+    {
+      "width": 1440,
+      "check": "full team selectable, cost confirmation, 12 role reports from the run, rating and in-team member status",
+      "pass": true
+    },
+    {
+      "width": 390,
+      "check": "full team selectable, cost confirmation, 12 role reports from the run, rating and in-team member status",
+      "pass": true
+    },
+    {
+      "width": 1440,
+      "check": "fixed market frame and filters, immediate content loading, focus, stale-response guard, history, detail return and debounce-after-leave",
+      "pass": true
+    },
+    {
+      "width": 390,
+      "check": "fixed market frame and filters, immediate content loading, focus, stale-response guard, history, detail return and debounce-after-leave",
+      "pass": true
+    }
+  ],
+  "layoutChecks": [],
+  "errors": [],
+  "externalRequests": []
+}

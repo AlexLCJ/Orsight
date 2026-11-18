@@ -1,10 +1,10 @@
 {
-  "version": "20261117.1",
+  "version": "20261118.1",
   "sources": {
     "local": {
       "name": "TradingAssistant",
       "url": "",
-      "version": "20261117.1",
+      "version": "20261118.1",
       "license": "本项目内置能力"
     },
     "tradingagents": {
@@ -37,8 +37,8 @@
       "sourceId": "local",
       "runMode": "standalone",
       "adapter": "pi",
-      "summary": "解释投资概念，梳理研究问题与下一步。",
-      "description": "默认执行者。使用对话中选择的模型进行基础问答；不会自动启动专家团，也未接入实时行情、公告或财务工具。",
+      "summary": "结合行情、公司资料与研究方法，回答你的投研问题。",
+      "description": "普通问答使用对话中选择的模型。服务端按问题检索已启用的行情、公司财务与公告资讯，研究方法作为本轮分析步骤；也可附带已有研究报告或回测结果。",
       "useCases": [
         "了解投资概念",
         "整理公司的研究问题",
