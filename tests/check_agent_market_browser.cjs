@@ -43,9 +43,9 @@ async function waitCards(page, count) {
   await page.waitForFunction(expected => {
     const node = document.querySelector('#amResults');
     const kind = new URLSearchParams(location.hash.split('?')[1] || '').get('tab') || 'teams';
-    const cards = node && [...node.querySelectorAll('.am-card')];
+    const cards = node && [...node.querySelectorAll('.am-grid > .ad-card')];
     return node && node.getAttribute('aria-busy') === 'false' && cards.length === expected &&
-      cards.every(card => card.getAttribute('href').includes('/agent/market/' + kind + '/'));
+      cards.every(card => card.querySelector('a.ad-card-main')?.getAttribute('href').includes('/agent/market/' + kind + '/') || kind === 'teams' && card.querySelector('a.ad-card-main')?.getAttribute('href').includes('/agents/'));
   }, count);
 }
 async function openPicker(page, kind) {
@@ -244,7 +244,7 @@ async function checkTeam(base, width) {
   try {
     const before = await counts();
     await page.goto(base + '/#/agent/market/teams/full-research', { waitUntil: 'networkidle' });
-    await page.locator('.am-team-title .am-status-available').waitFor();
+    await page.locator('.ad-heading-actions [data-use-entry]').waitFor();
     await page.locator('[data-use-entry]').click();
     await page.locator('#agHarness.active').waitFor();
     assert.equal(await page.locator('#agTradeDate').count(), 0);
@@ -263,7 +263,8 @@ async function checkTeam(base, width) {
     const after = await counts();
     assert.equal(after.calls, before.calls, 'the team run never goes through the ordinary Q&A model path');
     await page.goto(base + '/#/agent/market/agents/ta-trader', { waitUntil: 'networkidle' });
-    await page.locator('.am-readiness .am-status-in_team').waitFor();
+    await page.locator('.am-readiness summary').click();
+    assert.match(await page.locator('.am-readiness').innerText(), /团队上下文/);
     checks.push({ width, check: 'full team selectable, cost confirmation, 12 role reports from the run, rating and in-team member status', pass: true });
   } finally {
     await context.close();
@@ -418,7 +419,7 @@ async function checkMarketFrame(base, width) {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   try {
     await page.goto(base + '/#/agent/market?tab=teams', { waitUntil: 'networkidle' });
-    await waitCards(page, 1);
+    await waitCards(page, 2);
     await page.evaluate(() => {
       const nodes = () => ({
         nav: document.querySelector('#mainNav'),
@@ -444,7 +445,7 @@ async function checkMarketFrame(base, width) {
       }).observe(document.querySelector('#main'), { childList: true, subtree: true });
     });
 
-    await page.locator('.am-tabs a[href*="tab=agents"]').click();
+    await page.locator('.am-directory-heading a[href*="tab=agents"]').click();
     await waitCards(page, 1);
     const replaced = await page.evaluate(() => {
       const now = {
@@ -460,8 +461,8 @@ async function checkMarketFrame(base, width) {
       return Object.keys(now).filter(key => now[key] !== window.__amFrame[key]).concat(window.__amRemoved);
     });
     assert.deepEqual(replaced, [], 'switching category must keep the global nav, market header, tabs and filters in place');
-    assert.equal(await page.locator('.am-tabs a[href*="tab=agents"]').getAttribute('aria-current'), 'page');
-    assert.equal(await page.locator('.am-tabs a[href*="tab=teams"]').getAttribute('aria-current'), null);
+    assert.equal(await page.locator('.am-directory-heading a[href*="tab=agents"]').getAttribute('aria-current'), 'page');
+    assert.equal(await page.locator('.am-tabs a[href*="tab=teams"]').getAttribute('aria-current'), 'page');
 
     // The active tab keeps keyboard focus because the tab bar is never rebuilt.
     await page.locator('.am-tabs a[href*="tab=skills"]').focus();
@@ -478,13 +479,13 @@ async function checkMarketFrame(base, width) {
 
     // A late response for a previous category must never overwrite the newest one.
     await page.locator('.am-tabs a[href*="tab=teams"]').click();
-    await waitCards(page, 1);
+    await waitCards(page, 2);
     delays.agents = 1;
-    await page.locator('.am-tabs a[href*="tab=agents"]').click();
+    await page.locator('.am-directory-heading a[href*="tab=agents"]').click();
     await page.locator('.am-tabs a[href*="tab=mcp"]').click();
     await waitCards(page, 1);
     await page.waitForTimeout(900);
-    assert.equal(await page.locator('.am-card').count(), 1, 'a late category response must not overwrite the active category');
+    assert.equal(await page.locator('.ad-card').count(), 1, 'a late category response must not overwrite the active category');
     assert.ok(page.url().includes('tab=mcp'));
 
     // Back and forward keep using the same frame and land on the right content.
@@ -492,7 +493,7 @@ async function checkMarketFrame(base, width) {
     await waitCards(page, 1);
     assert.equal(await page.evaluate(() => document.querySelector('#amPage') === window.__amFrame.page), true);
     await page.goBack();
-    await waitCards(page, 1);
+    await waitCards(page, 2);
     assert.equal(await page.evaluate(() => document.querySelector('.am-tabs') === window.__amFrame.tabs), true);
     await page.goForward();
     await waitCards(page, 1);
@@ -505,9 +506,9 @@ async function checkMarketFrame(base, width) {
     await page.locator('.am-tabs a[href*="tab=mcp"]').click();
     await page.waitForFunction(() => {
       const results = document.querySelector('#amResults');
-      return results.getAttribute('aria-busy') === 'true' && !results.querySelector('.am-card');
+      return results.getAttribute('aria-busy') === 'true' && !results.querySelector('.ad-card');
     });
-    assert.equal(await page.locator('#amResults .am-card').count(), 0, 'old category cards must be cleared while the new category loads');
+    assert.equal(await page.locator('#amResults .ad-card').count(), 0, 'old category cards must be cleared while the new category loads');
     assert.ok((await page.locator('#amResults').innerText()).includes('正在加载'), 'the content region shows the pending load');
     assert.equal(await page.evaluate(() => document.querySelector('#amSearch') === window.__amFrame.search), true,
       'the search control stays in place while the content loads');
@@ -516,14 +517,14 @@ async function checkMarketFrame(base, width) {
 
     // Detail pages reuse the frame and its filters; returning to the list restores them.
     await page.locator('.am-tabs a[href*="tab=teams"]').click();
-    await waitCards(page, 1);
+    await waitCards(page, 2);
     await page.locator('[data-entry-id="full-research"]').click();
-    await page.locator('[data-network-member]').nth(11).waitFor();
+    await page.locator('#amTeamMembers [data-entry-id="ta-news"]').waitFor();
     assert.equal(await page.evaluate(() => document.querySelector('#amPage') === window.__amFrame.page), true);
     assert.equal(await page.evaluate(() => document.querySelector('#amFilters') === window.__amFrame.filters), true,
       'the filter controls survive a detail visit');
     await page.goBack();
-    await waitCards(page, 1);
+    await waitCards(page, 2);
     assert.equal(await page.evaluate(() => document.querySelector('#amSearch') === window.__amFrame.search), true);
 
     assert.deepEqual(await page.evaluate(() => window.__amRemoved), [], 'the frame is never removed while browsing the market');
@@ -539,7 +540,7 @@ async function checkMarketFrame(base, width) {
     // Typing then leaving immediately: the pending debounce must not rewrite the URL back to the market.
     if (width > 960 && await page.locator('.ag-market-entry').isVisible()) await page.locator('.ag-market-entry').click();
     else await page.locator('.ag-market-shortcut').click();
-    await waitCards(page, 1);
+    await waitCards(page, 2);
     await page.evaluate(() => {
       const input = document.querySelector('#amSearch');
       input.value = '资金';
@@ -680,12 +681,12 @@ async function checkWidth(base, width) {
       await page.locator('.ag-market-shortcut').click();
     } else if (width < 960) await page.locator('.ag-market-shortcut').click();
     else await page.locator('.ag-market-entry').click();
-    await waitCards(page, 1);
+    await waitCards(page, 2);
     await noOverflow(page);
     await page.screenshot({ path: path.join(ARTIFACTS, 'teams-' + width + '.png') });
-    checks.push({ width, check: 'market entry, five categories and no overflow', pass: true });
+    checks.push({ width, check: 'market overview, compact catalog and no overflow', pass: true });
 
-    await page.locator('.am-tabs a[href*="tab=agents"]').click();
+    await page.locator('.am-directory-heading a[href*="tab=agents"]').click();
     await waitCards(page, 1);
     await page.locator('#amSearch').fill('基本面');
     await waitCards(page, 1);
@@ -703,40 +704,28 @@ async function checkWidth(base, width) {
     checks.push({ width, check: 'standalone assistant directory, search, status and pinned default', pass: true });
 
     await page.locator('.am-tabs a[href*="tab=teams"]').click();
-    await waitCards(page, 1);
+    await waitCards(page, 2);
     await page.locator('[data-entry-id="full-research"]').click();
-    await page.locator('[data-network-member]').nth(11).waitFor();
-    assert.equal(await page.locator('[data-network-member]').count(), 12);
-    assert.equal(await page.locator('[data-use-entry]').count(), 1, 'the integrated full team can be used');
-    assert.equal(await page.locator('[data-network-group]').count(), 4);
-    for (const [id, name] of [['analysts', '分析师团队'], ['researchers', '研究员团队'], ['trading', '交易员团队'], ['risk', '风控团队']]) {
-      await page.locator('[data-network-group="' + id + '"]').click();
-      assert.equal(await page.locator('#amNetworkDetail h3').innerText(), name);
-      assert.equal(await page.locator('[data-network-branch="' + id + '"]').evaluate(node => node.classList.contains('is-selected')), true);
+    await page.locator('#amTeamMembers [data-entry-id="ta-news"]').waitFor();
+    assert.equal(await page.locator('[data-use-entry]').count(), 1);
+    assert.equal(await page.locator('.ad-card-main[data-network-group]').count(), 4);
+    for (const [id, count] of [['analysts',4], ['researchers',3], ['trading',1], ['risk',4]]) {
+      await page.locator('.ad-card-main[data-network-group="' + id + '"]').click();
+      assert.equal(await page.locator('#amTeamMembers .ad-card').count(), count);
+      assert.equal(await page.locator('.ad-card-main[data-network-group="' + id + '"]').getAttribute('aria-pressed'), 'true');
     }
-    await page.locator('[data-network-member="ta-news"]').focus();
-    await page.keyboard.press('Enter');
-    assert.equal(await page.locator('[data-network-member="ta-news"]').getAttribute('aria-pressed'), 'true');
-    assert.equal(await page.locator('#amNetworkDetail h3').innerText(), '新闻分析师');
-    assert.ok((await page.locator('.am-inspector-link').getAttribute('href')).includes('ta-news?fromTeam=full-research'));
-    await page.locator('[data-network-root]').click();
-    assert.equal(await page.locator('#amNetworkDetail h3').innerText(), 'TradingAgents');
     await noOverflow(page);
-    if (width < 760) {
-      const canvas = await page.locator('.am-network-canvas').boundingBox();
-      const inspector = await page.locator('.am-network-inspector').boundingBox();
-      assert.ok(canvas.y + canvas.height <= inspector.y + 1, 'mobile puts member details below the network');
-    }
     await page.screenshot({ path: path.join(ARTIFACTS, 'full-research-' + width + '.png') });
-    await page.locator('[data-network-member="ta-trader"]').click();
-    await page.locator('.am-inspector-link').click();
-    await page.locator('.am-readiness b').filter({ hasText: '需要团队上下文' }).waitFor();
-    assert.equal(await page.locator('.am-primary:disabled').count(), 1);
+    await page.locator('.ad-card-main[data-network-group="trading"]').click();
+    await page.locator('#amTeamMembers [data-entry-id="ta-trader"] .ad-card-main').click();
+    await page.locator('.ad-detail-heading h1').filter({hasText:'交易代理'}).waitFor();
+    await page.locator('.am-readiness summary').click();
     assert.ok((await page.locator('.am-readiness').innerText()).includes('需要团队上下文'));
+    assert.equal(await page.locator('.ad-tabs [data-agent-tab]').count(), 3);
     await page.locator('.am-return').click();
     await page.locator('#agQuestion').waitFor();
     assert.equal(await page.locator('#agQuestion').inputValue(), draft);
-    checks.push({ width, check: '12 selectable members, canonical member details and original draft restored', pass: true });
+    checks.push({ width, check: 'four group cards, canonical member details and original draft restored', pass: true });
 
     await page.locator('a[aria-label="AI 配置"]').click();
     await page.locator('#agCfgName').waitFor();
@@ -771,7 +760,9 @@ async function checkWidth(base, width) {
     assert.equal(await calls(), before, 'all discovery must produce zero model calls');
     checks.push({ width, check: 'mail remains disconnected; all browsing produces zero model calls', pass: true });
 
-    await page.locator('.am-tabs a[href*="tab=agents"]').click();
+    await page.locator('.am-tabs a[href*="tab=teams"]').click();
+    await waitCards(page, 2);
+    await page.locator('.am-directory-heading a[href*="tab=agents"]').click();
     await waitCards(page, 1);
     await page.locator('[data-entry-id="default-assistant"]').click();
     await page.locator('[data-use-entry]').click();

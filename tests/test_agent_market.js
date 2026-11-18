@@ -70,6 +70,7 @@ function harness(initial = {}, confirmation = true) {
     return new Promise((resolve, reject) => requests.push({ name, payload, resolve, reject }));
   }};
   vm.runInContext(read('src/assets/js/core/agent-context.js'), context);
+  vm.runInContext(read('src/assets/js/components/agent-design.js'), context);
   vm.runInContext(read('src/assets/js/pages/agent-market.js'), context);
   function mount(params = {}) {
     const nodes = {}, root = { isConnected: true, querySelector: selector => nodes[selector] ||= element() };
@@ -94,7 +95,7 @@ test('market has five categories and only reads its catalog when opened', async 
   const app = harness(), view = app.mount();
   assert.equal(app.requests.length, 1);
   assert.equal(app.requests[0].payload.kind, 'teams');
-  for (const kind of kinds) assert.ok(view.page.html.includes('tab=' + kind));
+  for (const kind of kinds.filter(k => k !== 'agents')) assert.ok(view.page.html.includes('tab=' + kind));
   app.requests[0].resolve(listing('teams'));
   await flush();
   assert.equal((view.html().match(/data-entry-id=/g) || []).length, 1);
@@ -213,22 +214,18 @@ test('errors never render upstream text, secrets or internal paths', async () =>
   assert.doesNotMatch(view.html(), /FAKE-SECRET|internal/);
 });
 
-test('team network selects canonical groups and members without extra requests', async () => {
+test('team groups reveal individual canonical member cards without extra requests', async () => {
   const app = harness(), view = app.mount({ kind: 'teams', id: 'full-research' });
   app.requests[0].resolve({ entry: entry('teams', 'full-research') });
   await flush();
-  for (const role of manifest.agents.slice(1)) {
-    assert.ok(view.html().includes('data-network-member="' + role.id + '"'));
-  }
-  for (const group of ['analysts', 'researchers', 'trading', 'risk']) {
-    assert.ok(view.html().includes('data-network-group="' + group + '"'));
-  }
+  assert.ok(view.html().includes('data-entry-id="ta-news"'));
+  assert.ok(!view.html().includes('data-entry-id="ta-trader"'));
+  for (const group of ['analysts', 'researchers', 'trading', 'risk']) assert.ok(view.html().includes('data-network-group="' + group + '"'));
+  const members = element(); view.nodes['#amTeamMembers'] = members;
+  view.nodes['#amPage'].querySelectorAll = () => [];
   view.nodes['#amPage'].delegated['[data-network-group]']({}, { getAttribute: () => 'trading' });
-  assert.ok(view.nodes['#amNetworkDetail'].innerHTML.includes('ta-trader?fromTeam=full-research'));
-  assert.ok(!view.nodes['#amNetworkDetail'].innerHTML.includes('ta-news?'));
-  view.nodes['#amPage'].delegated['[data-network-member]']({}, { getAttribute: () => 'ta-news' });
-  assert.ok(view.nodes['#amNetworkDetail'].innerHTML.includes('ta-news?fromTeam=full-research'));
-  assert.ok(view.nodes['#amNetworkDetail'].innerHTML.includes('新闻及公告原文'));
+  assert.ok(members.innerHTML.includes('/agent/market/agents/ta-trader'));
+  assert.ok(!members.innerHTML.includes('ta-news'));
   assert.equal(app.requests.length, 1);
 });
 

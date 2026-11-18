@@ -9,6 +9,7 @@ import re
 import threading
 
 from backend.assistant import skills as agent_skills
+from backend.assistant import blueprints
 from backend.paths import ROOT
 
 
@@ -308,6 +309,8 @@ def _public_entry(kind, entry, configured, runtime_ready, skills_ready=None, res
                 available=status == "available", selectable=status == "available")
     if kind == "agents":
         item["teamIds"] = [team["id"] for team in _DATA["teams"] if entry["id"] in team.get("memberIds", [])]
+        if source_id == "tradingagents":
+            item["executorTeamId"] = FULL_TEAM
     if kind == "teams":
         item["memberIds"] = list(entry.get("memberIds", [
             member for team_id in entry.get("teamIds", []) for member in _INDEX["teams"][team_id]["memberIds"]
@@ -330,6 +333,12 @@ def list_catalog(kind="teams", query="", status="", *, configured=False, runtime
                      or needle in entry["source"]["name"].casefold())]
     counts = {key: len(_directory_entries(key)) for key in KINDS}
     result = {"version": _DATA["version"], "kind": kind, "items": filtered, "total": len(filtered), "counts": counts}
+    if kind == "teams":
+        standalone = [_public_entry("agents", item, configured, runtime_ready, skills_ready, research)
+                      for item in _directory_entries("agents")]
+        result["standaloneAgents"] = [item for item in standalone
+            if (not status or item["status"] == status) and (not needle or needle in _search_text("agents", item)
+                                                           or needle in item["source"]["name"].casefold())]
     if kind == "agents":
         result["defaultAgent"] = _public_entry("agents", _INDEX["agents"][DEFAULT_AGENT], configured, runtime_ready,
                                                skills_ready, research)
@@ -343,6 +352,8 @@ def get_entry(kind, entry_id, *, configured=False, runtime_ready=False, skills_r
                        for member in item.get("memberIds", [])]
     item["teams"] = [_public_entry("teams", _INDEX["teams"][team], configured, runtime_ready, research=research)
                      for team in item.get("teamIds", [])]
+    if kind == "agents":
+        item["blueprint"] = blueprints.build(entry, _DATA["teams"], _DATA["tools"], _DATA["skills"])
     return item
 
 
