@@ -212,7 +212,6 @@ Orsight/
 │   └── runtime/             # 启动器、进程树、受控执行、JupyterLab
 ├── src/                     # 原生 Web 前端
 ├── agent/                   # Node 助手运行时
-├── docs/                    # 产品说明与架构文档
 └── assets/                  # 品牌与 README 截图
 ```
 
