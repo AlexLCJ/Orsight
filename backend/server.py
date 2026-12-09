@@ -1793,7 +1793,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not ready["ready"]:
                 raise research_runs.RunError(503, "RESEARCH_NOT_READY", ready["reason"] or "研究环境尚未就绪")
             if not agent_catalog.is_enabled(agent_catalog.FULL_TEAM):
-                raise research_runs.RunError(409, "TEAM_DISABLED", "完整投研专家团已在能力市场停用；未调用模型")
+                raise research_runs.RunError(409, "TEAM_DISABLED", "TradingAgents 已在能力市场停用；未调用模型")
             analysts = agent_catalog.enabled_analysts()
             if not analysts:
                 raise research_runs.RunError(409, "LAST_ANALYST", "至少需要启用一位分析师；未调用模型")

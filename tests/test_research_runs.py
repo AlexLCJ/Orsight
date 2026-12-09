@@ -79,7 +79,7 @@ class InputTests(unittest.TestCase):
             trace.on_chain_start({}, {}, run_id="n2", metadata={"langgraph_node": "agent"}, name="agent")
             trace.on_chain_end({}, run_id="n2")
             trace.on_chain_end({}, run_id="n1")
-            trace.on_tool_start({"name": "get_news"}, "600519", run_id="t1")
+            trace.on_tool_start({"name": "get_news"}, "600519", run_id="t1", metadata={"langgraph_node": "Market Analyst"})
             trace.on_tool_end("", run_id="t1")
             trace.on_tool_start({"name": "get_fundamentals"}, "600519", run_id="t2")
             trace.on_tool_end("营业收入 1000 亿元，同比增长 10%，净利润 500 亿元，经营现金流稳定，资产负债率较低。" * 2, run_id="t2")
@@ -90,6 +90,7 @@ class InputTests(unittest.TestCase):
         tools = [e for e in events if e["type"] == "trace" and e["kind"] == "tool"]
         self.assertEqual([(t["name"], t["status"]) for t in tools],
                          [("get_news", "ok"), ("get_fundamentals", "ok"), ("get_insider", "error")])
+        self.assertEqual(tools[0]["node"], "Market Analyst")
         gaps = [e["tool"] for e in events if e["type"] == "gap"]
         self.assertEqual(gaps, ["get_news", "get_insider"])
 
@@ -102,6 +103,26 @@ class InputTests(unittest.TestCase):
                 usage.on_chat_model_start({}, [])
             self.assertEqual(usage.calls, 2)
             self.assertEqual(emitted.call_count, 2)
+
+
+class ProxyTests(unittest.TestCase):
+    def test_macos_system_proxy_is_detected_for_cli_workers(self):
+        sample = '''<dictionary> {
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7890
+  HTTPSProxy : 127.0.0.1
+}'''
+        env = runs._proxy_from_scutil(sample)
+        self.assertEqual(env["HTTP_PROXY"], "http://127.0.0.1:7890")
+        self.assertEqual(env["HTTPS_PROXY"], "http://127.0.0.1:7890")
+        self.assertIn("127.0.0.1", env["NO_PROXY"])
+
+    def test_disabled_or_incomplete_proxy_is_ignored(self):
+        self.assertEqual(runs._proxy_from_scutil(""), {})
+        self.assertEqual(runs._proxy_from_scutil("<dictionary> { HTTPEnable : 0 }"), {})
 
 
 class EnvironmentIsolationTests(unittest.TestCase):

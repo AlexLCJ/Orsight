@@ -545,6 +545,25 @@ test('readable line wrapping and versioned assets are included in delivery', () 
   assert.equal(jsVersion, cssVersion);
 });
 
+test('the prompt bar exposes the real effort picker and keeps the model picker separate', async () => {
+  const app = harness();
+  const view = app.mount();
+  await flush();
+  assert.match(view.page.html, /id="agEffort"/);
+  assert.match(view.page.html, /id="agComposeChips"/);
+  assert.match(view.page.html, /id="agModelMenu"/);
+  view.nodes['#agEffortMenu'].hidden = true;
+  view.nodes['#agModelMenu'].hidden = true;
+  view.nodes['#agEffort'].fire('click', { stopPropagation() {} });
+  assert.equal(view.nodes['#agEffortMenu'].hidden, false);
+  assert.match(view.nodes['#agEffortMenu'].innerHTML, /data-effort="deep"/);
+  assert.match(view.nodes['#agEffortMenu'].innerHTML, /data-effort="quick"/);
+  assert.doesNotMatch(view.nodes['#agEffortMenu'].innerHTML, /选择模型/);
+  view.nodes['#agModel'].fire('click', { stopPropagation() {} });
+  assert.equal(view.nodes['#agModelMenu'].hidden, false);
+  assert.equal(view.nodes['#agEffortMenu'].hidden, true, 'opening one popover closes the other');
+});
+
 test('composer starts compact and long drafts grow only to the bounded height', async () => {
   const app = harness();
   const view = app.mount();
@@ -662,7 +681,7 @@ test('the full team asks for a ticker, confirms cost and starts a server-side ru
   assert.equal(app.requests.length, 0, 'teams never fall back to ordinary Q&A');
   app.research[0].resolve({ run: teamRun('running', 2) });
   await flush();
-  assert.ok(view.feed().includes('完整投研专家团 · 600519.SS'));
+  assert.ok(view.feed().includes('TradingAgents · 600519.SS'));
   assert.ok(view.feed().includes('已完成 2 / 12'));
   assert.ok(view.feed().includes('data-cancel-run="run-0123456789abcdef"'));
   assert.ok(view.feed().includes('&lt;b&gt;'), 'role reports are escaped');
@@ -1217,6 +1236,7 @@ test('research cards show a default-open overview before member reports, includi
   assert.match(html, /资料完整性与结论边界/);
   assert.match(html, /历史报告缺少结构化总览/);
   assert.match(html, /查看经理原始判断（未改写）/);
+  assert.match(html, /class="ar-decision-full" open/);
   assert.match(html, /经理原始判断，不改变原文/);
   assert.ok(html.indexOf('class="ar-overview') < html.indexOf('ar-team'),
     'overview must precede member reports');
@@ -1238,6 +1258,29 @@ test('a stored historical run without overview fetches it on refresh', async () 
   await flush();
   assert.match(view.feed(), /历史总览已恢复/);
   assert.match(view.feed(), /研究受限/);
+});
+
+test('research cards render a live agent network and per-agent detail', () => {
+  const app = harness();
+  const run = teamRun('running', 4, {
+    trace: [
+      { kind: 'node', name: 'Fundamentals Analyst', status: 'ok', ms: 1000 },
+      { kind: 'tool', name: 'get_fundamentals', node: 'Fundamentals Analyst', status: 'ok', ms: 2000, input: "{'ticker': '600519'}" },
+      { kind: 'tool', name: 'get_stock_data', node: 'Bull Researcher', status: 'ok', ms: 3000, input: "{'ticker': '600519'}" }
+    ]
+  });
+  const html = app.TA.agentResearch.cardHtml(run);
+  assert.match(html, /class="ar-network"/);
+  assert.match(html, /data-agent-role="ta-fundamentals"/);
+  assert.match(html, /data-agent-role="ta-technical"/);
+  assert.match(html, /ar-agent-pending is-active/);
+  assert.match(html, /工具 · get_stock_data/);
+  assert.match(html, /data-agent-drawer/);
+  const panel = app.TA.agentResearch.agentPanelHtml(run.id, 'ta-fundamentals');
+  assert.match(panel, /REPORT_ta-fundamentals/);
+  assert.match(panel, /工具与节点轨迹/);
+  assert.match(panel, /get_fundamentals/);
+  assert.doesNotMatch(panel, /chain[- ]of[- ]thought/i);
 });
 
 test('a complete research card without detected gaps does not show the limited badge', () => {
