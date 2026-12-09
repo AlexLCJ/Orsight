@@ -94,8 +94,8 @@ Orsight 观序是一个本地运行的 A 股投研工作台。它把“看盘、
 ### 1. 获取代码
 
 ```bash
-git clone https://github.com/AlexLCJ/TradingAssistant.git
-cd TradingAssistant
+git clone https://github.com/AlexLCJ/Orsight.git
+cd Orsight
 ```
 
 ### 2. 安装助手运行时
@@ -200,7 +200,7 @@ Browser / vanilla JS  ── loopback HTTP ──┐
 ### 项目结构
 
 ```text
-TradingAssistant/
+Orsight/
 ├── main.py                  # 一键启动入口
 ├── setup_env.py             # 可选 Python 环境准备
 ├── backend/
